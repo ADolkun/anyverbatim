@@ -1,7 +1,9 @@
 import json
 import logging
+import os
 import stat
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -9,7 +11,8 @@ import pytest
 from acquire_fixture import FakeProc, FakeYtDlp, SessionKit
 
 from anyverbatim import paths, proc
-from anyverbatim.acquire import session
+from anyverbatim.acquire import audio, session
+from anyverbatim.acquire.audio import find_audio
 from anyverbatim.acquire.session import BatchReport, FetchOptions, VideoOutcome, VideoStatus
 from anyverbatim.auth import preflight
 from anyverbatim.auth.source import CookieFileSource
@@ -431,6 +434,66 @@ def test_resume_skips_validated_artifacts(session_kit: SessionKit) -> None:
     assert yt.calls == []
     assert outcome.reused == ("info", "captions", "audio")
     assert (session_kit.out / PUBLIC / "audio.wav").is_file()
+
+
+def _age_info(vdir: Path) -> None:
+    stale = time.time() - 2 * audio.INFO_MAX_AGE_S
+    os.utime(vdir / "info.json", (stale, stale))
+
+
+def test_the_wav_is_remade_from_kept_audio_without_a_request_however_old_the_extraction(
+    session_kit: SessionKit,
+) -> None:
+    run(session_kit, session_kit.yt(), [PUBLIC])
+    vdir = session_kit.out / PUBLIC
+    (vdir / "audio.wav").unlink()
+    _age_info(vdir)
+    converted = len(session_kit.proc.calls)
+
+    yt = session_kit.yt()
+    outcome = only(run(session_kit, yt, [PUBLIC]))
+
+    assert yt.calls == []
+    assert outcome.status is VideoStatus.OK
+    assert outcome.reused == ("info", "captions", "audio")
+    assert (vdir / "audio.wav").is_file()
+    assert len(session_kit.proc.calls) > converted
+
+
+@pytest.mark.parametrize("damage", ["missing", "invalid"])
+def test_kept_audio_that_is_gone_or_invalid_still_refreshes_an_old_extraction(
+    session_kit: SessionKit, damage: str
+) -> None:
+    run(session_kit, session_kit.yt(), [PUBLIC])
+    vdir = session_kit.out / PUBLIC
+    (vdir / "audio.wav").unlink()
+    native = find_audio(vdir)
+    assert native is not None
+    if damage == "missing":
+        native.unlink()
+    else:
+        session_kit.proc.responses["ffprobe"] = _short_twice(session_kit.proc.responses["ffprobe"])
+    _age_info(vdir)
+
+    yt = session_kit.yt()
+    outcome = only(run(session_kit, yt, [PUBLIC]))
+
+    assert outcome.status is VideoStatus.OK
+    assert [c.label for c in yt.calls] == ["metadata", "audio"]
+    assert outcome.reused == ("captions",)
+
+
+def _short_twice(normal: Callable[[list[str]], proc.ProcResult]) -> Callable[[list[str]], proc.ProcResult]:
+    """Probe the kept file short in the readiness check and the audio stage; the replacement probes normally."""
+    short_probes = [0, 1]
+
+    def probe(argv: list[str]) -> proc.ProcResult:
+        if short_probes:
+            short_probes.pop()
+            return proc.ProcResult(0, "0.5\n", "", 0.0)
+        return normal(argv)
+
+    return probe
 
 
 def test_video_without_captions_records_an_empty_track_list(session_kit: SessionKit) -> None:
