@@ -1729,8 +1729,8 @@ def _conversation_speakers(stretches: Sequence[Stretch]) -> list[str | None]:
     """Each stretch's speaker for the LLM prompts when two or more people speak, else nothing.
 
     Ids tell people apart and say nothing more, so a one-speaker document's prompts stay byte-identical to its
-    undiarized ones and the stored replies answer them. No prompt version is bumped for this: a one-speaker recording
-    made with the earlier prompts keeps its document until something else rebuilds it.
+    undiarized ones and the stored replies answer them. Documents built before this rule share its run key by design;
+    see docs/library.md.
     """
     if len({stretch.speaker for stretch in stretches} - {None}) <= 1:
         return []

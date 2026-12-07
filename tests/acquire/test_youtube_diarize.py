@@ -107,6 +107,16 @@ def engines_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(diarize_registry, "find_spec", installed)
 
 
+@pytest.fixture(autouse=True)
+def no_real_diarizer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Set before a test's own `diarizer` fixture, which replaces it, so a test that forgets to request one fails
+    # instead of loading the model.
+    def refuse(request: object, *, python: str | None = None) -> object:
+        raise AssertionError("the real diarization worker was called")
+
+    monkeypatch.setattr(diarize_runner, "run_worker", refuse)
+
+
 @pytest.fixture
 def worker(monkeypatch: pytest.MonkeyPatch) -> Worker:
     fake = Worker()
@@ -298,12 +308,35 @@ def test_a_two_voice_video_made_undiarized_asks_the_llm_again_with_speaker_ids(
     assert len(worker.calls) == 1
 
 
+def test_naming_a_videos_speakers_rewrites_both_outputs_and_the_next_run_skips_it(
+    session_kit: SessionKit, worker: Worker, diarizer: Diarizer
+) -> None:
+    diarizer.turns = TWO_VOICES
+    yt = session_kit.yt()
+    run(session_kit, yt, llm=FakeLLM())
+
+    named = CliRunner().invoke(main, ["speakers", "--out", str(session_kit.out), VIDEO, "S1=Host", "S2=Guest"])
+    assert named.exit_code == 0, named.output
+    context_md, transcript_md = (text.decode("utf-8") for text in outputs(session_kit))
+    for markdown in (context_md, transcript_md):
+        assert "**Host:**" in markdown
+        assert "**Guest:**" in markdown
+
+    llm = FakeLLM()
+    _, _, events = run(session_kit, yt, llm=llm)
+    assert [event.stage for event in events if event.stage == "skip"] == ["skip"]
+    assert (len(worker.calls), len(diarizer.calls), llm.requests) == (1, 1, [])
+
+
 def test_a_missing_diarizer_library_fails_before_any_request_and_names_the_way_out(
     session_kit: SessionKit, worker: Worker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(diarize_registry, "find_spec", missing)
     yt = session_kit.yt()
-    with pytest.raises(DependencyError, match=r'install anyverbatim\[asr\].*--no-diarize or \[diarize\] mode = "off"'):
+    with pytest.raises(
+        DependencyError,
+        match=r'install anyverbatim\[asr\].*--no-diarize, \[diarize\] mode = "off", or DiarizeOptions\(mode="off"\)',
+    ):
         run(session_kit, yt)
     assert yt.calls == []
     run(session_kit, yt, options(diarize={"mode": "off"}))

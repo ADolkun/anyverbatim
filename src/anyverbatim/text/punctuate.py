@@ -363,7 +363,7 @@ class _Run:
     def _piece(self, index: int) -> _Piece:
         # The neighbours as transcribed, not as an earlier batch may have punctuated them, so a batch's key and request
         # do not depend on which batches ran before it. A neighbour is cut by its own script, not this segment's, and
-        # a blank one (filler removal can empty a stretch) is skipped, since the run-on signal lies beyond it.
+        # a blank one is skipped, since the run-on signal lies beyond it.
         before = next((i for i in range(index - 1, -1, -1) if self._source[i].strip()), None)
         after = next((i for i in range(index + 1, len(self._source)) if self._source[i].strip()), None)
         return _Piece(

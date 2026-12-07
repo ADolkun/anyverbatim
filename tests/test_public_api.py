@@ -356,7 +356,9 @@ def test_youtube_needs_the_asr_extra_unless_diarization_is_off(libraries: set[st
     libraries.discard("mlx_audio")
     for mode in ("auto", "on"):
         options = config.load_options(overrides={"asr": {"source": asr_source}, "diarize": {"mode": mode}})
-        with pytest.raises(DependencyError, match=r"install anyverbatim\[asr\].* or turn diarization off with"):
+        with pytest.raises(
+            DependencyError, match=r"install anyverbatim\[asr\].* or turn diarization off with .*DiarizeOptions"
+        ):
             anyverbatim.check_dependencies(options, source="youtube")
     off = config.load_options(overrides={"asr": {"source": asr_source}, "diarize": {"mode": "off"}})
     anyverbatim.check_dependencies(off, source="youtube")
