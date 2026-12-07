@@ -5,7 +5,8 @@ Turn YouTube videos and your own recordings (meetings, iPhone Voice Memos) into 
 Language models need transcripts they can cite. `anyverbatim` aims to produce text where every line carries a timestamp, so a quote can be traced back to the exact moment in a video or a meeting. Speech recognition runs locally on Apple Silicon (MLX), with a focus on Mandarin and English.
 
 - **YouTube** videos, playlists and channels. It works with your own logged-in browser session, so Premium and members-only videos you can already watch are covered.
-- **Local recordings:** audio or video files, folders of them, and iPhone Voice Memos synced to your Mac. Conversations get speaker labels.
+- **Local recordings:** audio or video files, folders of them, and iPhone Voice Memos synced to your Mac.
+- **Speakers:** interviews, podcasts and meetings get speaker labels, whether they come from YouTube or your own recordings.
 
 **Status: pre-alpha.** `anyverbatim run` turns a source into a transcript with local Whisper and checks numbers against independent readings where there are any (a video's own captions, or an optional second engine). With an LLM (ChatGPT's newest Sol model by default, or one you choose), it also restores missing punctuation and corrects misheard words. An engine evaluation kept mlx-whisper large-v3 as the default ([result](evals/results/asr-2026-11-13.md)). Recordings support is new and is still being checked on real meetings and memos.
 
@@ -29,9 +30,9 @@ There is no PyPI release yet, so the install comes from the repository. That ins
 
 | You want | Extras |
 |---|---|
-| YouTube with the default engine (`w-prod`, mlx-whisper large-v3) | `whisper` |
-| Recordings: ASR plus speaker diarization, which labels who speaks when | `whisper` and `asr` |
-| The chunked Whisper engines `w-vad`, `w-vad-lid` and `w-runs-lid` (the default for recordings once `[asr] languages` is set), or diarizing YouTube videos with the default engine | `whisper` and `asr` |
+| YouTube and recordings with the default options: the default engine (`w-prod`, mlx-whisper large-v3) plus speaker diarization, which labels who speaks when | `whisper` and `asr` |
+| The default engine with diarization off (`--no-diarize` or `[diarize] mode = "off"`) | `whisper` |
+| The chunked Whisper engines `w-vad`, `w-vad-lid` and `w-runs-lid` (the default for recordings once `[asr] languages` is set) | `whisper` and `asr` |
 | The other engines (`q-base`, `q-ctx`, `f-aed`, `m-4bit`) | `asr` |
 
 To work on anyverbatim itself, use a checkout and run it through uv:
@@ -63,7 +64,7 @@ No ChatGPT plan? Skip `login` and add `--llm none` to each `run`, or pick anothe
 |---|---|
 | `run TARGET... [--stdout]` | Transcribe YouTube URLs or ids, files, folders, or `memos:` selectors. `--stdout` prints each text without timestamps on stdout and everything else on stderr. |
 | `memos` | List the iPhone Voice Memos synced to this Mac. |
-| `speakers TARGET [ID=NAME]...` | List, name or merge a recording's speakers. |
+| `speakers TARGET [ID=NAME]...` | List, name or merge the speakers of a video or recording. |
 | `render CONTEXT.json [--transcript] [--stdout]` | Rewrite `context.md` from a `context.json` (`transcript.md` with `--transcript`), or print it with `--stdout`. |
 | `fetch URL...` | Download a video's metadata, captions and audio without transcribing. |
 | `auth` | Set up your browser login for YouTube (see [docs/auth.md](docs/auth.md)). |
@@ -99,9 +100,10 @@ Each video (playlists and channels are expanded) gets a folder `<out>/<video id>
 - `context.json`, the versioned [contract](#contract-20)
 - `context.md`, the same transcript as markdown with a timestamped link per paragraph, flag footnotes and YouTube chapters as headings
 - `transcript.md`, the same text for reading or handing to an LLM: the title, chapter headings and speaker labels, with no timestamps and no footnotes. It sits beside `context.md`, which stays the file to cite
+- `speakers.json`, once you [name speakers](#speakers)
 - the downloaded audio, plus `video.mp4` when [video](docs/library.md#video) is on
 
-`--source captions` trusts the video's manual caption track and falls back to ASR with a warning when there is none.
+A video transcribed with ASR is diarized, so an interview or a podcast gets speaker labels and a talk gets none (see [Speakers](#speakers)). `--source captions` trusts the video's manual caption track, which is never diarized, and falls back to ASR with a warning when there is none.
 
 When YouTube answers with a bot check or a rate limit, the batch stops and a cooldown starts (1 hour, doubling on repeats up to 24 hours). Until it ends, `run` and `fetch` refuse to start. Only a `run` whose targets are all single videos it has already finished goes ahead, because it requests nothing. `--ignore-cooldown` starts anyway, at the risk of your account being flagged; use it only when you know the block has lifted.
 
@@ -148,7 +150,7 @@ The stages run in this order:
 
 1. Metadata, captions and audio for YouTube, or the file's audio for a recording.
 2. ASR (or, with `--source captions`, the manual caption track).
-3. For a diarized source, speaker diarization (see [Speakers](#speakers)).
+3. Speaker diarization, for every source transcribed with ASR unless it is turned off (see [Speakers](#speakers)). A manual caption track is never diarized.
 4. Normalize: Simplified Chinese by default, with ASCII marks next to Chinese characters written full-width (`[text] script = "keep"` leaves both alone). Both work on the characters, so Chinese inside an English stretch is converted too, whatever language the stretch was decoded in. Hesitation fillers (English um, uh, hmm, er; Chinese standalone 嗯 and 啊 at a boundary, doubled 然后 and 就是说) are removed by default and follow the stretch's language; `[text] fillers = "keep"` leaves the text exactly as said.
 5. Punctuation, only where the transcript has too few sentence marks.
 6. Correction, whenever the text stages have an LLM (`--no-correct` or `[text] correct = false` turns it off). A name the LLM changed in Latin script is flagged `entity_corrected`, as tickers and acronyms are.
@@ -156,7 +158,7 @@ The stages run in this order:
 8. For Mandarin, Chinese numerals written as digits (see [Numerals](#numerals)).
 9. Sentences, paragraphs, chapters and the documents.
 
-Every stage is stored under `.stages/` in the source's folder (the numerals stage only when it runs), keyed by what it read. A rerun with other options recomputes only the stages those options reach, an interrupted run resumes, and a source whose `context.json` is current is skipped. `--force` discards the stored stages and recomputes every one, including the paid LLM calls. The 16 kHz WAV is deleted once the transcript and the speaker turns are stored; the compressed audio of a video stays, and a rerun that needs the WAV again converts it locally, with no request to YouTube.
+Every stage is stored under `.stages/` in the source's folder (the numerals stage only when it runs), keyed by what it read. A rerun with other options recomputes only the stages those options reach, an interrupted run resumes, and a source whose `context.json` is current is skipped. `--force` discards the stored stages and recomputes every one, including the paid LLM calls. The 16 kHz WAV is deleted once the transcript and the speaker turns are stored; the compressed audio of a video stays, and a rerun that needs the WAV again converts it locally, with no request to YouTube. That is how a video transcribed before YouTube was diarized by default gets its speakers on its next run; [docs/library.md](docs/library.md#breaking-changes) says what that rerun costs.
 
 **Engines and memory.** The default engine, `w-prod`, is mlx-whisper large-v3. ASR and diarization run in separate worker processes under a memory watch, so a runaway model cannot take down the Mac. The worker is killed if its physical footprint passes `memory_cap_gib` (default: half of physical memory) or if the system's available memory falls below 10%. The batch then stops with a fix for whichever one fired, and the next run resumes from the chunks already finished. On an 8 GiB Mac the default cap of 4 GiB may be too tight for `w-prod`; raise it (at most 90% of physical memory) in `~/.config/anyverbatim/config.toml`:
 
@@ -167,13 +169,16 @@ memory_cap_gib = 8
 
 ## Speakers
 
-Recordings are diarized by default: a local model (Nemotron-3-Diarization, 8-bit, about 107 MB, downloaded once; needs the `asr` extra) finds who speaks when, up to 8 speakers. Paragraphs break at every change of speaker, and `context.md` labels each one `**Speaker 1:**`, `**Speaker 2:**`, … with each speaker's share of the talk time in the header. A recording with one speaker shows no labels. `[diarize] mode` is `"auto"` (recordings only, the default), `"on"` or `"off"`, and `--diarize/--no-diarize` overrides it for one run.
+Every source transcribed with ASR is diarized by default, YouTube videos and recordings alike: a local model (Nemotron-3-Diarization, 8-bit, about 107 MB, downloaded once; needs the `asr` extra) finds who speaks when, up to 8 speakers. Paragraphs break at every change of speaker, and `context.md` and `transcript.md` label each one `**Speaker 1:**`, `**Speaker 2:**`, … with each speaker's share of the talk time in the header. A source with one speaker shows no labels, and its text goes to the LLM exactly as it would undiarized. A manual caption track (`--source captions`) is never diarized.
+
+`[diarize] mode` is `"auto"` (the default, which follows the project's default policy, today every source transcribed with ASR), `"on"` (the same, pinned) or `"off"`, and `--diarize/--no-diarize` overrides it for one run.
 
 ```
 anyverbatim speakers rec-0123456789abcdef                    # list: id, name, talk time, first line
 anyverbatim speakers rec-0123456789abcdef S1=Alice S2=Bob    # name
 anyverbatim speakers rec-0123456789abcdef S2=                # clear a name
 anyverbatim speakers rec-0123456789abcdef S1=Alice S3=Alice  # merge: one name, one person
+anyverbatim speakers VIDEO_ID S1=Host S2=Guest               # a video works the same way
 ```
 
 Nothing is transcribed again and names are never sent to an LLM. Re-diarizing drops saved names with a warning. Details: [docs/recordings.md](docs/recordings.md#speakers).
@@ -280,7 +285,7 @@ model = "claude-sonnet-5-5"
 **Recording other people.** Get everyone's consent before you record a conversation. In many places recording without it is illegal, and some require every participant's consent. anyverbatim does not check.
 
 - **Stays on your Mac:** audio, your files, your Voice Memos library, speech recognition and diarization. Your YouTube cookies never leave your machine.
-- **Sent to the LLM provider** (ChatGPT, so OpenAI, by default): transcript text, speaker ids (`S1`, `S2`, …) and glossary terms. For a YouTube video also its tags, and the uploader's pinned note only when `[ytdlp] creator_note = true` (off by default).
+- **Sent to the LLM provider** (ChatGPT, so OpenAI, by default): transcript text, speaker ids (`S1`, `S2`, …) when two or more people speak, and glossary terms. For a YouTube video also its tags, and the uploader's pinned note only when `[ytdlp] creator_note = true` (off by default).
 - **Never sent:** a recording's title, file name, recording date and speaker names.
 - **Opt out** with `--llm none` (or `[llm] provider = "none"`): no transcript text is sent anywhere.
 
@@ -302,7 +307,7 @@ The stable surface is every name in `anyverbatim.__all__`, plus the modules `any
 
 `process` takes a YouTube video or a local audio or video file and returns a `Result`: the `document`, the exact `context.json` bytes (`json_bytes`), its `directory`, the `markdown_path` and `transcript_path`, the `video_path` when the video track was requested, and what was `reused`. It takes any object that satisfies `anyverbatim.LLMClient` as `llm=`. Without one it uses the configured LLM, ChatGPT by default, and raises `ConfigError` until `anyverbatim login` has run once; `process(url, Options(llm=LLMOptions(provider="none")))` runs without an LLM. The library never opens a browser unless you pass `interactive=True`.
 
-The default engine, `w-prod`, needs `anyverbatim[whisper]`, and the other engines and the diarizer need `anyverbatim[asr]`, so recordings, which are diarized by default, need `anyverbatim[whisper,asr]`. `anyverbatim.check_dependencies(options, source="youtube")` (or `"recording"`) raises `DependencyError` naming the missing extra, and `process` runs the same check before any request.
+The default engine, `w-prod`, needs `anyverbatim[whisper]`, and the other engines and the diarizer need `anyverbatim[asr]`, so the default options, which diarize YouTube videos and recordings alike, need `anyverbatim[whisper,asr]`; `DiarizeOptions(mode="off")` needs only `anyverbatim[whisper]`. `anyverbatim.check_dependencies(options, source="youtube")` (or `"recording"`) raises `DependencyError` naming the missing extra, and `process` runs the same check before any request.
 
 Also in the library, all described in [docs/library.md](docs/library.md): `expand` for playlist and channel ids, the opt-in `video.mp4` track, `quantity_tokens`, and the errors, each with a `fix` and a `stage`.
 
@@ -331,7 +336,7 @@ Also in the library, all described in [docs/library.md](docs/library.md): `expan
 Shipped:
 
 - YouTube and local recordings, each with local ASR, timestamps on every segment (word-level where the engine provides them) and number checks
-- Speaker diarization, with naming and merging
+- Speaker diarization for videos and recordings, with naming and merging
 - Voice Memos, with scheduled runs
 - A versioned JSON contract plus a markdown rendering
 - LLM punctuation and correction, with a glossary, and per-stretch language handling for mixed-language recordings

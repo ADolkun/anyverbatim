@@ -45,7 +45,7 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `fetch` | The video's metadata, captions, audio or video are being downloaded (a recording's audio is being converted). |
 | `skip` | A current `context.json` already exists. |
 | `captions` | A source with manual captions reads them instead of running `asr`. |
-| `asr`, `diarize`, `second_opinion` | Speech recognition; speaker diarization, which runs after the decode for a diarized source (see `DiarizeOptions`); and the second engine's reading of numbers. |
+| `asr`, `diarize`, `second_opinion` | Speech recognition; speaker diarization, which runs after the decode unless diarization is off (see `DiarizeOptions`); and the second engine's reading of numbers. |
 | `normalize`, `punctuate`, `correct`, `numeric`, `numerals` | The text stages. |
 | `write` | The document is being built and written. |
 
@@ -111,11 +111,11 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 
 ### Dependencies
 
-`check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer when that source is diarized and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, the default, and `asr` for the other engines and the diarizer. A recording with `AsrOptions.languages` set defaults to `w-runs-lid`, which needs both extras. A recording also needs both with the default engine, because of its diarizer: `anyverbatim[whisper,asr]`. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
+`check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer unless `DiarizeOptions.mode` is `"off"` and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, the default, and `asr` for the other engines and the diarizer. So the default options need both extras, `anyverbatim[whisper,asr]`, for YouTube and recordings alike, and `DiarizeOptions(mode="off")` with the default engine needs only `anyverbatim[whisper]`. YouTube in captions mode needs the diarizer's extra too, since a video without a manual track falls back to ASR. A recording with `AsrOptions.languages` set defaults to `w-runs-lid`, which needs both extras. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
 
 ### Diarization
 
-`DiarizeOptions(mode="auto")`, the `[diarize]` section of `config.toml`, decides which sources get speaker labels. See [docs/recordings.md](recordings.md#speakers) for how speakers are found, named and merged. `"auto"` diarizes recordings and leaves YouTube videos alone; `"on"` diarizes every source transcribed with ASR, and `"off"` none. A diarized document lists its speakers in `document.speakers` (`S1`, `S2`, … numbered by first appearance when attributed, listed in id order, each with `speech_s`; a later text stage never renumbers them, so ids may have gaps and need not appear in order), names one on every segment and paragraph, and describes the diarizer in `document.transcript.diarization`; an undiarized one has no speakers, `speaker` is `None` everywhere and `transcript.diarization` is `None`. An application that wants no diarization, whatever the source, sets `mode="off"` explicitly.
+`DiarizeOptions(mode="auto")`, the `[diarize]` section of `config.toml`, decides which sources get speaker labels. See [docs/recordings.md](recordings.md#speakers) for how speakers are found, named and merged. `"auto"` is the project's default policy and follows its future changes: today it diarizes every source transcribed with ASR, YouTube videos and recordings alike. `"on"` pins that, and `"off"` diarizes nothing. A manual caption track is never diarized. A document with one speaker sends its text to the LLM without speaker ids, exactly as an undiarized one. A diarized document lists its speakers in `document.speakers` (`S1`, `S2`, … numbered by first appearance when attributed, listed in id order, each with `speech_s`; a later text stage never renumbers them, so ids may have gaps and need not appear in order), names one on every segment and paragraph, and describes the diarizer in `document.transcript.diarization`; an undiarized one has no speakers, `speaker` is `None` everywhere and `transcript.diarization` is `None`. An application that wants no diarization, whatever the source, sets `mode="off"` explicitly.
 
 ## Versioning
 
@@ -125,6 +125,29 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 - The contract version is independent of the package version: it is 2.0 now, and later optional fields become 2.x. See the README's [contract section](../README.md#contract-20).
 
 ## Breaking changes
+
+### Next release: YouTube videos are diarized by default
+
+`DiarizeOptions(mode="auto")`, the default, now diarizes YouTube videos transcribed with ASR as well as recordings, so an interview or a podcast gets speaker labels. A manual caption track (`AsrOptions(source="captions")`) is never diarized; the ASR fallback used when a video has none is. `DiarizeOptions`' fields and values are unchanged; the default's meaning is what changed.
+
+- **Dependencies.** YouTube with the default options now needs `anyverbatim[whisper,asr]`; with `[whisper]` alone, `check_dependencies` and `process` raise `DependencyError` before any request, naming the `asr` extra and the way to turn diarization off.
+- **Prompts.** Speaker ids, and the sentence saying the text is a conversation, reach the punctuation and correction prompts only when two or more people speak. A one-speaker document's prompts are those of an undiarized one, and a monologue is no longer called a conversation. No prompt version changed: a finished one-speaker recording stays current, and gets the speaker-free prompts only when something else rebuilds it (a newer resolved LLM model, a glossary or text option change).
+- **The way back.** `DiarizeOptions(mode="off")`, `[diarize] mode = "off"` or `--no-diarize` keeps every video undiarized, with the run key, stage keys and prompts it had before.
+
+An existing YouTube document made under the default options is not current any more, since the diarizer is part of the settings a finished document depends on. Its next `run` or `process` does this:
+
+| Existing document | Next `run` or `process` |
+|---|---|
+| YouTube, ASR, one speaker found | Re-diarized, then rebuilt from its stored stages. |
+| YouTube, ASR, two or more speakers found | As above, and correction is asked again, as are punctuation where it is needed and number verification for a disputed batch whose prompt changed: the prompts now carry speaker ids, and sentences split at changes of speaker. |
+| YouTube, manual captions | Rebuilt from its stored stages, since its run key changed. No request, no worker, no LLM call and no speakers. |
+| YouTube whose compressed audio was deleted | The audio is downloaded again, which is a request to YouTube. |
+| YouTube made with `mode = "on"` or `"off"` set explicitly | Unchanged. |
+| Recording, any number of speakers | Unchanged: it stays current. |
+
+A YouTube video with one speaker found, in detail: the stored Whisper decode is reused, and the 16 kHz WAV is remade from the kept audio with no request to YouTube. Diarization takes seconds (a real-time factor of about 0.003, plus loading the model). The asr and normalize stages are recomputed. Punctuation, correction and number verification are answered from the stored LLM replies, so no LLM call is made, except when the resolved LLM model changed since and for batches that failed before: a reply that failed was never stored, and is asked again on any rerun. `context.md` and `transcript.md` come out byte-identical, except where one of those batches now succeeds, and `context.json` gains `speakers`, `transcript.diarization` and a speaker on each segment.
+
+During a YouTube cooldown, a video whose document is not current under the new default is refused, as after the fillers change. Wait for the cooldown to end, or pass `--ignore-cooldown` to `run`; `anyverbatim render <folder>/context.json --transcript --stdout` still reads what is on disk with no request.
 
 ### Next release: fillers are removed by default
 
