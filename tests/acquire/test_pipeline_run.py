@@ -49,6 +49,7 @@ from anyverbatim.errors import (
     YtDlpError,
 )
 from anyverbatim.pipeline import ProgressEvent, Result, VideoResult, process_many, video_lock
+from anyverbatim.render import render_transcript
 from anyverbatim.store import input_hash
 from anyverbatim.ytdlp.types import Signal, YtDlpRunner
 
@@ -1127,6 +1128,8 @@ def test_process_returns_a_result_that_matches_the_disk(session_kit: SessionKit,
     assert (result.id, result.kind) == (PUBLIC, "youtube")
     assert result.directory == vdir
     assert result.markdown_path == vdir / "context.md"
+    assert result.transcript_path == vdir / "transcript.md"
+    assert result.transcript_path.read_text(encoding="utf-8") == render_transcript(result.document)
     assert result.json_bytes == (vdir / "context.json").read_bytes()
     assert load_document(result.json_bytes.decode("utf-8")) == result.document
     assert result.video_path is None

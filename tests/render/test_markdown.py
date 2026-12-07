@@ -7,7 +7,7 @@ import pytest
 from click.testing import CliRunner
 
 from anyverbatim.cli import main
-from anyverbatim.contract import ContextDocument, Edit, Flag, Segment, TranscriptRun
+from anyverbatim.contract import ContextDocument, Edit, Flag, Segment, TranscriptRun, dump_document
 from anyverbatim.render import render_markdown, render_transcript
 
 MakeDoc = Callable[..., ContextDocument]
@@ -649,3 +649,20 @@ def test_a_transcript_without_segments_is_its_header(make_doc: MakeDoc) -> None:
     assert render_transcript(make_doc([])) == (
         "# Example Title\n\nExample Channel · 2026-01-01 · 10:00 · https://youtu.be/AAAAAAAAAAA\n"
     )
+
+
+def test_the_render_command_writes_and_prints_the_transcript(make_doc: MakeDoc, seg: MakeSeg, tmp_path: Path) -> None:
+    doc = make_doc([seg("Hello there.", 0.0, 1.0)])
+    context = tmp_path / "context.json"
+    context.write_text(dump_document(doc), encoding="utf-8")
+    expected = render_transcript(doc)
+
+    printed = CliRunner().invoke(main, ["render", "--transcript", "--stdout", str(context)])
+    assert printed.exit_code == 0, printed.output
+    assert printed.output == expected
+    assert not (tmp_path / "transcript.md").exists()
+
+    written = CliRunner().invoke(main, ["render", "--transcript", str(context)])
+    assert written.exit_code == 0, written.output
+    assert (tmp_path / "transcript.md").read_text(encoding="utf-8") == expected
+    assert not (tmp_path / "context.md").exists()

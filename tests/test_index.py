@@ -90,3 +90,14 @@ def test_a_document_that_is_not_utf8_is_left_out(tmp_path: Path) -> None:
     text = write_index(tmp_path).read_text(encoding="utf-8")
     assert "Kept" in text
     assert "eeeeeeeeeeeeeeee" not in text
+
+
+def test_the_index_links_a_transcript_only_where_the_file_exists(tmp_path: Path) -> None:
+    recording(tmp_path, "a", "With text", datetime(2026, 1, 2, tzinfo=UTC), 1.0)
+    recording(tmp_path, "b", "Without text", datetime(2026, 1, 1, tzinfo=UTC), 1.0)
+    (tmp_path / "rec-aaaaaaaaaaaaaaaa" / "transcript.md").write_text("# With text\n", encoding="utf-8")
+
+    lines = write_index(tmp_path).read_text(encoding="utf-8").splitlines()
+    assert "| Text |" in lines[2]
+    assert lines[4].endswith("| - | [transcript](rec-aaaaaaaaaaaaaaaa/transcript.md) |")
+    assert lines[5].endswith("| - | - |")

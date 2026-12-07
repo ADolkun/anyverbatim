@@ -91,9 +91,22 @@ def test_a_rerun_reuses_the_finished_document(out: Path, video_id: str) -> None:
 
 
 @pytest.mark.parametrize("video_id", [MIXED, CAPTIONED])
+def test_a_missing_transcript_is_written_again_with_no_stage_request_or_new_context(out: Path, video_id: str) -> None:
+    vdir = out / video_id
+    (vdir / "transcript.md").unlink()
+    llm = FakeLLM()
+    result = run(video_id, out, llm, RefusingYtDlp())
+    assert result.document is not None, result.outcome
+    assert result.outcome.reused == ("context",)
+    assert result.timings == ()
+    assert llm.requests == []
+    assert files(vdir) == files(FIXTURE_ROOT / video_id)
+
+
+@pytest.mark.parametrize("video_id", [MIXED, CAPTIONED])
 def test_rebuilding_the_document_reuses_every_stage_and_reproduces_every_file(out: Path, video_id: str) -> None:
     vdir = out / video_id
-    for name in ("context.json", "context.md", f"{STAGES_DIR}/context.json"):
+    for name in ("context.json", "context.md", "transcript.md", f"{STAGES_DIR}/context.json"):
         (vdir / name).unlink()
     llm = FakeLLM()
     result = run(video_id, out, llm, RefusingYtDlp())

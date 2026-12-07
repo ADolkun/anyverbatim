@@ -1,4 +1,4 @@
-"""`index.md` at the recordings root: every transcribed recording, newest first, linked to its `context.md`.
+"""`index.md` at the recordings root: every transcribed recording, newest first, with links to its Markdown files.
 
 Built from the `context.json` files present rather than kept as a list of its own: a batch scans the root once,
 then puts each document it writes into that scan and renders the table again, which costs a string per row instead of
@@ -15,6 +15,7 @@ from pathlib import Path
 from anyverbatim import atomic, ids
 from anyverbatim.contract import ContextDocument, RecordingSource, load_document
 from anyverbatim.errors import ContractError
+from anyverbatim.render import TRANSCRIPT_MD
 
 log = logging.getLogger(__name__)
 
@@ -56,8 +57,8 @@ class Index:
         entries = sorted(self._entries.values(), key=_order)
         lines = ["# Recordings", ""]
         if entries:
-            lines += ["| Recorded | Title | Duration | Speakers |", "| --- | --- | --- | --- |"]
-            lines += [_row(source, self._speakers[source.id]) for source in entries]
+            lines += ["| Recorded | Title | Duration | Speakers | Text |", "| --- | --- | --- | --- | --- |"]
+            lines += [_row(self.root, source, self._speakers[source.id]) for source in entries]
         else:
             lines.append("No recordings yet.")
         path = self.root / INDEX_MD
@@ -76,11 +77,13 @@ def _order(source: RecordingSource) -> tuple[bool, float, str, str]:
     return source.recorded_at is None, newest, source.title.casefold(), source.id
 
 
-def _row(source: RecordingSource, labels: tuple[str, ...]) -> str:
+def _row(root: Path, source: RecordingSource, labels: tuple[str, ...]) -> str:
     title = source.title.strip() or source.file_name
     link = f"[{_cell(title)}]({source.id}/{_CONTEXT_MD})"
     speakers = _cell(", ".join(labels)) if labels else "-"
-    return f"| {_recorded(source.recorded_at)} | {link} | {_clock(source.duration_s)} | {speakers} |"
+    # A recording not run since transcript.md existed has none, and a link to it would be dead.
+    text = f"[transcript]({source.id}/{TRANSCRIPT_MD})" if (root / source.id / TRANSCRIPT_MD).is_file() else "-"
+    return f"| {_recorded(source.recorded_at)} | {link} | {_clock(source.duration_s)} | {speakers} | {text} |"
 
 
 def _recorded(moment: datetime | None) -> str:

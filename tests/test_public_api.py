@@ -220,6 +220,11 @@ def test_dataclass_fields_are_pinned_and_frozen(name: str) -> None:
     assert cls.__dataclass_params__.frozen
 
 
+def test_transcript_path_is_a_property_so_a_result_built_without_it_still_works() -> None:
+    assert isinstance(vars(anyverbatim.Result)["transcript_path"], property)
+    assert "transcript_path" not in {f.name for f in dataclasses.fields(anyverbatim.Result)}
+
+
 def test_the_stable_option_classes_are_the_config_ones() -> None:
     for name in ("Options", "AuthOptions", "YtdlpOptions", "AsrOptions", "TextOptions", "DiarizeOptions", "LLMOptions"):
         assert getattr(anyverbatim, name) is getattr(config, name)

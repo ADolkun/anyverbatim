@@ -1,6 +1,6 @@
 # Recordings
 
-`anyverbatim run` also transcribes your own recordings: audio or video files, folders of them, and iPhone Voice Memos synced to your Mac. A recording gets the same `context.json` and `context.md` as a YouTube video, plus speaker labels when more than one person talks.
+`anyverbatim run` also transcribes your own recordings: audio or video files, folders of them, and iPhone Voice Memos synced to your Mac. A recording gets the same `context.json`, `context.md` and `transcript.md` as a YouTube video, plus speaker labels when more than one person talks.
 
 This page is the full reference. The [README](../README.md) has the short version.
 
@@ -65,12 +65,13 @@ recordings/
   batch_report.json            what the last run did, per file
   rec-0123456789abcdef/
     context.json               the contract (see the README)
-    context.md                 the transcript as markdown
+    context.md                 the transcript as markdown, with timestamps
+    transcript.md              the same text without timestamps, for reading
     speakers.json              only once you have named speakers
     .stages/                   stored results of each stage, for reruns
 ```
 
-`index.md` is a table of recorded date, title, duration and speakers, newest first, each title linking to its `context.md`. It is rebuilt from the `context.json` files in the folder after each recording, so it is complete even when two runs overlap. It is the one file to give another tool.
+`index.md` is a table of recorded date, title, duration and speakers, newest first, each title linking to its `context.md`, and a last column linking its `transcript.md`, or `-` for a recording not run since that file existed. It is rebuilt from the `context.json` files in the folder after each recording, so it is complete even when two runs overlap. It is the one file to give another tool.
 
 `run` prints one line per recording:
 
@@ -122,7 +123,9 @@ Every stage is stored under the recording's `.stages/` folder, keyed by what it 
 
 A plain file keeps the title and date from its first run. A Voice Memo is different. If you rename it in Voice Memos, or if you first transcribed its shared file as a plain file, the next `memos:` run that selects it updates its record to the Voice Memos title and date from the stored stages, with no ASR and no LLM call.
 
-`anyverbatim render CONTEXT.json` rewrites `context.md` beside a `context.json`, from the stored document alone, and touches nothing else. `--stdout` prints the markdown instead of writing it.
+`anyverbatim render CONTEXT.json` rewrites `context.md` beside a `context.json`, from the stored document alone, and touches nothing else. `--transcript` renders `transcript.md` instead. `--stdout` prints the markdown instead of writing it.
+
+`transcript.md` is the text for reading or handing to an LLM: the title, a facts line (with each speaker's share when labelled), chapter headings, and every paragraph labelled `**Name:**` when more than one person talks. It has no `[mm:ss]` links, no footnotes and no provenance line. A recording made before `transcript.md` existed gets it on its next `run` with no ASR and no LLM call, or at once with `render --transcript`.
 
 ## Voice Memos
 
@@ -229,7 +232,7 @@ anyverbatim speakers rec-0123456789abcdef S1=Alice S3=Alice
 - **Clear:** `S2=` removes a name.
 - **Merge:** give two ids one name (`S1=Alice S3=Alice`) when the model split one person in two. They become one person: one label, their talk time added up in the header, and consecutive paragraphs joined.
 
-Naming rewrites `context.json`, `context.md` and `index.md`. No ASR worker and no LLM runs, so it takes a moment.
+Naming rewrites `context.json`, `context.md`, `transcript.md` and `index.md`. No ASR worker and no LLM runs, so it takes a moment.
 
 The names are saved in `speakers.json` beside `context.json`. They belong to the speaker attribution they were given for:
 

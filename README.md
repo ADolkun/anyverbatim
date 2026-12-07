@@ -64,7 +64,7 @@ No ChatGPT plan? Skip `login` and add `--llm none` to each `run`, or pick anothe
 | `run TARGET...` | Transcribe YouTube URLs or ids, files, folders, or `memos:` selectors. |
 | `memos` | List the iPhone Voice Memos synced to this Mac. |
 | `speakers TARGET [ID=NAME]...` | List, name or merge a recording's speakers. |
-| `render CONTEXT.json [--stdout]` | Rewrite the markdown from a `context.json`, or print it with `--stdout`. |
+| `render CONTEXT.json [--transcript] [--stdout]` | Rewrite `context.md` from a `context.json` (`transcript.md` with `--transcript`), or print it with `--stdout`. |
 | `fetch URL...` | Download a video's metadata, captions and audio without transcribing. |
 | `auth` | Set up your browser login for YouTube (see [docs/auth.md](docs/auth.md)). |
 | `login`, `logout` | Sign in to or out of ChatGPT, the default LLM. |
@@ -86,7 +86,8 @@ anyverbatim run URL... [--out DIR] [--auth SPEC] [--engine ID] [--source asr|cap
 Each video (playlists and channels are expanded) gets a folder `<out>/<video id>/` under `~/.local/share/anyverbatim/videos/`. It holds:
 
 - `context.json`, the versioned [contract](#contract-20)
-- `context.md`, the same transcript as markdown with a timestamped link per paragraph and YouTube chapters as headings
+- `context.md`, the same transcript as markdown with a timestamped link per paragraph, flag footnotes and YouTube chapters as headings
+- `transcript.md`, the same text for reading or handing to an LLM: the title, chapter headings and speaker labels, with no timestamps and no footnotes. It sits beside `context.md`, which stays the file to cite
 - the downloaded audio, plus `video.mp4` when [video](docs/library.md#video) is on
 
 `--source captions` trusts the video's manual caption track and falls back to ASR with a warning when there is none.
@@ -104,8 +105,8 @@ Files and folders (searched recursively) work like YouTube videos, with no downl
 **Recording other people needs their consent.** See [Privacy and consent](#privacy-and-responsible-use) before you do.
 
 - **Id.** A recording's id is `rec-` plus 16 hex digits: the first 16 of the SHA-256 of the transcribed audio stream's encoded packets. Renaming the file, editing its tags or remuxing it keeps the id. The same audio twice in a run is transcribed once.
-- **Folder.** `~/.local/share/anyverbatim/recordings/rec-0123456789abcdef/` holds `context.json`, `context.md` and, once you name speakers, `speakers.json`. Your file is only read, never copied or changed.
-- **`index.md`.** The recordings folder has an `index.md`: every recording by date, title, duration and speakers, newest first, each linking to its `context.md`. It is the one file to hand to another tool.
+- **Folder.** `~/.local/share/anyverbatim/recordings/rec-0123456789abcdef/` holds `context.json`, `context.md`, `transcript.md` and, once you name speakers, `speakers.json`. Your file is only read, never copied or changed.
+- **`index.md`.** The recordings folder has an `index.md`: every recording by date, title, duration and speakers, newest first, each linking to its `context.md` and, in the last column, its `transcript.md`. It is the one file to hand to another tool.
 - **Reruns.** A recording whose `context.json` is current is skipped. A rerun with other options redoes only the stages they reach. `--force` redoes everything, including paid LLM calls.
 - **Title and date** come from the file's tags, or its name, and never from its modification time.
 
@@ -288,7 +289,7 @@ document = result.document
 
 The stable surface is every name in `anyverbatim.__all__`, plus the modules `anyverbatim.errors`, `anyverbatim.contract` and `anyverbatim.config`; everything else is internal. [docs/library.md](docs/library.md) lists it, with the versioning policy and the breaking changes of each release.
 
-`process` takes a YouTube video or a local audio or video file and returns a `Result`: the `document`, the exact `context.json` bytes (`json_bytes`), its `directory`, the `markdown_path`, the `video_path` when the video track was requested, and what was `reused`. It takes any object that satisfies `anyverbatim.LLMClient` as `llm=`. Without one it uses the configured LLM, ChatGPT by default, and raises `ConfigError` until `anyverbatim login` has run once; `process(url, Options(llm=LLMOptions(provider="none")))` runs without an LLM. The library never opens a browser unless you pass `interactive=True`.
+`process` takes a YouTube video or a local audio or video file and returns a `Result`: the `document`, the exact `context.json` bytes (`json_bytes`), its `directory`, the `markdown_path` and `transcript_path`, the `video_path` when the video track was requested, and what was `reused`. It takes any object that satisfies `anyverbatim.LLMClient` as `llm=`. Without one it uses the configured LLM, ChatGPT by default, and raises `ConfigError` until `anyverbatim login` has run once; `process(url, Options(llm=LLMOptions(provider="none")))` runs without an LLM. The library never opens a browser unless you pass `interactive=True`.
 
 The default engine, `w-prod`, needs `anyverbatim[whisper]`, and the other engines and the diarizer need `anyverbatim[asr]`, so recordings, which are diarized by default, need `anyverbatim[whisper,asr]`. `anyverbatim.check_dependencies(options, source="youtube")` (or `"recording"`) raises `DependencyError` naming the missing extra, and `process` runs the same check before any request.
 
