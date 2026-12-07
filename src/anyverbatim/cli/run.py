@@ -333,7 +333,7 @@ def _timing(timing: pipeline.StageTiming) -> str:
 
 @dataclass
 class _Printer:
-    """Every line `run` prints but the text itself goes through `say`: to stdout, or to stderr under `--stdout`."""
+    """Lines that go to stdout without `--stdout` go through `say`, which moves them to stderr under it."""
 
     to_stdout: bool = False
     _printed: int = 0

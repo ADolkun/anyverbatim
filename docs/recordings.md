@@ -311,7 +311,7 @@ Recording other people needs their consent, and local law may require it. Anyone
 
 - The audio, your files and your Voice Memos library. They are read in place, never copied or uploaded.
 - Speech recognition and diarization.
-- The titles, file names, recording dates and speaker names you see in the output. The transcript files contain them, so check before you share a `context.json` or `context.md`.
+- The titles, file names, recording dates and speaker names you see in the output. The transcript files contain them, so check before you share a `context.json`, `context.md` or `transcript.md`.
 
 **Sent to the LLM provider:**
 

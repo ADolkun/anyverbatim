@@ -1320,7 +1320,7 @@ class _FileRun:
 
 @dataclass
 class _Transcription:
-    """The source-agnostic part of a run, from the audio or a manual caption track to `context.json` and `context.md`.
+    """The source-agnostic part of a run, audio or manual captions to `context.json`, `context.md`, `transcript.md`.
 
     asr (or manual captions) → second opinion → normalize → punctuate → correct → numeric → numerals → build → write.
     """
@@ -1628,7 +1628,7 @@ class _Transcription:
 def _write_context(directory: Path, document: ContextDocument, version: str, key: str, assignment: str | None) -> None:
     dumped = dump_document(document)
     checkpoints = StageStore(directory)
-    # The record goes first and comes back last, so it never vouches for a half-written pair of files.
+    # The record goes first and comes back last, so it never vouches for half-written files.
     checkpoints.discard("context")
     atomic.write_text(directory / CONTEXT_MD, render_markdown(document))
     atomic.write_text(directory / TRANSCRIPT_MD, render_transcript(document))

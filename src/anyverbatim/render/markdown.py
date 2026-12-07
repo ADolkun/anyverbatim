@@ -20,6 +20,11 @@ _ESCAPE = re.compile(
     r"|&(?=#\d+;|#[xX][0-9a-fA-F]+;|[A-Za-z][A-Za-z0-9]*;)"
 )
 
+# A block marker at the start of a paragraph that nothing precedes: the escaped text keeps `-`, `+`, `#` and the
+# `.` or `)` of a number. A run of `*` or `_` is already escaped by _ESCAPE, so only `---` needs its own case.
+_BLOCK_START = re.compile(r"^(?:(?=#{1,6}(?:\s|$))|(?=[-+](?:\s|$))|\d{1,9}(?=[.)](?:\s|$)))")
+_RULE = re.compile(r"-{3,}")
+
 # The edit stage that records the replaced text for flags whose footnote shows a "was" value.
 _BEFORE_STAGE = {"entity_corrected": "correction", "numeric_fixed": "numeric"}
 # Timing and overlap provenance for programs; they say nothing a reader of the text can act on.
@@ -130,10 +135,14 @@ class _Renderer:
         for chapter_index, group in groupby(self._blocks(), key=lambda segments: segments[0].chapter):
             if chapter_index is not None and chapter_index != current_chapter:
                 chapter = doc.chapters[chapter_index]
-                stamp = f"{self._link(chapter.start)} " if self._timed else ""
-                blocks.append(f"## {stamp}{_escape(chapter.title)}")
+                title = _escape(chapter.title)
+                if self._timed:
+                    blocks.append(f"## {self._link(chapter.start)} {title}")
+                elif title.strip():
+                    blocks.append(f"## {title}")
                 current_chapter = chapter_index
-            blocks += [self._paragraph(segments) for segments in group]
+            paragraphs = (self._paragraph(segments) for segments in group)
+            blocks += paragraphs if self._timed else (text for text in paragraphs if text)
         return blocks
 
     def _blocks(self) -> list[list[Segment]]:
@@ -170,7 +179,13 @@ class _Renderer:
         head = [self._link(start)] if self._timed else []
         if self._labelled and paragraph.speaker is not None:
             head.append(f"**{_escape(self._names[paragraph.speaker])}:**")
-        head.append(_joined(segments, [self._segment(segment) for segment in segments]))
+        text = _joined(segments, [self._segment(segment) for segment in segments])
+        if not self._timed:
+            if not text:
+                return ""
+            if not head:
+                text = _escape_block_start(text)
+        head.append(text)
         return " ".join(head)
 
     def _segment(self, segment: Segment) -> str:
@@ -241,6 +256,12 @@ def _joined(segments: Sequence[Segment], rendered: Sequence[str]) -> str:
 
 def _escape_positions(text: str) -> set[int]:
     return {match.start() for match in _ESCAPE.finditer(text)}
+
+
+def _escape_block_start(text: str) -> str:
+    if _RULE.fullmatch(text):
+        return f"\\{text}"
+    return _BLOCK_START.sub(lambda match: f"{match.group()}\\", text, count=1)
 
 
 def _escape(text: str) -> str:

@@ -602,6 +602,73 @@ def test_transcript_escapes_as_the_markdown_does(make_doc: MakeDoc, seg: MakeSeg
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("- yes", "\\- yes"),
+        ("-", "\\-"),
+        ("+ x", "\\+ x"),
+        ("# x", "\\# x"),
+        ("###### x", "\\###### x"),
+        ("#", "\\#"),
+        ("2. The second point", "2\\. The second point"),
+        ("2024. That year", "2024\\. That year"),
+        ("3) Third", "3\\) Third"),
+        ("7.", "7\\."),
+        ("---", "\\---"),
+        ("-----", "\\-----"),
+        ("***", "\\*\\*\\*"),
+        ("___", "\\_\\_\\_"),
+    ],
+)
+def test_an_untimed_paragraph_never_opens_as_a_markdown_block(
+    make_doc: MakeDoc, seg: MakeSeg, text: str, expected: str
+) -> None:
+    assert render_transcript(make_doc([seg(text, 0.0, 1.0)])).endswith(f"\n\n{expected}\n")
+
+
+@pytest.mark.parametrize(
+    "text", ["-yes", "#hashtag", "####### seven", "1234567890. ten digits", "2.5 percent", "a - b", "-- dash", "--"]
+)
+def test_an_untimed_paragraph_leaves_text_that_is_no_block_marker(make_doc: MakeDoc, seg: MakeSeg, text: str) -> None:
+    assert render_transcript(make_doc([seg(text, 0.0, 1.0)])).endswith(f"\n\n{text}\n")
+
+
+def test_a_labelled_untimed_paragraph_needs_no_block_escape(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [seg("- yes", 0.0, 1.0, speaker="S1"), seg("2. no", 1.0, 2.0, paragraph=1, speaker="S2")],
+        speakers={"S1": ("Alice", 1.0), "S2": ("Bob", 1.0)},
+    )
+    assert render_transcript(doc).endswith("**Alice:** - yes\n\n**Bob:** 2. no\n")
+
+
+def test_a_timed_paragraph_is_not_block_escaped(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    assert render_markdown(make_doc([seg("- yes", 0.0, 1.0)])).endswith("(https://youtu.be/AAAAAAAAAAA?t=0) - yes\n")
+
+
+def test_an_untimed_transcript_skips_empty_paragraphs(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [seg("one", 0.0, 1.0), seg("  ", 1.0, 2.0, paragraph=1), seg("two", 2.0, 3.0, paragraph=2)],
+    )
+    assert render_transcript(doc).endswith("\n\none\n\ntwo\n")
+
+
+def test_an_untimed_transcript_skips_an_empty_labelled_paragraph(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [seg("Hi.", 0.0, 1.0, speaker="S1"), seg("", 1.0, 2.0, paragraph=1, speaker="S2")],
+        speakers={"S1": ("Alice", 1.0), "S2": ("Bob", 1.0)},
+    )
+    assert render_transcript(doc).endswith("\n\n**Alice:** Hi.\n")
+
+
+def test_an_untimed_transcript_has_no_heading_for_a_blank_chapter_title(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [seg("one", 0.0, 1.0, chapter=0), seg("two", 1.0, 2.0, paragraph=1, chapter=1)], chapters={0: " ", 1: "Next"}
+    )
+    assert render_transcript(doc).endswith("\n\none\n\n## Next\n\ntwo\n")
+    assert "\n## [00:00](https://youtu.be/AAAAAAAAAAA?t=0)  \n" in render_markdown(doc)
+
+
 def test_a_transcript_labels_every_paragraph_when_speakers_differ(make_doc: MakeDoc, seg: MakeSeg) -> None:
     doc = make_doc(
         [
