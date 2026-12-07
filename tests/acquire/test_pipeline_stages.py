@@ -1,7 +1,9 @@
 """The full `run` pipeline with a fake yt-dlp, a fake ASR worker and a fake LLM: stages, store, LLM and captions."""
 
 import json
+import os
 import shutil
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -15,7 +17,8 @@ from click.testing import CliRunner
 from click.testing import Result as CliResult
 
 from anyverbatim import config, pipeline, stages, store
-from anyverbatim.acquire import session
+from anyverbatim.acquire import audio, session
+from anyverbatim.acquire.metadata import info_path
 from anyverbatim.acquire.session import BatchReport
 from anyverbatim.asr import registry
 from anyverbatim.asr import runner as asr_runner
@@ -694,6 +697,26 @@ def test_switching_engines_keeps_the_other_engines_output(session_kit: SessionKi
     assert stored(results[0])["asr"] is False
     assert len(worker.calls) == 2, "switching back decodes nothing"
     assert [path.split("/")[0] for path in worker_dirs(session_kit)] == ["w-prod", "w-vad"]
+
+
+def test_an_engine_change_on_a_finished_video_remakes_the_wav_without_a_request(
+    session_kit: SessionKit, worker: FakeWorker
+) -> None:
+    yt = zh_yt(session_kit)
+    run(session_kit, yt)
+    vdir = session_kit.out / ZH
+    assert not (vdir / "audio.wav").exists()
+    stale = time.time() - 2 * audio.INFO_MAX_AGE_S
+    os.utime(info_path(vdir), (stale, stale))
+    store.StageStore(vdir).discard("context")
+    requests, converted = len(yt.calls), ffmpeg_calls(session_kit)
+
+    _, results, _ = run(session_kit, yt, options=config.load_options(overrides={"asr": {"engine": "w-vad"}}))
+
+    assert len(yt.calls) == requests
+    assert ffmpeg_calls(session_kit) > converted
+    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "w-vad"]
+    assert results[0].outcome.status is session.VideoStatus.OK
 
 
 def bump(monkeypatch: pytest.MonkeyPatch, *stage_names: str) -> None:

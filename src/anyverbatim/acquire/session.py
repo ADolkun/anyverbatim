@@ -295,7 +295,7 @@ class FetchSession:
         want_audio = self._options.audio and audio
         want_captions = self._options.captions and captions
         captions_done = not want_captions or _load_tracks(vdir) is not None
-        audio_done = not want_audio or _audio_ready(vdir)
+        audio_done = not want_audio or _native_audio_ready(vdir)
         video_done = not self._options.video or ready_video(vdir) is not None
         prior = _load_prior(
             vdir,
@@ -672,17 +672,14 @@ def _load_tracks(vdir: Path) -> list[dict[str, object]] | None:
     return entries
 
 
-def _audio_ready(vdir: Path) -> bool:
+def _native_audio_ready(vdir: Path) -> bool:
+    """Whether the downloaded audio is kept and valid; the WAV is remade from it locally, so it does not count."""
     try:
         expected = load_metadata(vdir).duration
     except OSError, YtDlpError:
         return False
     native = find_audio(vdir)
-    return (
-        native is not None
-        and _duration_if_valid(native, expected) is not None
-        and _duration_if_valid(vdir / WAV_NAME, expected) is not None
-    )
+    return native is not None and _duration_if_valid(native, expected) is not None
 
 
 def _duration_if_valid(path: Path, expected: float | None) -> float | None:
