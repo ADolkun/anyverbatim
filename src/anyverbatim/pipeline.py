@@ -401,26 +401,25 @@ def check_dependencies(options: config.Options | None = None, *, source: SourceK
     """Raise `DependencyError` naming the extra to install when an engine a run of this source needs is missing.
 
     Checks the ASR engine `options` select for `source` (`[asr] engine`, else `w-runs-lid` for a recording when
-    `[asr] languages` is set, else `w-prod`), the diarizer when the source is diarized (`[diarize] mode`: recordings
-    unless it is `off`, YouTube only when it is `on`), and the numeric second-opinion engine when one is on; each names
-    the extra its library comes from (`whisper` or `asr`). Nothing is imported or downloaded. An unknown engine is a
-    `ConfigError`, an unknown `source` a `ValueError`. `process` runs the same check before any request.
+    `[asr] languages` is set, else `w-prod`), the diarizer unless `[diarize] mode` is `off` (YouTube in captions mode
+    too, since a video without a manual track falls back to ASR), and the numeric second-opinion engine when one is
+    on; each names the extra its library comes from (`whisper` or `asr`), so YouTube with the default options needs
+    both. Nothing is imported or downloaded. An unknown engine is a `ConfigError`, an unknown `source` a `ValueError`.
+    `process` runs the same check before any request.
     """
     if source not in _SOURCES:
         raise ValueError(f"source must be one of {', '.join(_SOURCES)}, not {source!r}")
     options = options or config.load_options()
     registry.check_dependencies(registry.get(_engine_id(source, options.asr)))
-    diarizer = _diarizer(options.diarize, source)
+    diarizer = _diarizer(options.diarize)
     if diarizer is not None:
         diarize_registry.check_dependencies(diarizer)
     if options.text.numeric_second_opinion != "off":
         registry.check_dependencies(registry.get(options.text.numeric_second_opinion))
 
 
-def _diarizer(options: config.DiarizeOptions, source: SourceKind) -> DiarizerDef | None:
-    if options.mode == "on" or (options.mode == "auto" and source == "recording"):
-        return diarize_registry.get(_DIARIZER)
-    return None
+def _diarizer(options: config.DiarizeOptions) -> DiarizerDef | None:
+    return None if options.mode == "off" else diarize_registry.get(_DIARIZER)
 
 
 def _failure(result: VideoResult) -> Exception:
@@ -710,7 +709,7 @@ def _settings(
         clock=clock,
         language=_forced_language(options.asr.language, definition),
         languages=languages,
-        diarizer=_diarizer(options.diarize, kind),
+        diarizer=_diarizer(options.diarize),
     )
 
 
@@ -1493,6 +1492,7 @@ class _Transcription:
         inputs: dict[str, JsonValue] = {"text": _text_key(previous.stretches), "llm": self.settings.llm_id}
         _mark_conversation(inputs, previous.stretches)
         key = _key("punctuate", inputs)
+        speakers = _conversation_speakers(previous.stretches)
 
         def compute() -> _TextResult:
             stretches = previous.stretches
@@ -1512,7 +1512,7 @@ class _Transcription:
                 client=llm,
                 checkpoint_dir=self.store.work_dir("punctuate"),
                 languages=[stretch.language for stretch in stretches],
-                speakers=[stretch.speaker for stretch in stretches],
+                speakers=speakers,
             )
             failed = set(result.failed)
             note = "the LLM's punctuation changed the words twice, so this stretch was kept as transcribed"
@@ -1540,6 +1540,7 @@ class _Transcription:
             "creator_note": context.creator_note,
         }
         _mark_conversation(inputs, previous.stretches)
+        speakers = _conversation_speakers(previous.stretches)
 
         def compute() -> _TextResult:
             stretches = previous.stretches
@@ -1551,7 +1552,7 @@ class _Transcription:
                 checkpoint_dir=self.store.work_dir("correct"),
                 confidence=stages.word_confidence(stretches),
                 languages=[stretch.language for stretch in stretches],
-                speakers=[stretch.speaker for stretch in stretches],
+                speakers=speakers,
             )
             return _TextResult(
                 stretches=with_results(stretches, result.texts, result.edits, result.flags), usage=result.usage
@@ -1718,10 +1719,22 @@ def _remove(path: Path) -> None:
 
 
 def _mark_conversation(inputs: dict[str, JsonValue], stretches: Sequence[Stretch]) -> None:
-    # Diarized prompts say the text is a conversation, so a stage stored before they did is not reused. Added only
-    # then, so an undiarized document keeps its key.
-    if any(stretch.speaker is not None for stretch in stretches):
+    # Prompts with speaker ids say the text is a conversation, so a stage stored before they did is not reused. Added
+    # only then, so an undiarized document keeps its key.
+    if _conversation_speakers(stretches):
         inputs["conversation"] = True
+
+
+def _conversation_speakers(stretches: Sequence[Stretch]) -> list[str | None]:
+    """Each stretch's speaker for the LLM prompts when two or more people speak, else nothing.
+
+    Ids tell people apart and say nothing more, so a one-speaker document's prompts stay byte-identical to its
+    undiarized ones and the stored replies answer them. No prompt version is bumped for this: a one-speaker recording
+    made with the earlier prompts keeps its document until something else rebuilds it.
+    """
+    if len({stretch.speaker for stretch in stretches} - {None}) <= 1:
+        return []
+    return [stretch.speaker for stretch in stretches]
 
 
 def _text_key(stretches: Sequence[Stretch]) -> str:

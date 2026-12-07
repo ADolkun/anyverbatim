@@ -10,7 +10,9 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from acquire_fixture import FakeProc, FakeYtDlp, SessionKit
+
+# Autouse: every YouTube run here is undiarized, and none can start the real diarization worker.
+from acquire_fixture import FakeProc, FakeYtDlp, SessionKit, undiarized_youtube  # noqa: F401
 from click.testing import CliRunner
 from click.testing import Result as CliResult
 from pipeline_fixture import FakeLLM
@@ -590,10 +592,10 @@ def settings_for(kit: SessionKit, options: config.Options) -> pipeline._Settings
     )
 
 
-def test_the_default_run_key_is_the_one_made_before_the_creator_note_existed(
+def test_the_undiarized_run_key_is_the_one_made_before_the_creator_note_existed(
     session_kit: SessionKit, worker: FakeWorker
 ) -> None:
-    default = settings_for(session_kit, config.load_options())
+    default = settings_for(session_kit, config.load_options(overrides={"diarize": {"mode": "off"}}))
     versions = pipeline.stage_versions()
     before = input_hash(
         "context",
@@ -1253,6 +1255,7 @@ def test_a_caller_needs_only_the_public_names(
         asr=yv.AsrOptions(engine="w-prod", source="captions", memory_cap_gib=None),
         text=yv.TextOptions(correct=True, chapters="auto", numeric_second_opinion="off", script="zh-Hans"),
         llm=yv.LLMOptions(provider="none"),
+        diarize=yv.DiarizeOptions(mode="off"),
     )
     yv.check_dependencies(options)
     assert yv.expand("https://www.youtube.com/playlist?list=PLsynthetic", auth="none", options=options) == [

@@ -70,7 +70,8 @@ class TextOptions:
 
 @dataclass(frozen=True)
 class DiarizeOptions:
-    # "auto" labels speakers in recordings and leaves YouTube videos undiarized; "on" and "off" force it either way.
+    # "auto" is the project's default policy, which follows its future changes: today it labels speakers in every
+    # source transcribed with ASR, recordings and YouTube videos alike. "on" pins that; "off" never diarizes.
     mode: Literal["auto", "on", "off"] = "auto"
 
 

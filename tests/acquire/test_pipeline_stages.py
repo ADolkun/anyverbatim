@@ -11,7 +11,9 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from acquire_fixture import FakeYtDlp, SessionKit, llm_ready
+
+# Autouse: every YouTube run here is undiarized, and none can start the real diarization worker.
+from acquire_fixture import FakeYtDlp, SessionKit, llm_ready, undiarized_youtube  # noqa: F401
 from chatgpt_fakes import store_account
 from click.testing import CliRunner
 from click.testing import Result as CliResult
@@ -189,6 +191,10 @@ def _punctuated(text: str) -> str:
 
 def found(_name: str) -> object:
     return object()
+
+
+# For a test that replaces the session config yet runs to the end: its runs stay undiarized, as the module pins.
+UNDIARIZED = '[diarize]\nmode = "off"\n'
 
 
 @pytest.fixture(autouse=True)
@@ -1243,7 +1249,7 @@ def test_an_unresolvable_model_family_fails_once_before_any_request(
 def test_interactivity_reaches_the_llm_checks(
     session_kit: SessionKit, worker: FakeWorker, monkeypatch: pytest.MonkeyPatch, interactive: bool
 ) -> None:
-    (session_kit.home / ".config" / "anyverbatim" / "config.toml").unlink()
+    session_kit.config_file.write_text(UNDIARIZED, encoding="utf-8")
     seen: list[tuple[str, object]] = []
 
     def check_ready(_options: config.LLMOptions, **kwargs: object) -> None:
@@ -1262,7 +1268,7 @@ def test_interactivity_reaches_the_llm_checks(
 def test_cli_default_llm_without_a_sign_in_names_login_and_llm_none(
     session_kit: SessionKit, worker: FakeWorker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (session_kit.home / ".config" / "anyverbatim" / "config.toml").unlink()
+    session_kit.config_file.write_text(UNDIARIZED, encoding="utf-8")
     refused = invoke(session_kit, zh_yt(session_kit), monkeypatch, ZH)
     assert refused.exit_code == 1
     assert "anyverbatim login" in refused.output
@@ -1275,8 +1281,9 @@ def test_cli_default_llm_without_a_sign_in_names_login_and_llm_none(
 def test_cli_llm_spec_switches_provider_over_the_configured_one(
     session_kit: SessionKit, worker: FakeWorker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config_file = session_kit.home / ".config" / "anyverbatim" / "config.toml"
-    config_file.write_text('[llm]\nprovider = "openai-compat"\nmodel = "m"\nbase_url = "http://127.0.0.1:8080/v1"\n')
+    session_kit.config_file.write_text(
+        '[llm]\nprovider = "openai-compat"\nmodel = "m"\nbase_url = "http://127.0.0.1:8080/v1"\n' + UNDIARIZED
+    )
     built: list[config.LLMOptions] = []
 
     def client_from_options(options: config.LLMOptions, **_kwargs: object) -> FakeLLM:
