@@ -33,13 +33,21 @@ _TRAILING = re.compile(r"[\u2000-\u206f\"')）】」』》〕\]]+$")
 _LEADING = re.compile(r"^[\u2000-\u206f\"'(（「『《【〔\[]+")
 
 
+TRANSCRIPT_MD = "transcript.md"
+
+
 def render_markdown(doc: ContextDocument) -> str:
-    return _Renderer(doc).render()
+    return _Renderer(doc, timed=True).render()
+
+
+def render_transcript(doc: ContextDocument) -> str:
+    return _Renderer(doc, timed=False).render()
 
 
 class _Renderer:
-    def __init__(self, doc: ContextDocument) -> None:
+    def __init__(self, doc: ContextDocument, *, timed: bool) -> None:
         self._doc = doc
+        self._timed = timed
         self._hours = doc.source.duration_s >= _HOUR
         self._footnotes: list[str] = []
         self._names = {speaker.id: speaker.label for speaker in doc.speakers}
@@ -63,16 +71,17 @@ class _Renderer:
             facts += [self._clock(source.duration_s), f"{_WATCH_URL}{source.id}"]
         else:
             facts = self._recording_facts(source)
+        if self._labelled:
+            facts.append(f"Speakers: {self._shares()}")
         title = source.title if isinstance(source, YouTubeSource) else source.title.strip() or source.file_name
-        return [f"# {_escape(title)}", " · ".join(facts), self._provenance()]
+        header = [f"# {_escape(title)}", " · ".join(facts)]
+        return [*header, self._provenance()] if self._timed else header
 
     def _recording_facts(self, source: RecordingSource) -> list[str]:
         facts: list[str] = []
         if source.recorded_at is not None:
             facts.append(f"Recorded {_recorded(source.recorded_at)}")
         facts += [self._clock(source.duration_s), _escape(_ORIGIN.get(source.origin, source.file_name))]
-        if self._labelled:
-            facts.append(f"Speakers: {self._shares()}")
         return facts
 
     def _shares(self) -> str:
@@ -115,13 +124,14 @@ class _Renderer:
     def _body(self) -> list[str]:
         doc = self._doc
         blocks: list[str] = []
-        if not doc.chapters:
+        if self._timed and not doc.chapters:
             blocks.append("## Transcript")
         current_chapter: int | None = None
         for chapter_index, group in groupby(self._blocks(), key=lambda segments: segments[0].chapter):
             if chapter_index is not None and chapter_index != current_chapter:
                 chapter = doc.chapters[chapter_index]
-                blocks.append(f"## {self._link(chapter.start)} {_escape(chapter.title)}")
+                stamp = f"{self._link(chapter.start)} " if self._timed else ""
+                blocks.append(f"## {stamp}{_escape(chapter.title)}")
                 current_chapter = chapter_index
             blocks += [self._paragraph(segments) for segments in group]
         return blocks
@@ -157,16 +167,18 @@ class _Renderer:
         first = segments[0]
         paragraph = self._doc.paragraphs[first.paragraph]
         start = paragraph.start if first.id == paragraph.first_segment else first.start
-        head = self._link(start)
+        head = [self._link(start)] if self._timed else []
         if self._labelled and paragraph.speaker is not None:
-            head += f" **{_escape(self._names[paragraph.speaker])}:**"
-        return f"{head} {_joined(segments, [self._segment(segment) for segment in segments])}"
+            head.append(f"**{_escape(self._names[paragraph.speaker])}:**")
+        head.append(_joined(segments, [self._segment(segment) for segment in segments]))
+        return " ".join(head)
 
     def _segment(self, segment: Segment) -> str:
         text = segment.text.replace("\r", " ").replace("\n", " ")
         escaped = _escape_positions(text)
         markers: dict[int, list[str]] = {}
-        for flag in sorted(_visible_flags(segment), key=lambda f: (f.char_end, f.char_start, f.kind, f.note)):
+        flags = _visible_flags(segment) if self._timed else []
+        for flag in sorted(flags, key=lambda f: (f.char_end, f.char_start, f.kind, f.note)):
             self._footnotes.append(self._footnote(segment, flag))
             markers.setdefault(flag.char_end, []).append(f"[^{len(self._footnotes)}]")
         out: list[str] = []

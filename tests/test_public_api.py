@@ -53,6 +53,7 @@ EXPECTED_ALL = [
     "parse_youtube",
     "process",
     "quantity_tokens",
+    "render_transcript",
     "video_file",
     "video_url",
 ]
@@ -112,6 +113,7 @@ FUNCTIONS: dict[str, str] = {
     ),
     "load_document": "(source: Path | str) -> ContextDocument",
     "quantity_tokens": "(text: str) -> list[QToken]",
+    "render_transcript": "(doc: ContextDocument) -> str",
 }
 
 

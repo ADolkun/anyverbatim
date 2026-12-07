@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -7,7 +8,7 @@ from click.testing import CliRunner
 
 from anyverbatim.cli import main
 from anyverbatim.contract import ContextDocument, Edit, Flag, Segment, TranscriptRun
-from anyverbatim.render import render_markdown
+from anyverbatim.render import render_markdown, render_transcript
 
 MakeDoc = Callable[..., ContextDocument]
 MakeSeg = Callable[..., Segment]
@@ -114,6 +115,18 @@ def test_golden(
 ) -> None:
     rendered = render_markdown(build(make_doc, seg, flag))
     assert rendered == (GOLDEN / f"{name}.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("name", "build"), [("zh", zh_doc), ("en", en_doc), ("recording", recording_doc)])
+def test_transcript_golden(
+    name: str,
+    build: Callable[[MakeDoc, MakeSeg, MakeFlag], ContextDocument],
+    make_doc: MakeDoc,
+    seg: MakeSeg,
+    flag: MakeFlag,
+) -> None:
+    rendered = render_transcript(build(make_doc, seg, flag))
+    assert rendered == (GOLDEN / f"{name}.transcript.md").read_text(encoding="utf-8")
 
 
 def test_footnote_sits_at_the_flagged_occurrence_and_other_occurrences_stay_plain(
@@ -554,3 +567,85 @@ def test_the_render_command_reads_a_1_1_document_as_its_2_0_upgrade(tmp_path: Pa
     result = CliRunner().invoke(main, ["render", "--stdout", str(context)])
     assert result.exit_code == 0, result.output
     assert result.output == (FIXTURES / "pipeline" / "fxMixZhEn01" / "context.md").read_text(encoding="utf-8")
+
+
+def test_a_transcript_has_no_timestamps_footnotes_or_provenance(
+    make_doc: MakeDoc, seg: MakeSeg, flag: MakeFlag
+) -> None:
+    text = "Revenue grew 12% in Q3."
+    doc = make_doc(
+        [
+            seg(text, 3.0, 8.0, flags=[flag("low_confidence", text, "12%", note="n")]),
+            seg("Late news.", 3725.9, 3730.0, paragraph=1),
+        ],
+        duration_s=3800.0,
+    )
+    body = render_transcript(doc)
+    assert not re.search(r"\[\d+:\d\d|\[\^", body)
+    assert "youtu.be/AAAAAAAAAAA?t=" not in body
+    assert "Transcript:" not in body
+    assert body.endswith("Revenue grew 12% in Q3.\n\nLate news.\n")
+    assert doc.segments[0].flags[0].kind == "low_confidence"
+
+
+def test_transcript_chapters_are_plain_and_there_is_no_transcript_heading(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    chaptered = make_doc([seg("one", 5.5, 9.0, chapter=0)], chapters={0: "Q&A [live]"})
+    assert "\n## Q&A \\[live\\]\n\none\n" in render_transcript(chaptered)
+    flat = render_transcript(make_doc([seg("one", 5.5, 9.0)]))
+    assert "## " not in flat
+
+
+def test_transcript_escapes_as_the_markdown_does(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    text = "Guidance for next_quarter stays at *flat* [sic] and A&T ~5~."
+    assert render_transcript(make_doc([seg(text, 0.0, 1.0)])).endswith(
+        "Guidance for next_quarter stays at \\*flat\\* \\[sic\\] and A&T \\~5\\~.\n"
+    )
+
+
+def test_a_transcript_labels_every_paragraph_when_speakers_differ(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [
+            seg("Hi.", 0.0, 1.0, paragraph=0, speaker="S1"),
+            seg("Hello.", 1.0, 2.0, paragraph=1, speaker="S2"),
+            seg("Again.", 9.0, 10.0, paragraph=2, speaker="S1"),
+        ],
+        speakers={"S1": ("Alice", 2.0), "S2": ("Bob", 1.0)},
+    )
+    body = render_transcript(doc)
+    assert body.splitlines()[2].endswith("Speakers: Alice (67%) · Bob (33%)")
+    assert body.endswith("**Alice:** Hi.\n\n**Bob:** Hello.\n\n**Alice:** Again.\n")
+
+
+def test_a_transcript_of_one_person_has_no_labels(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    single = make_doc([seg("one.", 0.0, 1.0, speaker="S1")], speakers={"S1": (None, 1.0)})
+    shared = make_doc(
+        [seg("Hi.", 0.0, 1.0, speaker="S1"), seg("Hello.", 1.0, 2.0, paragraph=1, speaker="S2")],
+        speakers={"S1": ("Alice", 1.0), "S2": ("Alice", 1.0)},
+    )
+    for doc in (single, shared):
+        body = render_transcript(doc)
+        assert "Speaker" not in body
+        assert "**" not in body
+
+
+def test_a_diarized_video_shows_its_speakers_in_both_renderings(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [seg("Hi.", 0.0, 1.0, speaker="S1"), seg("Hello.", 1.0, 2.0, paragraph=1, speaker="S2")],
+        speakers={"S1": (None, 1.0), "S2": (None, 1.0)},
+    )
+    facts = (
+        "Example Channel · 2026-01-01 · 10:00 · https://youtu.be/AAAAAAAAAAA"
+        " · Speakers: Speaker 1 (50%) · Speaker 2 (50%)"
+    )
+    assert f"\n{facts}\n" in render_markdown(doc)
+    assert f"\n{facts}\n" in render_transcript(doc)
+
+
+def test_an_undiarized_video_header_has_no_speakers(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    assert "Speakers" not in render_markdown(make_doc([seg("x", 0.0, 1.0)]))
+
+
+def test_a_transcript_without_segments_is_its_header(make_doc: MakeDoc) -> None:
+    assert render_transcript(make_doc([])) == (
+        "# Example Title\n\nExample Channel · 2026-01-01 · 10:00 · https://youtu.be/AAAAAAAAAAA\n"
+    )

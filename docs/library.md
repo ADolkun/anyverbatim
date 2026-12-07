@@ -15,6 +15,7 @@ Everything in `anyverbatim.__all__`, plus the modules `anyverbatim.errors`, `any
 | `parse_youtube(text) -> YouTubeRef \| None`, `YouTubeRef`, `RefKind`, `video_url(video_id)` | Classify a YouTube URL or id as a video, playlist or channel. |
 | `check_dependencies(options=None, *, source="youtube") -> None` | Raise `DependencyError` naming the missing extra, before any work. |
 | `load_document`, `ContextDocument` | Read and model `context.json` (contract 2.0); the sub-models are in `anyverbatim.contract`. |
+| `render_transcript(doc) -> str` | The document as timestamp-free markdown, the text of `transcript.md`: title, facts line, chapter headings and speaker labels, with no `[mm:ss]` links, flag footnotes or provenance line. |
 | `Options`, `AuthOptions`, `YtdlpOptions`, `AsrOptions`, `TextOptions`, `DiarizeOptions`, `LLMOptions` | The options; also in `anyverbatim.config`. |
 | `LLMClient`, `LLMRequest`, `LLMResponse`, `Usage` | The protocol an injected LLM implements. |
 | `ProgressEvent` | What the `progress` callback receives: `id`, `stage`, `detail` and `retry`. |
