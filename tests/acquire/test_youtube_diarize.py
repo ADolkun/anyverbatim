@@ -160,6 +160,11 @@ def options(**overrides: Mapping[str, object]) -> config.Options:
     return config.load_options(overrides=overrides)
 
 
+def age_the_extraction(kit: SessionKit) -> None:
+    stale = time.time() - 2 * audio.INFO_MAX_AGE_S
+    os.utime(info_path(kit.out / VIDEO), (stale, stale))
+
+
 def test_a_video_transcribed_with_asr_is_diarized_by_default(
     session_kit: SessionKit, worker: Worker, diarizer: Diarizer
 ) -> None:
@@ -216,6 +221,26 @@ def test_a_manual_caption_track_is_never_diarized(session_kit: SessionKit, worke
     assert "diarize" not in [event.stage for event in events]
 
 
+def test_a_manual_caption_document_made_undiarized_is_rebuilt_with_no_request_worker_or_llm_call(
+    session_kit: SessionKit, worker: Worker, diarizer: Diarizer
+) -> None:
+    yt = session_kit.yt()
+    yt.tracks[VIDEO] = {"en": json.dumps(MANUAL)}
+    run(session_kit, yt, options(asr={"source": "captions"}, diarize={"mode": "off"}), llm=FakeLLM())
+    before = outputs(session_kit)
+    age_the_extraction(session_kit)
+    yt_calls = len(yt.calls)
+
+    llm = FakeLLM()
+    _, results, events = run(session_kit, yt, options(asr={"source": "captions"}), llm=llm)
+
+    assert "skip" not in [event.stage for event in events], "the run key changed with the default diarizer"
+    assert document(results).speakers == ()
+    assert len(yt.calls) == yt_calls
+    assert (worker.calls, diarizer.calls, llm.requests) == ([], [], [])
+    assert outputs(session_kit) == before
+
+
 def test_the_asr_fallback_of_captions_mode_is_diarized(
     session_kit: SessionKit, worker: Worker, diarizer: Diarizer
 ) -> None:
@@ -226,11 +251,6 @@ def test_the_asr_fallback_of_captions_mode_is_diarized(
     assert doc.transcript.runs[0].kind == "asr"
     assert [s.id for s in doc.speakers] == ["S1", "S2"]
     assert len(diarizer.calls) == 1
-
-
-def age_the_extraction(kit: SessionKit) -> None:
-    stale = time.time() - 2 * audio.INFO_MAX_AGE_S
-    os.utime(info_path(kit.out / VIDEO), (stale, stale))
 
 
 def test_a_one_voice_video_made_undiarized_is_rediarized_with_no_request_and_no_llm_call(
