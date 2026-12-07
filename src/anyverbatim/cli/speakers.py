@@ -27,10 +27,10 @@ def speakers_command(target: str, assignments: tuple[str, ...], out: Path | None
     TARGET is the recording's folder, its context.json, or its rec-... id. Without ID=NAME arguments it lists each
     speaker's id, name, talk time and first line. With them it names the speakers: `S1=Alice S2=Bob`; `S2=` clears a
     name, and giving two ids one name merges them into one person (one label, summed talk time, consecutive
-    paragraphs joined). Then context.json, context.md and the recordings index.md are rewritten; no ASR worker or
-    LLM runs. The names are kept in speakers.json beside context.json and apply only to the speaker attribution they
-    were given for: re-diarizing, or a change to attribution or ASR, drops them with a warning, never mislabelling a
-    speaker. Names are never sent to an LLM.
+    paragraphs joined). Then context.json, context.md, transcript.md and the recordings index.md are rewritten; no
+    ASR worker or LLM runs. The names are kept in speakers.json beside context.json and apply only to the speaker
+    attribution they were given for: re-diarizing, or a change to attribution or ASR, drops them with a warning,
+    never mislabelling a speaker. Names are never sent to an LLM.
     """
     try:
         directory = _resolve(target, out)

@@ -53,6 +53,7 @@ EXPECTED_ALL = [
     "parse_youtube",
     "process",
     "quantity_tokens",
+    "render_transcript",
     "video_file",
     "video_url",
 ]
@@ -112,6 +113,7 @@ FUNCTIONS: dict[str, str] = {
     ),
     "load_document": "(source: Path | str) -> ContextDocument",
     "quantity_tokens": "(text: str) -> list[QToken]",
+    "render_transcript": "(doc: ContextDocument) -> str",
 }
 
 
@@ -216,6 +218,11 @@ def test_dataclass_fields_are_pinned_and_frozen(name: str) -> None:
     fields = [f"{f.name}: {type_text(f.type)}{default_text(f)}" for f in dataclasses.fields(cls)]
     assert fields == DATACLASSES[name]
     assert cls.__dataclass_params__.frozen
+
+
+def test_transcript_path_is_a_property_so_a_result_built_without_it_still_works() -> None:
+    assert isinstance(vars(anyverbatim.Result)["transcript_path"], property)
+    assert "transcript_path" not in {f.name for f in dataclasses.fields(anyverbatim.Result)}
 
 
 def test_the_stable_option_classes_are_the_config_ones() -> None:

@@ -15,6 +15,7 @@ Everything in `anyverbatim.__all__`, plus the modules `anyverbatim.errors`, `any
 | `parse_youtube(text) -> YouTubeRef \| None`, `YouTubeRef`, `RefKind`, `video_url(video_id)` | Classify a YouTube URL or id as a video, playlist or channel. |
 | `check_dependencies(options=None, *, source="youtube") -> None` | Raise `DependencyError` naming the missing extra, before any work. |
 | `load_document`, `ContextDocument` | Read and model `context.json` (contract 2.0); the sub-models are in `anyverbatim.contract`. |
+| `render_transcript(doc) -> str` | The document as timestamp-free markdown, the text of `transcript.md`: title, facts line, chapter headings and speaker labels, with no `[mm:ss]` links, flag footnotes or provenance line. |
 | `Options`, `AuthOptions`, `YtdlpOptions`, `AsrOptions`, `TextOptions`, `DiarizeOptions`, `LLMOptions` | The options; also in `anyverbatim.config`. |
 | `LLMClient`, `LLMRequest`, `LLMResponse`, `Usage` | The protocol an injected LLM implements. |
 | `ProgressEvent` | What the `progress` callback receives: `id`, `stage`, `detail` and `retry`. |
@@ -29,7 +30,7 @@ Everything in `anyverbatim.__all__`, plus the modules `anyverbatim.errors`, `any
 
 `target` is a YouTube video URL or id, or a path to a local audio or video file (a `PathLike` is always a file). It takes one source: a playlist or channel URL, or a folder, raises `ValueError`, so a caller loops over files itself, and `expand` lists a playlist or channel. `options` defaults to the configured options (`config.toml`). `out` is the output root; by default `~/.local/share/anyverbatim/videos` for a video and `.../recordings` for a recording (both under `$ANYVERBATIM_HOME` when it is set).
 
-A recording gets the id `rec-` plus 16 hex digits of the hash of its audio, and a folder of that name holding `context.json`, `context.md` and the stored stages. Its title and recording date come from the file's own tags, and nothing in the library sets them. As `anyverbatim run` does, `process` also rewrites the recordings root's `index.md` and `batch_report.json`. See [docs/recordings.md](recordings.md#the-recording-id).
+A recording gets the id `rec-` plus 16 hex digits of the hash of its audio, and a folder of that name holding `context.json`, `context.md`, `transcript.md` and the stored stages. Its title and recording date come from the file's own tags, and nothing in the library sets them. As `anyverbatim run` does, `process` also rewrites the recordings root's `index.md` and `batch_report.json`. See [docs/recordings.md](recordings.md#the-recording-id).
 
 `auth`, `captions` and `cookies_first` apply to YouTube only, and `None` means the default (`captions=True`, `cookies_first=False`, the configured auth source). Giving any of them for a file raises `ValueError`.
 
@@ -56,8 +57,9 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `kind` | `"youtube"` or `"recording"`. Matches `document.source.kind`. |
 | `document` | The `ContextDocument`. |
 | `json_bytes` | The exact bytes of `context.json`, read while the source's lock was held. Store these, not a re-dump of `document`: a document of an older contract minor re-dumps differently. |
-| `directory` | The source's folder, holding `context.json`, `context.md` and the downloaded media. |
+| `directory` | The source's folder, holding `context.json`, `context.md`, `transcript.md` and the downloaded media. |
 | `markdown_path` | `directory / "context.md"`. |
+| `transcript_path` | `directory / "transcript.md"`: the text of `render_transcript(document)`, without timestamps. A property, not a field, so a `Result` built without it keeps working. |
 | `video_path` | The validated `video.mp4` when the video track was requested (`ytdlp.video`), else `None`. It is probed under the same lock as `json_bytes`; a video that is missing or cannot be probed fails the call with `stage == "video"`. |
 | `reused` | What an earlier run already had: `context` when the whole document was current, otherwise any of `info`, `captions`, `audio`, `wav`, `video`. |
 | `notices` | The stages that could not run as asked (for example punctuation without an LLM). They are also in `document.quality.warnings`. |

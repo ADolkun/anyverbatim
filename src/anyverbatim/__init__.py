@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         check_dependencies,
         process,
     )
+    from anyverbatim.render import render_transcript
     from anyverbatim.text.numbers import QKind, QToken, quantity_tokens
 
 __version__ = version("anyverbatim")
@@ -62,6 +63,7 @@ _LAZY = {
     "parse_youtube": "anyverbatim.ids",
     "process": "anyverbatim.pipeline",
     "quantity_tokens": "anyverbatim.text.numbers",
+    "render_transcript": "anyverbatim.render",
     "video_file": "anyverbatim.acquire.video",
     "video_url": "anyverbatim.ids",
 }
@@ -96,6 +98,7 @@ __all__ = [
     "parse_youtube",
     "process",
     "quantity_tokens",
+    "render_transcript",
     "video_file",
     "video_url",
 ]

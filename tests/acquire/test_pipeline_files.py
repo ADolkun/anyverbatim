@@ -45,6 +45,7 @@ from anyverbatim.index import INDEX_MD
 from anyverbatim.llm.protocol import LLMClient, LLMRequest, LLMResponse, Usage
 from anyverbatim.mlx_worker import without_wav
 from anyverbatim.pipeline import ProgressEvent, Result, VideoResult, process, process_files
+from anyverbatim.render import render_transcript
 
 NOW = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
 TITLE = "Synthetic weekly sync"
@@ -327,6 +328,10 @@ def test_a_recording_end_to_end_gives_a_2_0_document_markdown_and_index(
     assert "meeting.m4a" in markdown
     assert "youtu" not in markdown
     assert "Speaker" not in markdown, "a single speaker needs no label"
+    transcript = (rdir / "transcript.md").read_text(encoding="utf-8")
+    assert transcript == render_transcript(doc)
+    assert transcript.startswith(f"# {TITLE}\n")
+    assert "[00:" not in transcript
     assert not (rdir / "audio.wav").exists()
     assert media.converted == ["meeting.m4a"]
     assert path.read_text(encoding="utf-8") == "alpha\n.m4a\n", "the source file is never modified"
@@ -350,7 +355,30 @@ def test_a_recording_end_to_end_gives_a_2_0_document_markdown_and_index(
     assert [(v["id"], v["status"], v["audio_s"]) for v in batch["videos"]] == [(rec_id(), "ok", 12.5)]
     index = (session_kit.out / "index.md").read_text(encoding="utf-8")
     assert f"[{TITLE}]({rec_id()}/context.md)" in index
+    assert f"[transcript]({rec_id()}/transcript.md)" in index
     assert "| 00:12 |" in index
+
+
+def test_a_current_recording_without_a_transcript_gets_it_back_with_no_work(
+    session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path
+) -> None:
+    path = media.add(tmp_path / "in" / "meeting.m4a", tags={"title": TITLE})
+    run_files(session_kit, [path], llm=FakeLLM())
+    rdir = session_kit.out / rec_id()
+    expected = (rdir / "transcript.md").read_bytes()
+    document = (rdir / "context.json").read_bytes()
+    (rdir / "transcript.md").unlink()
+    llm = FakeLLM()
+    calls = (len(worker.calls), media.converted.copy())
+
+    _, results, events = run_files(session_kit, [path], llm=llm)
+
+    assert [e.stage for e in events] == ["skip"]
+    assert results[0].outcome.reused == ("context",)
+    assert (rdir / "transcript.md").read_bytes() == expected
+    assert (rdir / "context.json").read_bytes() == document
+    assert llm.requests == []
+    assert (len(worker.calls), media.converted) == calls
 
 
 def test_a_done_file_is_skipped_even_renamed_or_remuxed(
@@ -1007,6 +1035,8 @@ def test_a_rename_rewrites_json_markdown_record_and_index_and_a_rerun_skips(
     assert "**Bob:**" in markdown
     assert "**Speaker 3:**" in markdown
     assert "Speakers: Alice (" in markdown
+    assert (rdir / "transcript.md").read_text(encoding="utf-8") == render_transcript(after)
+    assert "**Alice:**" in (rdir / "transcript.md").read_text(encoding="utf-8")
     assert "| Alice, Bob, Speaker 3 |" in (session_kit.out / INDEX_MD).read_text(encoding="utf-8")
     saved = json.loads((rdir / "speakers.json").read_text(encoding="utf-8"))
     assert saved["names"] == {"S1": "Alice", "S2": "Bob"}

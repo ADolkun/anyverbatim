@@ -1,4 +1,4 @@
-"""`anyverbatim run`: transcribe, refine the text and write `context.json` plus `context.md` per video or recording.
+"""`anyverbatim run`: transcribe, refine the text and write `context.json`, `context.md` and `transcript.md` per source.
 
 Stages, per video under its directory lock: metadata, captions and audio (the fetch session's) → asr (the worker
 subprocess, which also plans the VAD chunks, then the diarization worker when the source is diarized; the stage turns
@@ -87,7 +87,7 @@ from anyverbatim.llm import check_ready, client_from_options
 from anyverbatim.llm.protocol import LLMClient
 from anyverbatim.llm.retry import RetryingClient
 from anyverbatim.mlx_worker import without_wav
-from anyverbatim.render import render_markdown
+from anyverbatim.render import TRANSCRIPT_MD, render_markdown, render_transcript
 from anyverbatim.stages import (
     SourceInfo,
     Stretch,
@@ -155,6 +155,7 @@ __all__ = [
     "CONTEXT_MD",
     "LLM_STAGES",
     "STAGES",
+    "TRANSCRIPT_MD",
     "ProgressEvent",
     "ProgressStage",
     "Result",
@@ -260,6 +261,10 @@ class Result:
     video_path: Path | None
     reused: tuple[str, ...]
     notices: tuple[str, ...]
+
+    @property
+    def transcript_path(self) -> Path:
+        return self.directory / TRANSCRIPT_MD
 
 
 def process(
@@ -823,9 +828,10 @@ def _run_source(
 ) -> VideoResult:
     """Run one source of any kind under its directory lock, and record its own failure as its outcome.
 
-    A current document is reused, its Markdown written again when missing, and handed to `reuse`; otherwise `run`
-    makes it, from a cleared stage store under `--force`. `current` can reject a reusable document whose source
-    record is out of date: `run` then rebuilds it from the stored stages. Only what ends the batch is raised.
+    A current document is reused, its Markdown renderings written again when missing, and handed to `reuse`;
+    otherwise `run` makes it, from a cleared stage store under `--force`. `current` can reject a reusable document
+    whose source record is out of date: `run` then rebuilds it from the stored stages. Only what ends the batch is
+    raised.
     """
     trace = _Trace(source_id, settings.emit)
     try:
@@ -837,6 +843,8 @@ def _run_source(
                 settings.emit(ProgressEvent(source_id, "skip", f"{CONTEXT_JSON} exists"))
                 if not (sdir / CONTEXT_MD).is_file():
                     atomic.write_text(sdir / CONTEXT_MD, render_markdown(document))
+                if not (sdir / TRANSCRIPT_MD).is_file():
+                    atomic.write_text(sdir / TRANSCRIPT_MD, render_transcript(document))
                 result = reuse(document)
             else:
                 if settings.force:
@@ -1312,7 +1320,7 @@ class _FileRun:
 
 @dataclass
 class _Transcription:
-    """The source-agnostic part of a run, from the audio or a manual caption track to `context.json` and `context.md`.
+    """The source-agnostic part of a run, audio or manual captions to `context.json`, `context.md`, `transcript.md`.
 
     asr (or manual captions) → second opinion → normalize → punctuate → correct → numeric → numerals → build → write.
     """
@@ -1620,9 +1628,10 @@ class _Transcription:
 def _write_context(directory: Path, document: ContextDocument, version: str, key: str, assignment: str | None) -> None:
     dumped = dump_document(document)
     checkpoints = StageStore(directory)
-    # The record goes first and comes back last, so it never vouches for a half-written pair of files.
+    # The record goes first and comes back last, so it never vouches for half-written files.
     checkpoints.discard("context")
     atomic.write_text(directory / CONTEXT_MD, render_markdown(document))
+    atomic.write_text(directory / TRANSCRIPT_MD, render_transcript(document))
     atomic.write_text(directory / CONTEXT_JSON, dumped)
     sha = hashlib.sha256(dumped.encode("utf-8")).hexdigest()
     mark = _ContextMark(sha256=sha, assignment=assignment, names=speakers.digest(directory))

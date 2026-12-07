@@ -51,7 +51,7 @@ The commands assume `anyverbatim` is on your `PATH`; from a checkout, write `uv 
 
 ```
 anyverbatim login                                     # once, for the default LLM
-anyverbatim run https://www.youtube.com/watch?v=VIDEO_ID
+anyverbatim run 'https://www.youtube.com/watch?v=VIDEO_ID'    # quote it: zsh reads ? and & itself
 anyverbatim run meeting.m4a                           # a recording; folders work too
 anyverbatim run memos:new                             # new iPhone Voice Memos
 anyverbatim speakers rec-0123456789abcdef S1=Alice S2=Bob
@@ -61,10 +61,10 @@ No ChatGPT plan? Skip `login` and add `--llm none` to each `run`, or pick anothe
 
 | Command | What it does |
 |---|---|
-| `run TARGET...` | Transcribe YouTube URLs or ids, files, folders, or `memos:` selectors. |
+| `run TARGET... [--stdout]` | Transcribe YouTube URLs or ids, files, folders, or `memos:` selectors. `--stdout` prints each text without timestamps on stdout and everything else on stderr. |
 | `memos` | List the iPhone Voice Memos synced to this Mac. |
 | `speakers TARGET [ID=NAME]...` | List, name or merge a recording's speakers. |
-| `render CONTEXT.json [--stdout]` | Rewrite the markdown from a `context.json`, or print it with `--stdout`. |
+| `render CONTEXT.json [--transcript] [--stdout]` | Rewrite `context.md` from a `context.json` (`transcript.md` with `--transcript`), or print it with `--stdout`. |
 | `fetch URL...` | Download a video's metadata, captions and audio without transcribing. |
 | `auth` | Set up your browser login for YouTube (see [docs/auth.md](docs/auth.md)). |
 | `login`, `logout` | Sign in to or out of ChatGPT, the default LLM. |
@@ -75,18 +75,30 @@ No ChatGPT plan? Skip `login` and add `--llm none` to each `run`, or pick anothe
 
 A run takes one kind of target: YouTube, or local (files, folders and memos, which can be mixed). Exit codes: 0 ok, 1 some sources failed, 2 auth error, 3 batch stopped (a YouTube cooldown).
 
+## For agents
+
+A program or agent that wants a transcript as text:
+
+- Quote the URL, because zsh reads `?` and `&` in it: `anyverbatim run 'https://www.youtube.com/watch?v=VIDEO_ID' --stdout`.
+- `--stdout` prints only the transcript text on stdout, the `transcript.md` of each source as it finishes, with a blank line between two documents. The ✓ lines, notices, progress, the summary and the paths go to stderr. A failed source prints nothing on stdout, and the exit codes are the same.
+- The ✓ line shows the path of `context.md`. `transcript.md` is in the same folder, and so is `context.json`. `--quiet` still works for local targets only.
+- Run `anyverbatim status` first. With no terminal, `run` never opens a sign-in browser: it stops before any download and says to run `anyverbatim login`.
+- An hour of audio takes minutes. If your tool calls time out, start `run` in the background and read `transcript.md` from that folder afterwards.
+- To read a transcript that is already on disk, including during a YouTube cooldown, run `anyverbatim render <folder>/context.json --transcript --stdout`. It makes no request, starts no worker and calls no LLM.
+
 ## YouTube
 
 ```
 anyverbatim run URL... [--out DIR] [--auth SPEC] [--engine ID] [--source asr|captions] [--correct/--no-correct]
                       [--chapters auto|none] [--diarize/--no-diarize] [--language CODE] [--glossary TERMS]
-                      [--llm SPEC] [--captions/--no-captions] [--force] [--ignore-cooldown]
+                      [--llm SPEC] [--captions/--no-captions] [--force] [--ignore-cooldown] [--stdout]
 ```
 
 Each video (playlists and channels are expanded) gets a folder `<out>/<video id>/` under `~/.local/share/anyverbatim/videos/`. It holds:
 
 - `context.json`, the versioned [contract](#contract-20)
-- `context.md`, the same transcript as markdown with a timestamped link per paragraph and YouTube chapters as headings
+- `context.md`, the same transcript as markdown with a timestamped link per paragraph, flag footnotes and YouTube chapters as headings
+- `transcript.md`, the same text for reading or handing to an LLM: the title, chapter headings and speaker labels, with no timestamps and no footnotes. It sits beside `context.md`, which stays the file to cite
 - the downloaded audio, plus `video.mp4` when [video](docs/library.md#video) is on
 
 `--source captions` trusts the video's manual caption track and falls back to ASR with a warning when there is none.
@@ -104,8 +116,8 @@ Files and folders (searched recursively) work like YouTube videos, with no downl
 **Recording other people needs their consent.** See [Privacy and consent](#privacy-and-responsible-use) before you do.
 
 - **Id.** A recording's id is `rec-` plus 16 hex digits: the first 16 of the SHA-256 of the transcribed audio stream's encoded packets. Renaming the file, editing its tags or remuxing it keeps the id. The same audio twice in a run is transcribed once.
-- **Folder.** `~/.local/share/anyverbatim/recordings/rec-0123456789abcdef/` holds `context.json`, `context.md` and, once you name speakers, `speakers.json`. Your file is only read, never copied or changed.
-- **`index.md`.** The recordings folder has an `index.md`: every recording by date, title, duration and speakers, newest first, each linking to its `context.md`. It is the one file to hand to another tool.
+- **Folder.** `~/.local/share/anyverbatim/recordings/rec-0123456789abcdef/` holds `context.json`, `context.md`, `transcript.md` and, once you name speakers, `speakers.json`. Your file is only read, never copied or changed.
+- **`index.md`.** The recordings folder has an `index.md`: every recording by date, title, duration and speakers, newest first, each linking to its `context.md` and, in the last column, its `transcript.md`. It is the one file to hand to another tool.
 - **Reruns.** A recording whose `context.json` is current is skipped. A rerun with other options redoes only the stages they reach. `--force` redoes everything, including paid LLM calls.
 - **Title and date** come from the file's tags, or its name, and never from its modification time.
 
@@ -144,7 +156,7 @@ The stages run in this order:
 8. For Mandarin, Chinese numerals written as digits (see [Numerals](#numerals)).
 9. Sentences, paragraphs, chapters and the documents.
 
-Every stage is stored under `.stages/` in the source's folder (the numerals stage only when it runs), keyed by what it read. A rerun with other options recomputes only the stages those options reach, an interrupted run resumes, and a source whose `context.json` is current is skipped. `--force` discards the stored stages and recomputes every one, including the paid LLM calls. The 16 kHz WAV is deleted once the transcript and the speaker turns are stored; the compressed audio of a video stays.
+Every stage is stored under `.stages/` in the source's folder (the numerals stage only when it runs), keyed by what it read. A rerun with other options recomputes only the stages those options reach, an interrupted run resumes, and a source whose `context.json` is current is skipped. `--force` discards the stored stages and recomputes every one, including the paid LLM calls. The 16 kHz WAV is deleted once the transcript and the speaker turns are stored; the compressed audio of a video stays, and a rerun that needs the WAV again converts it locally, with no request to YouTube.
 
 **Engines and memory.** The default engine, `w-prod`, is mlx-whisper large-v3. ASR and diarization run in separate worker processes under a memory watch, so a runaway model cannot take down the Mac. The worker is killed if its physical footprint passes `memory_cap_gib` (default: half of physical memory) or if the system's available memory falls below 10%. The batch then stops with a fix for whichever one fired, and the next run resumes from the chunks already finished. On an 8 GiB Mac the default cap of 4 GiB may be too tight for `w-prod`; raise it (at most 90% of physical memory) in `~/.config/anyverbatim/config.toml`:
 
@@ -288,7 +300,7 @@ document = result.document
 
 The stable surface is every name in `anyverbatim.__all__`, plus the modules `anyverbatim.errors`, `anyverbatim.contract` and `anyverbatim.config`; everything else is internal. [docs/library.md](docs/library.md) lists it, with the versioning policy and the breaking changes of each release.
 
-`process` takes a YouTube video or a local audio or video file and returns a `Result`: the `document`, the exact `context.json` bytes (`json_bytes`), its `directory`, the `markdown_path`, the `video_path` when the video track was requested, and what was `reused`. It takes any object that satisfies `anyverbatim.LLMClient` as `llm=`. Without one it uses the configured LLM, ChatGPT by default, and raises `ConfigError` until `anyverbatim login` has run once; `process(url, Options(llm=LLMOptions(provider="none")))` runs without an LLM. The library never opens a browser unless you pass `interactive=True`.
+`process` takes a YouTube video or a local audio or video file and returns a `Result`: the `document`, the exact `context.json` bytes (`json_bytes`), its `directory`, the `markdown_path` and `transcript_path`, the `video_path` when the video track was requested, and what was `reused`. It takes any object that satisfies `anyverbatim.LLMClient` as `llm=`. Without one it uses the configured LLM, ChatGPT by default, and raises `ConfigError` until `anyverbatim login` has run once; `process(url, Options(llm=LLMOptions(provider="none")))` runs without an LLM. The library never opens a browser unless you pass `interactive=True`.
 
 The default engine, `w-prod`, needs `anyverbatim[whisper]`, and the other engines and the diarizer need `anyverbatim[asr]`, so recordings, which are diarized by default, need `anyverbatim[whisper,asr]`. `anyverbatim.check_dependencies(options, source="youtube")` (or `"recording"`) raises `DependencyError` naming the missing extra, and `process` runs the same check before any request.
 
