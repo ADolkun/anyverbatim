@@ -70,5 +70,6 @@ def check_dependencies(definition: DiarizerDef) -> None:
     if missing:
         raise DependencyError(
             f"the {definition.spec.id} diarizer needs {', '.join(missing)}, which is not installed; "
-            f"install anyverbatim[{_EXTRA}] (in a checkout: uv sync --extra {_EXTRA})"
+            f"install anyverbatim[{_EXTRA}] (in a checkout: uv sync --extra {_EXTRA}), or turn diarization off with "
+            '--no-diarize, [diarize] mode = "off", or DiarizeOptions(mode="off")'
         )

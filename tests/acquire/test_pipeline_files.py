@@ -10,9 +10,8 @@ from functools import partial
 from pathlib import Path
 from typing import override
 
-import numpy as np
 import pytest
-from acquire_fixture import SessionKit
+from acquire_fixture import Diarizer, SessionKit
 from click.testing import CliRunner
 from click.testing import Result as CliResult
 from pydantic import JsonValue, ValidationError
@@ -35,11 +34,8 @@ from anyverbatim.asr.runner import WorkerResult
 from anyverbatim.cli import main
 from anyverbatim.contract import ContextDocument, RecordingSource, Word, load_document
 from anyverbatim.diarize import attribution
-from anyverbatim.diarize import protocol as diarize_protocol
 from anyverbatim.diarize import registry as diarize_registry
 from anyverbatim.diarize import runner as diarize_runner
-from anyverbatim.diarize.protocol import DiarizeRequest, FileDiarization, Turn
-from anyverbatim.diarize.runner import DiarizeResult
 from anyverbatim.errors import ConfigError, ContractError, DependencyError, EngineError, LLMError, MediaValidationError
 from anyverbatim.index import INDEX_MD
 from anyverbatim.llm.protocol import LLMClient, LLMRequest, LLMResponse, Usage
@@ -147,64 +143,8 @@ def word_start(index: int) -> float:
     return 1.0 + index * 0.5
 
 
-FRAME_S = 0.01
-FRAMES = 1250
-
-
-@dataclass
-class Diarizer:
-    """Stands in for the diarization worker: `turns` are (first word, last word, channel), with the channel active
-    from the first word's start to the last word's end; leaves what a finished worker leaves."""
-
-    turns: list[tuple[int, int, int]] = field(default_factory=lambda: [(0, len(SPOKEN) - 1, 0)])
-    calls: list[DiarizeRequest] = field(default_factory=list[DiarizeRequest])
-    error: EngineError | None = None
-    # Leaves a probabilities file that disagrees with its turns file.
-    truncated: bool = False
-
-    def __call__(self, request: DiarizeRequest, *, python: str | None = None) -> DiarizeResult:
-        self.calls.append(request)
-        if self.error is not None:
-            raise self.error
-        out = Path(request.out_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        spec = request.diarizer.spec
-        probs = np.zeros((FRAMES, spec.max_speakers), dtype=np.float32)
-        turns: list[Turn] = []
-        for first, last, channel in self.turns:
-            start, end = word_start(first), word_start(last) + 0.4
-            probs[round(start / FRAME_S) : round(end / FRAME_S), channel] = 0.9
-            turns.append(Turn(start=start, end=end, speaker=channel))
-        (job,) = request.files
-        atomic.write_bytes(diarize_protocol.probs_path(out, job.id), probs.astype("<f2").tobytes())
-        stored = FileDiarization(
-            diarizer=spec.id,
-            file=job.id,
-            duration_s=12.5,
-            threshold=request.diarizer.threshold(),
-            frame_s=FRAME_S,
-            frames=FRAMES,
-            channels=spec.max_speakers,
-            num_speakers=len({turn.speaker for turn in turns}),
-            turns=tuple(turns),
-        )
-        atomic.write_json(diarize_protocol.turns_path(out, job.id), stored.model_dump(mode="json"))
-        atomic.write_json(out / diarize_protocol.FINGERPRINT_FILE, request.fingerprint())
-        metrics = diarize_protocol.RunMetrics(
-            diarizer=spec.id,
-            files=1,
-            files_diarized=1,
-            files_skipped=0,
-            load_s=0.0,
-            diarize_s=0.0,
-            audio_s=12.5,
-            peak_memory_bytes=None,
-            max_rss_bytes=0,
-        )
-        atomic.write_json(out / diarize_protocol.METRICS_FILE, metrics.model_dump(mode="json"))
-        if self.truncated:
-            atomic.write_bytes(diarize_protocol.probs_path(out, job.id), b"\x00\x00")
-        return DiarizeResult(out, metrics, 0, 0.0)
+def spans(count: int) -> list[tuple[float, float]]:
+    return [(word_start(i), word_start(i) + 0.4) for i in range(count)]
 
 
 @dataclass
@@ -241,7 +181,7 @@ def engine_installed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def diarizer(monkeypatch: pytest.MonkeyPatch) -> Diarizer:
-    fake = Diarizer()
+    fake = Diarizer(spans(len(SPOKEN)), 12.5)
     monkeypatch.setattr(diarize_runner, "run_worker", fake)
     return fake
 
@@ -848,38 +788,38 @@ def test_cli_diarize_flags_set_the_mode(
     assert "2 speakers" in result.output
 
 
-def test_youtube_with_auto_is_not_diarized_and_keeps_its_keys(session_kit: SessionKit) -> None:
-    youtube = settings(session_kit, "youtube")
-    assert youtube.diarizer is None
-    off = pipeline._settings(
-        config.load_options(overrides={"diarize": {"mode": "off"}}),
+def youtube_settings(kit: SessionKit, mode: str) -> pipeline._Settings:
+    return pipeline._settings(
+        config.load_options(overrides={"diarize": {"mode": mode}}),
         None,
-        session_kit.out,
+        kit.out,
         kind="youtube",
         force=False,
         captions=True,
         emit=lambda _e: None,
         clock=lambda: NOW,
     )
-    assert youtube.run_key() == off.run_key()
+
+
+def test_youtube_with_auto_is_diarized_like_on(session_kit: SessionKit) -> None:
+    youtube = settings(session_kit, "youtube")
+    assert youtube.diarizer is not None
+    assert youtube.diarizer.spec.id == "d-nemotron-8bit"
+    assert youtube.run_key() == youtube_settings(session_kit, "on").run_key()
+    assert youtube.run_key() != youtube_settings(session_kit, "off").run_key()
     decoding = pipeline._Decoding(youtube, "pubVideo001", session_kit.out / "pubVideo001", "en")
+    assert decoding.diarize_request() is not None
+    assert settings(session_kit, "recording").diarizer is not None
+
+
+def test_youtube_with_diarization_off_keeps_the_asr_key_it_always_had(session_kit: SessionKit) -> None:
+    # The run key is pinned in test_pipeline_run.py, whose YouTube runs are all undiarized.
+    off = youtube_settings(session_kit, "off")
+    assert off.diarizer is None
+    decoding = pipeline._Decoding(off, "pubVideo001", session_kit.out / "pubVideo001", "en")
     assert decoding.diarize_request() is None
     request = decoding.asr_request()
     assert decoding.asr_key(request, None) == pipeline._key("asr", {"request": without_wav(request.fingerprint())})
-
-    forced = pipeline._settings(
-        config.load_options(overrides={"diarize": {"mode": "on"}}),
-        None,
-        session_kit.out,
-        kind="youtube",
-        force=False,
-        captions=True,
-        emit=lambda _e: None,
-        clock=lambda: NOW,
-    )
-    assert forced.diarizer is not None
-    assert forced.run_key() != youtube.run_key()
-    assert settings(session_kit, "recording").diarizer is not None
 
 
 def test_a_failed_diarization_is_an_engine_error_and_a_rerun_keeps_the_decode(
@@ -989,6 +929,7 @@ def test_list_mode_shows_each_speakers_id_name_talk_time_and_a_short_first_line(
     session_kit: SessionKit, media: Media, worker: Worker, diarizer: Diarizer, tmp_path: Path
 ) -> None:
     worker.spoken = tuple(f"word{i}" for i in range(22))
+    diarizer.spans = spans(22)
     diarized(session_kit, media, diarizer, tmp_path, turns=[(0, 10, 0), (11, 21, 3)])
     result = speakers_cli(session_kit, rec_id())
     assert result.exit_code == 0, result.output
@@ -1506,7 +1447,7 @@ def test_stretch_languages_change_only_the_asr_key_of_a_recording_with_a_chunked
 
 def test_an_empty_glossary_keeps_the_youtube_run_key_and_a_glossary_changes_it(session_kit: SessionKit) -> None:
     def run_key(**text: object) -> str:
-        options = config.load_options(overrides={"text": text})
+        options = config.load_options(overrides={"text": text, "diarize": {"mode": "off"}})
         return pipeline._settings(
             options,
             None,
@@ -1519,7 +1460,8 @@ def test_an_empty_glossary_keeps_the_youtube_run_key_and_a_glossary_changes_it(s
         ).run_key()
 
     # An empty glossary adds nothing to the key; the pin moves with each stage version bump (guards-v2 last).
-    # It is the key of a document made when fillers were kept by default, which the new default no longer matches.
+    # It is the key of an undiarized document made when fillers were kept by default, which the new defaults no longer
+    # match.
     assert run_key(fillers="keep") == "c4d68430f484fe322cb0c911aa2855515e4b912cab292131fe42bf584db2123d"
     assert run_key() != run_key(fillers="keep")
     assert run_key(glossary=()) == run_key(glossary=(" ", "")) == run_key()
@@ -1554,7 +1496,7 @@ def test_the_glossary_is_trimmed_deduplicated_and_capped(session_kit: SessionKit
         )
 
 
-def test_only_a_diarized_documents_punctuate_and_correct_keys_say_it_is_a_conversation(
+def test_only_a_conversations_punctuate_and_correct_keys_say_it_is_one(
     session_kit: SessionKit,
     media: Media,
     worker: Worker,
@@ -1583,3 +1525,17 @@ def test_only_a_diarized_documents_punctuate_and_correct_keys_say_it_is_a_conver
     plain_keys = {stage: inputs for stage, inputs in keyed if stage in ("punctuate", "correct")}
     assert set(plain_keys) == {"punctuate", "correct"}
     assert all("conversation" not in inputs for inputs in plain_keys.values())
+
+    alone = media.add(tmp_path / "memo.m4a", packets="beta")
+    run_files(session_kit, [alone], off, llm=FakeLLM())
+    keyed.clear()
+    diarizer.turns = None
+    llm = FakeLLM()
+    _, results, _ = run_files(session_kit, [alone], llm=llm)
+    one_voice = results[0].document
+    assert one_voice is not None
+    assert [s.id for s in one_voice.speakers] == ["S1"]
+    one_voice_keys = {stage: inputs for stage, inputs in keyed if stage in ("punctuate", "correct")}
+    assert set(one_voice_keys) == {"punctuate", "correct"}
+    assert all("conversation" not in inputs for inputs in one_voice_keys.values())
+    assert llm.requests == [], "one voice sends the undiarized prompts, which the stored replies answer"

@@ -8,11 +8,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from acquire_fixture import SessionKit, llm_ready
+from acquire_fixture import Diarizer, SessionKit, llm_ready
 from click.testing import CliRunner, Result
 from test_pipeline_files import (  # noqa: F401
     SPOKEN,
-    Diarizer,
     FakeLLM,
     Media,
     Worker,

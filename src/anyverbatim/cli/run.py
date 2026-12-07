@@ -58,7 +58,10 @@ from anyverbatim.ytdlp.runner import redact
 @click.option(
     "--diarize/--no-diarize",
     default=None,
-    help="Label who speaks when (Speaker 1, Speaker 2, ...). Default: on for recordings, off for YouTube videos.",
+    help=(
+        "Label who speaks when (Speaker 1, Speaker 2, ...). Default: on for everything transcribed with ASR; a "
+        "manual caption track is never diarized."
+    ),
 )
 @click.option(
     "--glossary",

@@ -22,14 +22,14 @@ _HOUR = 3600
     help="Output root where a recording or video id is looked up (default: the recordings or videos folder).",
 )
 def speakers_command(target: str, assignments: tuple[str, ...], out: Path | None) -> None:
-    """List or name the speakers of a diarized recording, without transcribing anything again.
+    """List or name the speakers of a diarized video or recording, without transcribing anything again.
 
-    TARGET is the recording's folder, its context.json, or its rec-... id. Without ID=NAME arguments it lists each
-    speaker's id, name, talk time and first line. With them it names the speakers: `S1=Alice S2=Bob`; `S2=` clears a
-    name, and giving two ids one name merges them into one person (one label, summed talk time, consecutive
-    paragraphs joined). Then context.json, context.md, transcript.md and the recordings index.md are rewritten; no
-    ASR worker or LLM runs. The names are kept in speakers.json beside context.json and apply only to the speaker
-    attribution they were given for: re-diarizing, or a change to attribution or ASR, drops them with a warning,
+    TARGET is the source's folder, its context.json, its video id or its rec-... id. Without ID=NAME arguments it
+    lists each speaker's id, name, talk time and first line. With them it names the speakers: `S1=Alice S2=Bob`; `S2=`
+    clears a name, and giving two ids one name merges them into one person (one label, summed talk time, consecutive
+    paragraphs joined). Then context.json, context.md, transcript.md and, for a recording, the recordings index.md are
+    rewritten; no ASR worker or LLM runs. The names are kept in speakers.json beside context.json and apply only to the
+    speaker attribution they were given for: re-diarizing, or a change to attribution or ASR, drops them with a warning,
     never mislabelling a speaker. Names are never sent to an LLM.
     """
     try:
@@ -65,14 +65,14 @@ def _resolve(target: str, out: Path | None) -> Path:
         return path.parent
     if ids.is_video_id(target) or ids.is_recording_id(target):
         return paths.source_dir(target, out)
-    raise click.UsageError(f"{target!r} is not a folder, a context.json or a recording id")
+    raise click.UsageError(f"{target!r} is not a folder, a context.json, a video id or a recording id")
 
 
 def _context(directory: Path) -> Path:
     context = directory / pipeline.CONTEXT_JSON
     if not context.is_file():
         error = ContractError(f"{redact(str(context))} does not exist")
-        error.fix = "transcribe the recording first with `anyverbatim run`"
+        error.fix = "transcribe it first with `anyverbatim run`"
         raise error
     return context
 

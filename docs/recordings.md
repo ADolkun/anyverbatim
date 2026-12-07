@@ -1,6 +1,6 @@
 # Recordings
 
-`anyverbatim run` also transcribes your own recordings: audio or video files, folders of them, and iPhone Voice Memos synced to your Mac. A recording gets the same `context.json`, `context.md` and `transcript.md` as a YouTube video, plus speaker labels when more than one person talks.
+`anyverbatim run` also transcribes your own recordings: audio or video files, folders of them, and iPhone Voice Memos synced to your Mac. A recording gets the same `context.json`, `context.md` and `transcript.md` as a YouTube video, speaker labels included when more than one person talks.
 
 This page is the full reference. The [README](../README.md) has the short version.
 
@@ -197,24 +197,24 @@ Not supported yet: separate tracks for each participant, and importing the trans
 
 ## Speakers
 
-Recordings are diarized by default: a local model finds who speaks when. The model is Nemotron-3-Diarization (8-bit, through mlx-audio, about 107 MB). It downloads once into the Hugging Face cache on first use. It needs the `asr` extra.
+Every source transcribed with ASR is diarized by default, recordings and YouTube videos alike: a local model finds who speaks when. A YouTube video's manual caption track is never diarized. The model is Nemotron-3-Diarization (8-bit, through mlx-audio, about 107 MB). It downloads once into the Hugging Face cache on first use. It needs the `asr` extra.
 
 - Each word goes to the speaker most active over it. Very short runs between two stretches of the same speaker are smoothed into it.
 - The model tells apart up to 8 speakers. It does not take a speaker count.
 - Sentences and paragraphs break at every change of speaker.
 - Speakers are numbered `S1`, `S2`, … in order of first appearance, and `context.md` calls them `Speaker 1`, `Speaker 2`, … with each one's share of the talk time in the header. The ids are never renumbered, so after a later change one can be missing, or a higher id can speak first.
-- A recording with one speaker records it in `context.json` but shows no labels.
+- A source with one speaker records it in `context.json` but shows no labels, and its text goes to the LLM without speaker ids, exactly as it would undiarized.
 - Speech where a second speaker talks at the same time is flagged `overlapping_speech` in `context.json`. The markdown does not show it.
 
 `[diarize] mode` decides which sources are diarized:
 
 | Mode | Diarizes |
 |---|---|
-| `"auto"` (default) | Recordings only. |
-| `"on"` | Every source transcribed with ASR, YouTube videos too. |
+| `"auto"` (default) | The project's default policy, which follows its future changes. Today: every source transcribed with ASR, recordings and YouTube videos. |
+| `"on"` | The same as `"auto"` today, but pinned. |
 | `"off"` | Nothing. |
 
-`--diarize` and `--no-diarize` set it for one run. A diarized run needs `anyverbatim[asr]`; recordings need `anyverbatim[whisper,asr]` with either default engine.
+`--diarize` and `--no-diarize` set it for one run. A diarized run needs `anyverbatim[asr]`, so the default options need `anyverbatim[whisper,asr]` with either default engine, for recordings and YouTube videos alike. YouTube videos transcribed before they were diarized by default are re-diarized on their next run; [docs/library.md](library.md#breaking-changes) says what that costs.
 
 ### Naming speakers
 
@@ -223,16 +223,17 @@ anyverbatim speakers rec-0123456789abcdef
 anyverbatim speakers rec-0123456789abcdef S1=Alice S2=Bob
 anyverbatim speakers rec-0123456789abcdef S2=
 anyverbatim speakers rec-0123456789abcdef S1=Alice S3=Alice
+anyverbatim speakers VIDEO_ID S1=Host S2=Guest
 ```
 
-`TARGET` is the recording's folder, its `context.json`, or its `rec-…` id. `--out DIR` says where to look an id up.
+`TARGET` is the source's folder, its `context.json`, its YouTube video id or its `rec-…` id. `--out DIR` says where to look an id up.
 
 - **List:** without assignments it prints one line per speaker: id, name (`-` when unnamed), talk time and the speaker's first line with its timestamp. Use it to hear who is who.
 - **Name:** `S1=Alice S2=Bob`. Ids are not case-sensitive, and a name is one line of plain text. A name cannot be another speaker's default label (`Speaker 2`).
 - **Clear:** `S2=` removes a name.
 - **Merge:** give two ids one name (`S1=Alice S3=Alice`) when the model split one person in two. They become one person: one label, their talk time added up in the header, and consecutive paragraphs joined.
 
-Naming rewrites `context.json`, `context.md`, `transcript.md` and `index.md`. No ASR worker and no LLM runs, so it takes a moment.
+Naming rewrites `context.json`, `context.md`, `transcript.md` and, for a recording, `index.md`. No ASR worker and no LLM runs, so it takes a moment.
 
 The names are saved in `speakers.json` beside `context.json`. They belong to the speaker attribution they were given for:
 
@@ -316,7 +317,7 @@ Recording other people needs their consent, and local law may require it. Anyone
 **Sent to the LLM provider:**
 
 - The transcript text, in batches, for punctuation, correction and number checks.
-- For a diarized recording, the speaker ids (`S1`, `S2`, …), and a line saying the text is a conversation.
+- For a diarized source where two or more people speak, the speaker ids (`S1`, `S2`, …), and a line saying the text is a conversation.
 - Your glossary terms.
 
 **Never sent:** the title, file name, recording date and speaker names.
@@ -407,7 +408,7 @@ Set these in `~/.config/anyverbatim/config.toml`. A command-line option wins for
 
 | Key | Default | What it does |
 |---|---|---|
-| `[diarize] mode` | `"auto"` | `auto`, `on` or `off`. `--diarize/--no-diarize`. |
+| `[diarize] mode` | `"auto"` | `auto` and `on` diarize every source transcribed with ASR, `off` none. `--diarize/--no-diarize`. |
 | `[asr] engine` | none | The engine for every source. Without it, `w-runs-lid` for a recording when `[asr] languages` is set, else `w-prod`. `--engine`. |
 | `[asr] language` | none | Force one language for every source. `--language`. |
 | `[asr] languages` | `[]` | The languages a detecting engine may choose from, for recordings. Set, it makes `w-runs-lid` the recordings default. |

@@ -4,10 +4,18 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from anyverbatim import paths, proc
+import numpy as np
+import pytest
+
+from anyverbatim import atomic, paths, proc
 from anyverbatim.auth.snapshot import Snapshot, SnapshotSummary
 from anyverbatim.config import LLMOptions
-from anyverbatim.errors import YtDlpError
+from anyverbatim.diarize import protocol as diarize_protocol
+from anyverbatim.diarize import registry as diarize_registry
+from anyverbatim.diarize import runner as diarize_runner
+from anyverbatim.diarize.protocol import DiarizeRequest, FileDiarization, Turn
+from anyverbatim.diarize.runner import DiarizeResult
+from anyverbatim.errors import EngineError, YtDlpError
 from anyverbatim.ytdlp.types import Signal, YtDlpResult
 
 Handler = Callable[[list[str], str], YtDlpResult]
@@ -210,6 +218,10 @@ class SessionKit:
     slept: list[float] = field(default_factory=list[float])
     sleep_args: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
 
+    @property
+    def config_file(self) -> Path:
+        return self.home / ".config" / "anyverbatim" / "config.toml"
+
     @staticmethod
     def yt() -> FakeYtDlp:
         return FakeYtDlp()
@@ -221,3 +233,88 @@ class SessionKit:
 
 def llm_ready(_options: LLMOptions, *, interactive: bool = False) -> None:
     """Stands in for `llm.check_ready`, which would look for a real sign-in or CLI."""
+
+
+FRAME_S = 0.01
+
+
+@dataclass
+class Diarizer:
+    """Stands in for the diarization worker over words timed `spans` (start, end): `turns` are (first word, last word,
+    channel), with the channel active from the first word's start to the last word's end, and one voice over every
+    word when unset. Leaves what a finished worker leaves."""
+
+    spans: Sequence[tuple[float, float]]
+    duration_s: float
+    turns: list[tuple[int, int, int]] | None = None
+    calls: list[DiarizeRequest] = field(default_factory=list[DiarizeRequest])
+    error: EngineError | None = None
+    # Leaves a probabilities file that disagrees with its turns file.
+    truncated: bool = False
+
+    def __call__(self, request: DiarizeRequest, *, python: str | None = None) -> DiarizeResult:
+        self.calls.append(request)
+        if self.error is not None:
+            raise self.error
+        out = Path(request.out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        spec = request.diarizer.spec
+        frames = round(self.duration_s / FRAME_S)
+        probs = np.zeros((frames, spec.max_speakers), dtype=np.float32)
+        turns: list[Turn] = []
+        for first, last, channel in self.turns or [(0, len(self.spans) - 1, 0)]:
+            start, end = self.spans[first][0], self.spans[last][1]
+            probs[round(start / FRAME_S) : round(end / FRAME_S), channel] = 0.9
+            turns.append(Turn(start=start, end=end, speaker=channel))
+        (job,) = request.files
+        atomic.write_bytes(diarize_protocol.probs_path(out, job.id), probs.astype("<f2").tobytes())
+        stored = FileDiarization(
+            diarizer=spec.id,
+            file=job.id,
+            duration_s=self.duration_s,
+            threshold=request.diarizer.threshold(),
+            frame_s=FRAME_S,
+            frames=frames,
+            channels=spec.max_speakers,
+            num_speakers=len({turn.speaker for turn in turns}),
+            turns=tuple(turns),
+        )
+        atomic.write_json(diarize_protocol.turns_path(out, job.id), stored.model_dump(mode="json"))
+        atomic.write_json(out / diarize_protocol.FINGERPRINT_FILE, request.fingerprint())
+        metrics = diarize_protocol.RunMetrics(
+            diarizer=spec.id,
+            files=1,
+            files_diarized=1,
+            files_skipped=0,
+            load_s=0.0,
+            diarize_s=0.0,
+            audio_s=self.duration_s,
+            peak_memory_bytes=None,
+            max_rss_bytes=0,
+        )
+        atomic.write_json(out / diarize_protocol.METRICS_FILE, metrics.model_dump(mode="json"))
+        if self.truncated:
+            atomic.write_bytes(diarize_protocol.probs_path(out, job.id), b"\x00\x00")
+        return DiarizeResult(out, metrics, 0, 0.0)
+
+
+def _installed(_name: str) -> object:
+    return object()
+
+
+def _never_diarize(_request: DiarizeRequest, *, python: str | None = None) -> DiarizeResult:
+    raise AssertionError("diarization started")
+
+
+@pytest.fixture(autouse=True)
+def undiarized_youtube(session_kit: SessionKit, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the undiarized YouTube path for a module that imports this.
+
+    The session config turns diarization off; the diarizer's library reads as installed, so CI, which has no extras,
+    raises no `DependencyError` ahead of the error a test expects; and the real worker can never start, even where
+    mlx_audio is installed. A test that diarizes on purpose swaps in a `Diarizer`.
+    """
+    with session_kit.config_file.open("a", encoding="utf-8") as config_file:
+        config_file.write('\n[diarize]\nmode = "off"\n')
+    monkeypatch.setattr(diarize_registry, "find_spec", _installed)
+    monkeypatch.setattr(diarize_runner, "run_worker", _never_diarize)
