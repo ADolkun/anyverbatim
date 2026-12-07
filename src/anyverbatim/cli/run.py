@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NoReturn
 
@@ -12,10 +12,11 @@ from anyverbatim.auth.preflight import fix_context
 from anyverbatim.auth.source import resolve_source
 from anyverbatim.cli import interactive
 from anyverbatim.cli.fetch import EXIT_AUTH, EXIT_FAILED, EXIT_STOPPED
-from anyverbatim.contract import LLMUsage, RecordingSource
+from anyverbatim.contract import ContextDocument, LLMUsage, RecordingSource
 from anyverbatim.errors import AnyverbatimError, AuthError, BatchStopError, EngineMemoryError
 from anyverbatim.index import INDEX_MD
 from anyverbatim.llm import apply_spec
+from anyverbatim.render import render_transcript
 from anyverbatim.ytdlp.runner import redact
 
 
@@ -88,6 +89,15 @@ from anyverbatim.ytdlp.runner import redact
     "--ignore-cooldown", is_flag=True, help="YouTube: start even though a bot or rate-limit cooldown is active."
 )
 @click.option(
+    "--stdout",
+    "to_stdout",
+    is_flag=True,
+    help=(
+        "Print each finished source's text without timestamps (transcript.md) on stdout; everything else goes to "
+        "stderr."
+    ),
+)
+@click.option(
     "--quiet",
     is_flag=True,
     help=(
@@ -111,9 +121,10 @@ def run_command(  # noqa: PLR0913
     captions: bool | None,
     force: bool,
     ignore_cooldown: bool,
+    to_stdout: bool,
     quiet: bool,
 ) -> None:
-    """Turn YouTube videos, playlists or channels, or local recordings, into context.json and context.md.
+    """Turn YouTube videos, playlists or channels, or local recordings, into context.json, context.md, transcript.md.
 
     TARGETS are YouTube URLs or video ids, or local audio or video files and folders (searched recursively for media
     files), or iPhone Voice Memos synced to this Mac: memos:new (those not yet transcribed), memos:latest, memos:all,
@@ -122,9 +133,10 @@ def run_command(  # noqa: PLR0913
     per video id; recordings to one folder per id derived from their audio, so a
     renamed or re-saved file is still recognised, with an index.md listing them all. Every stage is stored, so a
     rerun redoes only what changed options reach; a source whose context.json is current is skipped unless --force
-    is given.
+    is given. With --stdout, the text of each source (transcript.md) is the only thing printed on stdout.
     Exit codes: 0 ok, 1 some sources failed, 2 auth error, 3 batch stopped (cooldown).
     """
+    printer = _Printer(to_stdout=to_stdout)
     try:
         found = [targets.classify(target) for target in raw_targets]
     except ValueError as exc:
@@ -152,7 +164,7 @@ def run_command(  # noqa: PLR0913
         given = [flag for flag, value in youtube_only.items() if value is not None]
         if given:
             _fail(f"{', '.join(given)} only apply to YouTube targets")
-        _run_files(files, selectors, out, overrides, llm_spec, force=force, quiet=quiet)
+        _run_files(files, selectors, out, overrides, llm_spec, printer, force=force, quiet=quiet)
     if quiet:
         _fail("--quiet only applies to local and Voice Memos targets")
     source = None
@@ -170,7 +182,7 @@ def run_command(  # noqa: PLR0913
             ignore_cooldown=ignore_cooldown,
             interactive=interactive(),
             progress=_print_progress,
-            on_video=_print_result,
+            on_video=printer.result,
         )
     except BatchStopError as exc:
         _stopped(exc)
@@ -185,7 +197,7 @@ def run_command(  # noqa: PLR0913
     except AnyverbatimError as exc:
         click.echo(f"error: {redact(str(exc))}", err=True)
         raise SystemExit(EXIT_FAILED) from None
-    _print_summary(report, root)
+    printer.summary(report, root)
     raise SystemExit(report.exit_code)
 
 
@@ -209,6 +221,7 @@ def _run_files(
     out: Path | None,
     overrides: config.Overrides,
     llm_spec: str | None,
+    printer: _Printer,
     *,
     force: bool,
     quiet: bool,
@@ -222,7 +235,7 @@ def _run_files(
         memos = _select_memos(selectors, root, quiet=quiet)
         if not media and not memos:
             if not quiet:
-                click.echo("no new memos to transcribe")
+                printer.say("no new memos to transcribe")
             raise SystemExit(0)
         report = pipeline.process_files(
             [*media, *memos],
@@ -231,7 +244,7 @@ def _run_files(
             force=force,
             interactive=interactive(),
             progress=lambda event: _print_progress(event, quiet=quiet),
-            on_video=lambda result: _print_result(result, quiet=quiet),
+            on_video=lambda result: printer.result(result, quiet=quiet),
             provenance=memos,
         )
     except EngineMemoryError as exc:
@@ -241,8 +254,8 @@ def _run_files(
     except AnyverbatimError as exc:
         _fail(str(exc), exc.fix)
     if not (quiet and all(pipeline.BUSY in video.reused for video in report.videos)):
-        _print_summary(report, root)
-        click.echo(f"index: {redact(str(root / INDEX_MD))}")
+        printer.summary(report, root)
+        printer.say(f"index: {redact(str(root / INDEX_MD))}")
     raise SystemExit(report.exit_code)
 
 
@@ -307,45 +320,6 @@ def _print_progress(event: pipeline.ProgressEvent, *, quiet: bool = False) -> No
     click.echo(f"… {event.id}  {event.stage}{detail}", err=True)
 
 
-def _print_result(result: pipeline.VideoResult, *, quiet: bool = False) -> None:
-    outcome = result.outcome
-    name = result.name or outcome.video_id
-    if quiet and pipeline.BUSY in outcome.reused:
-        return
-    if outcome.status is not VideoStatus.OK:
-        detail = f": {outcome.detail}" if outcome.detail else ""
-        click.echo(f"✗ {name}  {outcome.error}{detail}")
-        if outcome.fix:
-            click.echo(f"    Fix: {outcome.fix}")
-        return
-    if pipeline.DUPLICATE in outcome.reused or pipeline.BUSY in outcome.reused:
-        click.echo(f"= {name}  {outcome.detail}")
-        return
-    document, markdown = result.document, result.markdown
-    if document is None or markdown is None:
-        return
-    flags = sum(len(segment.flags) for segment in document.segments)
-    facts = [f"{len(document.segments)} segments", f"{len(document.paragraphs)} paragraphs"]
-    if not isinstance(document.source, RecordingSource):
-        facts.append(f"{len(document.chapters)} chapters")
-    if document.speakers:
-        count = len(document.speakers)
-        facts.append(f"{count} speaker{'s' if count > 1 else ''}")
-    facts += [f"{flags} flags", f"punctuation: {document.transcript.punctuation}"]
-    if outcome.reused and "context" in outcome.reused:
-        facts.append("already done")
-    else:
-        facts.append(f"{result.elapsed_s:.0f}s")
-    click.echo(f"✓ {name}  {redact(str(markdown))}  ({' · '.join(facts)})")
-    for notice in result.notices:
-        click.echo(f"  ! {notice}")
-    if result.timings:
-        click.echo(f"    stages: {' · '.join(_timing(t) for t in result.timings)}")
-    if document.llm_usage:
-        # What the document cost in total, batches reused from earlier runs included; not what this run spent.
-        click.echo(f"    document LLM tokens: {' · '.join(_usage(u) for u in document.llm_usage)}")
-
-
 def _usage(usage: LLMUsage) -> str:
     def tokens(count: int | None) -> str:
         return "?" if count is None else str(count)
@@ -357,25 +331,82 @@ def _timing(timing: pipeline.StageTiming) -> str:
     return f"{timing.stage} stored" if timing.reused else f"{timing.stage} {timing.seconds:.0f}s"
 
 
-def _print_summary(report: BatchReport, root: Path) -> None:
-    duplicates = sum(pipeline.DUPLICATE in v.reused for v in report.videos)
-    busy = sum(pipeline.BUSY in v.reused for v in report.videos)
-    ok = sum(v.status is VideoStatus.OK for v in report.videos) - duplicates - busy
-    failed = sum(v.status is VideoStatus.ERROR for v in report.videos)
-    skipped = sum(v.status is VideoStatus.NOT_ATTEMPTED for v in report.videos)
-    parts = [f"{ok} ok", f"{failed} failed"]
-    if duplicates:
-        parts.append(f"{duplicates} duplicate{'s' if duplicates > 1 else ''}")
-    if busy:
-        parts.append(f"{busy} busy in another run")
-    if skipped:
-        parts.append(f"{skipped} not attempted")
-    click.echo(f"{', '.join(parts)} · report: {redact(str(root / REPORT_FILE))}")
-    if report.capped:
-        click.echo("! the per-run video cap was reached; raise ytdlp.max_videos_per_run to process more")
-    if report.stopped is not None:
-        click.echo(f"■ batch stopped by {report.stopped.signal.value}", err=True)
-        click.echo(f"  Fix: {stop_fix(report.stopped.signal, report.stopped.until)}", err=True)
+@dataclass
+class _Printer:
+    """Every line `run` prints but the text itself goes through `say`: to stdout, or to stderr under `--stdout`."""
+
+    to_stdout: bool = False
+    _printed: int = 0
+
+    def say(self, message: str) -> None:
+        click.echo(message, err=self.to_stdout)
+
+    def _transcript(self, document: ContextDocument) -> None:
+        if not self.to_stdout:
+            return
+        if self._printed:
+            click.echo()
+        click.echo(render_transcript(document), nl=False)
+        self._printed += 1
+
+    def result(self, result: pipeline.VideoResult, *, quiet: bool = False) -> None:
+        outcome = result.outcome
+        name = result.name or outcome.video_id
+        if quiet and pipeline.BUSY in outcome.reused:
+            return
+        if outcome.status is not VideoStatus.OK:
+            detail = f": {outcome.detail}" if outcome.detail else ""
+            self.say(f"✗ {name}  {outcome.error}{detail}")
+            if outcome.fix:
+                self.say(f"    Fix: {outcome.fix}")
+            return
+        if pipeline.DUPLICATE in outcome.reused or pipeline.BUSY in outcome.reused:
+            self.say(f"= {name}  {outcome.detail}")
+            return
+        document, markdown = result.document, result.markdown
+        if document is None or markdown is None:
+            return
+        flags = sum(len(segment.flags) for segment in document.segments)
+        facts = [f"{len(document.segments)} segments", f"{len(document.paragraphs)} paragraphs"]
+        if not isinstance(document.source, RecordingSource):
+            facts.append(f"{len(document.chapters)} chapters")
+        if document.speakers:
+            count = len(document.speakers)
+            facts.append(f"{count} speaker{'s' if count > 1 else ''}")
+        facts += [f"{flags} flags", f"punctuation: {document.transcript.punctuation}"]
+        if outcome.reused and "context" in outcome.reused:
+            facts.append("already done")
+        else:
+            facts.append(f"{result.elapsed_s:.0f}s")
+        self.say(f"✓ {name}  {redact(str(markdown))}  ({' · '.join(facts)})")
+        for notice in result.notices:
+            self.say(f"  ! {notice}")
+        if result.timings:
+            self.say(f"    stages: {' · '.join(_timing(t) for t in result.timings)}")
+        if document.llm_usage:
+            # What the document cost in total, batches reused from earlier runs included; not what this run spent.
+            self.say(f"    document LLM tokens: {' · '.join(_usage(u) for u in document.llm_usage)}")
+        self._transcript(document)
+
+    def summary(self, report: BatchReport, root: Path) -> None:
+        duplicates = sum(pipeline.DUPLICATE in v.reused for v in report.videos)
+        busy = sum(pipeline.BUSY in v.reused for v in report.videos)
+        ok = sum(v.status is VideoStatus.OK for v in report.videos) - duplicates - busy
+        failed = sum(v.status is VideoStatus.ERROR for v in report.videos)
+        skipped = sum(v.status is VideoStatus.NOT_ATTEMPTED for v in report.videos)
+        parts = [f"{ok} ok", f"{failed} failed"]
+        if duplicates:
+            parts.append(f"{duplicates} duplicate{'s' if duplicates > 1 else ''}")
+        if busy:
+            parts.append(f"{busy} busy in another run")
+        if skipped:
+            parts.append(f"{skipped} not attempted")
+        self.say(f"{', '.join(parts)} · report: {redact(str(root / REPORT_FILE))}")
+        if report.capped:
+            self.say("! the per-run video cap was reached; raise ytdlp.max_videos_per_run to process more")
+        if report.stopped is not None:
+            click.echo(f"■ batch stopped by {report.stopped.signal.value}", err=True)
+            click.echo(f"  Fix: {stop_fix(report.stopped.signal, report.stopped.until)}", err=True)
 
 
 def _stopped(exc: BatchStopError) -> NoReturn:

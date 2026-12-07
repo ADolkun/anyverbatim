@@ -51,7 +51,7 @@ The commands assume `anyverbatim` is on your `PATH`; from a checkout, write `uv 
 
 ```
 anyverbatim login                                     # once, for the default LLM
-anyverbatim run https://www.youtube.com/watch?v=VIDEO_ID
+anyverbatim run 'https://www.youtube.com/watch?v=VIDEO_ID'    # quote it: zsh reads ? and & itself
 anyverbatim run meeting.m4a                           # a recording; folders work too
 anyverbatim run memos:new                             # new iPhone Voice Memos
 anyverbatim speakers rec-0123456789abcdef S1=Alice S2=Bob
@@ -61,7 +61,7 @@ No ChatGPT plan? Skip `login` and add `--llm none` to each `run`, or pick anothe
 
 | Command | What it does |
 |---|---|
-| `run TARGET...` | Transcribe YouTube URLs or ids, files, folders, or `memos:` selectors. |
+| `run TARGET... [--stdout]` | Transcribe YouTube URLs or ids, files, folders, or `memos:` selectors. `--stdout` prints each text without timestamps on stdout and everything else on stderr. |
 | `memos` | List the iPhone Voice Memos synced to this Mac. |
 | `speakers TARGET [ID=NAME]...` | List, name or merge a recording's speakers. |
 | `render CONTEXT.json [--transcript] [--stdout]` | Rewrite `context.md` from a `context.json` (`transcript.md` with `--transcript`), or print it with `--stdout`. |
@@ -75,12 +75,23 @@ No ChatGPT plan? Skip `login` and add `--llm none` to each `run`, or pick anothe
 
 A run takes one kind of target: YouTube, or local (files, folders and memos, which can be mixed). Exit codes: 0 ok, 1 some sources failed, 2 auth error, 3 batch stopped (a YouTube cooldown).
 
+## For agents
+
+A program or agent that wants a transcript as text:
+
+- Quote the URL, because zsh reads `?` and `&` in it: `anyverbatim run 'https://www.youtube.com/watch?v=VIDEO_ID' --stdout`.
+- `--stdout` prints only the transcript text on stdout, the `transcript.md` of each source as it finishes, with a blank line between two documents. The ✓ lines, notices, progress, the summary and the paths go to stderr. A failed source prints nothing on stdout, and the exit codes are the same.
+- The ✓ line shows the path of `context.md`. `transcript.md` is in the same folder, and so is `context.json`. `--quiet` still works for local targets only.
+- Run `anyverbatim status` first. With no terminal, `run` never opens a sign-in browser: it stops before any download and says to run `anyverbatim login`.
+- An hour of audio takes minutes. If your tool calls time out, start `run` in the background and read `transcript.md` from that folder afterwards.
+- To read a transcript that is already on disk, including during a YouTube cooldown, run `anyverbatim render <folder>/context.json --transcript --stdout`. It makes no request, starts no worker and calls no LLM.
+
 ## YouTube
 
 ```
 anyverbatim run URL... [--out DIR] [--auth SPEC] [--engine ID] [--source asr|captions] [--correct/--no-correct]
                       [--chapters auto|none] [--diarize/--no-diarize] [--language CODE] [--glossary TERMS]
-                      [--llm SPEC] [--captions/--no-captions] [--force] [--ignore-cooldown]
+                      [--llm SPEC] [--captions/--no-captions] [--force] [--ignore-cooldown] [--stdout]
 ```
 
 Each video (playlists and channels are expanded) gets a folder `<out>/<video id>/` under `~/.local/share/anyverbatim/videos/`. It holds:
