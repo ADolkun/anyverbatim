@@ -11,6 +11,7 @@ import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -60,7 +61,12 @@ class Browser:
     def __init__(self, callbacks: Callbacks) -> None:
         self.callbacks = callbacks
         self.query: dict[str, str] = {}
-        self.statuses: list[int] = []
+        self._visit: Future[list[int]] | None = None
+
+    @property
+    def statuses(self) -> list[int]:
+        """The callback statuses, once the visit finished: `login` can return before the browser reads the reply."""
+        return [] if self._visit is None else self._visit.result(timeout=10)
 
     def __call__(self, url: str) -> bool:
         parts = urllib.parse.urlsplit(url)
@@ -68,14 +74,18 @@ class Browser:
         self.query = {key: values[0] for key, values in urllib.parse.parse_qs(parts.query).items()}
         redirect = urllib.parse.urlsplit(self.query["redirect_uri"])
 
-        def visit() -> None:
+        def visit() -> list[int]:
+            statuses: list[int] = []
             for params in self.callbacks(self.query):
                 connection = http.client.HTTPConnection(redirect.hostname or "", redirect.port, timeout=5)
                 connection.request("GET", f"{redirect.path}?{urllib.parse.urlencode(params)}")
-                self.statuses.append(connection.getresponse().status)
+                statuses.append(connection.getresponse().status)
                 connection.close()
+            return statuses
 
-        threading.Thread(target=visit, daemon=True).start()
+        executor = ThreadPoolExecutor(max_workers=1)
+        self._visit = executor.submit(visit)
+        executor.shutdown(wait=False)
         return True
 
 
