@@ -143,3 +143,29 @@ uv run python -m evals.run_diarization compare --challenger d-nemotron-bf16
 ```
 
 WDER needs the words of an ASR run: `evals.run_recordings_asr words --hyp w-runs-lid` writes them first.
+
+# Seam-echo counts
+
+`evals/seam_echoes.py` counts Whisper seam echoes in stored `hypotheses.jsonl` rows, with no ASR, LLM or network. Whisper
+can emit the last word of a decode window again at the start of the next, so a whole-file decode holds duplicates a
+chunked decode of the same audio does not. Output is aggregate JSON: counts, hours and rates, never transcript text,
+video ids, titles or paths. It reads the live layouts only (the YouTube eval files and each recordings corpus); archive
+folders such as `asr-prompt-echo-<date>` are not scanned.
+
+```bash
+uv run python -m evals.seam_echoes rates                           # stop-signature duplicates per hour
+uv run python -m evals.seam_echoes paired --whole w-prod --chunked w-vad   # the same audio, whole call vs chunked
+uv run python -m evals.seam_echoes merges --before DIR             # duplicates DIR holds that the live rows hold once
+uv run python -m evals.seam_echoes residual                        # tail-word echoes per hour
+```
+
+- A stop-signature duplicate is a Latin word ending in `. ? !` followed within 0.1 s by the same word (casefolded
+  letters and digits). `paired` counts every adjacent equal Latin word, and reports duplicates both decodes hold, only
+  the whole call holds, and only the chunked decode holds, with the excess per hour (whole-only minus chunked-only).
+- `merges` compares worker folders aside in `DIR` (laid out as `DIR/<corpus>/runs/<hyp>/<item>/`, the YouTube eval files
+  as `DIR/runs/<hyp>/<file>/`) with the rows decoded again. A merge is an adjacent repeat before whose word the live rows
+  hold once at the same place. `share` is the part of the checked merges that the reference repeats adjacently within
+  5 s: AMI's `reference.jsonl`, or the YouTube auto captions (`yt-auto`) for the YouTube eval files. A high share means
+  the merge removed real repeats.
+- A tail-word echo is a second word of at most 0.3 s with no gap after a word ending in `. ? !`, that shares a suffix
+  of at least 3 letters with it or is a suffix of it (`something.` then `thing.`).

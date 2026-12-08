@@ -1,12 +1,15 @@
-"""LLM pass that restores punctuation where an ASR stretch has none.
+"""LLM pass that restores punctuation where an ASR stretch has none, or has casing that contradicts it.
 
 Whisper large-v3 often returns Mandarin with no punctuation at all (sometimes with a space at each pause), and English
-with an unpunctuated, lowercase first stretch. Stretches that already carry enough sentence-final marks and, in Latin
-script, some capitals pass through untouched. For the rest, the LLM may add or replace punctuation, turn pause spaces
-into punctuation and capitalise English sentence starts; it may not add, drop or change a letter, CJK character
-or digit. `guard_violation` enforces that on every reply: a violating item is retried once with the diff, and when it
-fails again the original text is kept and its index is reported in `PunctuationResult.failed`. A reply that is not the
-expected JSON raises `LLMOutputError` rather than shipping unpunctuated text as if it had been handled.
+with an unpunctuated, lowercase first stretch. `pending` picks the stretches to send: those with too few sentence-final
+marks, Latin text with no capital at all, and, in English, stretches whose casing contradicts their punctuation (a
+lowercase start right after a closed sentence, a lowercase "i" pronoun, a lowercase word glued to a capitalised
+sentence starter with no mark between). The rest pass through untouched. The LLM may add or replace punctuation, turn
+pause spaces into punctuation and capitalise English sentence starts; it may not add, drop or change a letter, CJK
+character or digit. `guard_violation` enforces that on every reply: a violating item is retried once with the diff,
+and when it fails again the original text is kept and its index is reported in `PunctuationResult.failed`. A reply
+that is not the expected JSON raises `LLMOutputError` rather than shipping unpunctuated text as if it had been
+handled.
 
 Segments are cut from continuous speech at pauses and a size limit, so a cut can fall mid-sentence or even inside a
 word. Each segment therefore travels with the end of the segment before it and the start of the one after it, as
@@ -23,6 +26,7 @@ Each batch that passes the guard is checkpointed, so a resume never pays twice f
 import hashlib
 import json
 import logging
+import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -38,16 +42,30 @@ from anyverbatim.errors import LLMOutputError
 from anyverbatim.llm.jsonio import complete_json
 from anyverbatim.llm.protocol import LLMClient, LLMRequest
 from anyverbatim.llm.usage import UsageMeter
-from anyverbatim.text.segment import is_punctuated, uses_zh_rules
+from anyverbatim.text.segment import closes_sentence, is_punctuated, uses_zh_rules
 
 _log = logging.getLogger(__name__)
 
-# Part of every checkpoint and stage key: bump it on any prompt, guard or logic change so stored results are redone.
+# Bump PROMPT_VERSION on any prompt, guard or reply-handling change: it is part of every checkpoint and stage key, so
+# stored replies are redone. Bump SELECTION_VERSION when `pending` picks different stretches: it is part of the stage
+# key only, so a batch whose request is unchanged is still reused from its checkpoint.
 PROMPT_VERSION = "punctuation-v4"
+SELECTION_VERSION = "selection-v2"
 BATCH_CHARS = 1500
 # A Latin stretch this long without one capital is Whisper's lowercase decoding, not a chat fragment or a lone
 # lowercase brand: real prose of this length carries at least a sentence start or an "I".
 _UNCASED_MIN_WORDS = 8
+# A lowercase "i" pronoun, but not the i of "i.e.", "iPhone" or "Wi-Fi".
+_LOWERCASE_I = re.compile(r"(?<![\w'’-])i(?:['’](?:m|ve|ll|d))?(?![\w'’-]|\.\w)")
+# Words capitalised only at the start of a sentence, so after a lowercase word with no mark between they show that
+# Whisper left a boundary out. A closed list: names ("the React team") must not match, nor a title after "The"
+# ("I read The Economist") or the number sign in "No. 5".
+_SENTENCE_STARTERS = (
+    "So|But|And|Or|How|What|Why|Where|When|Of|The(?!\\s+[A-Z])|Okay|Yeah|Yes|No(?!\\.)|Well|Now|Then|That|This|It|We|You"
+    "|They|He|She|There|If|Because|Like|Oh|Right|Anyway|Also"
+)
+_GLUED_SENTENCE_START = re.compile(rf"\b[a-z][\w'’-]*\s+(?:{_SENTENCE_STARTERS})\b")
+_LEAD_WORD = re.compile(r"[^\W_][\w'’-]*")
 STAGE = "punctuation"
 
 # Replies echo their input, and the claude CLI also counts thinking tokens here.
@@ -145,8 +163,33 @@ class _Rejected:
     problem: str
 
 
-def needs_punctuation(text: str, language: str) -> bool:
-    return bool(text.strip()) and (not is_punctuated(text, language) or _is_uncased(text, language))
+def pending(texts: Sequence[str], language: str, languages: Sequence[str | None] = ()) -> list[int]:
+    """Return the indices of the texts to send; ``languages`` is per text, None meaning ``language``."""
+    spoken = [code or language for code in languages] if languages else [language] * len(texts)
+    chosen: list[int] = []
+    previous: str | None = None
+    for i, (text, code) in enumerate(zip(texts, spoken, strict=True)):
+        if not text.strip():
+            continue
+        if _needs_punctuation(text, code) or _casing_contradicts(text, code, previous):
+            chosen.append(i)
+        previous = text
+    return chosen
+
+
+def _needs_punctuation(text: str, language: str) -> bool:
+    return not is_punctuated(text, language) or _is_uncased(text, language)
+
+
+def _casing_contradicts(text: str, language: str, previous: str | None) -> bool:
+    if uses_zh_rules(text, language):
+        return False
+    first = _LEAD_WORD.search(text)
+    # An inner capital marks a brand ("iPhone"), which is lowercase at a sentence start on purpose.
+    lowercase_start = first is not None and first.group()[0].islower() and not any(c.isupper() for c in first.group())
+    if lowercase_start and previous is not None and closes_sentence(previous):
+        return True
+    return language.startswith("en") and bool(_LOWERCASE_I.search(text) or _GLUED_SENTENCE_START.search(text))
 
 
 def _is_uncased(text: str, language: str) -> bool:
@@ -278,7 +321,7 @@ def punctuate(
     languages: Sequence[str | None] = (),
     speakers: Sequence[str | None] = (),
 ) -> PunctuationResult:
-    """Restore punctuation in the stretches of ``texts`` that lack it; the rest pass through unchanged.
+    """Restore punctuation in the stretches `pending` picks; the rest pass through unchanged.
 
     ``languages`` and ``speakers`` are per text when given: the language a text was spoken in (None for ``language``)
     and, for a diarized transcript, its speaker's id.
@@ -289,12 +332,10 @@ def punctuate(
     run = _Run(
         texts, language=language, client=client, checkpoint_dir=checkpoint_dir, languages=languages, speakers=speakers
     )
-    pending: dict[Style, list[int]] = {"zh": [], "en": []}
-    for i, text in enumerate(texts):
-        spoken = run.language_of(i)
-        if needs_punctuation(text, spoken):
-            pending["zh" if uses_zh_rules(text, spoken) else "en"].append(i)
-    for style, indices in pending.items():
+    by_style: dict[Style, list[int]] = {"zh": [], "en": []}
+    for i in pending(texts, language, languages):
+        by_style["zh" if uses_zh_rules(texts[i], run.language_of(i)) else "en"].append(i)
+    for style, indices in by_style.items():
         for batch in _batches(texts, indices, BATCH_CHARS):
             run.punctuate_batch(style, batch)
     result = PunctuationResult(
@@ -305,7 +346,7 @@ def punctuate(
     )
     _log.info(
         "punctuation: %d of %d stretches needed it, %d edited, %d kept unpunctuated",
-        sum(len(batch) for batch in pending.values()),
+        sum(len(batch) for batch in by_style.values()),
         len(texts),
         sum(1 for edits in result.edits if edits),
         len(result.failed),

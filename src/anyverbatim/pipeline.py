@@ -104,7 +104,7 @@ from anyverbatim.text import correct as correct_module
 from anyverbatim.text import punctuate as punctuate_module
 from anyverbatim.text import segment as seg
 from anyverbatim.text.correct import CorrectionContext, correct_segments
-from anyverbatim.text.punctuate import needs_punctuation, punctuate
+from anyverbatim.text.punctuate import pending, punctuate
 from anyverbatim.ytdlp.runner import redact
 from anyverbatim.ytdlp.types import YtDlpRunner
 
@@ -141,7 +141,7 @@ def stage_versions() -> dict[str, str]:
         "captions": [stages.VERSION],
         "second_opinion": [numeric.PROMPT_VERSION, numbers.VERSION],
         "normalize": [clean.VERSION, stages.VERSION],
-        "punctuate": [punctuate_module.PROMPT_VERSION, stages.VERSION],
+        "punctuate": [punctuate_module.PROMPT_VERSION, punctuate_module.SELECTION_VERSION, stages.VERSION],
         "correct": [correct_module.PROMPT_VERSION, stages.VERSION, numbers.VERSION, guards.VERSION],
         "numeric": [numeric.PROMPT_VERSION, stages.VERSION, numbers.VERSION, guards.VERSION],
         "numerals": [numerals.VERSION, numbers.VERSION, stages.VERSION],
@@ -1498,11 +1498,11 @@ class _Transcription:
             stretches = previous.stretches
             texts = [stretch.text for stretch in stretches]
             # Per stretch: Whisper often leaves only the opening minute unpunctuated in an otherwise punctuated video.
-            if not any(needs_punctuation(s.text, s.language_or(language)) for s in stretches):
+            if not pending(texts, language, [stretch.language for stretch in stretches]):
                 return _TextResult(stretches=stretches)
             if llm is None:
                 notice = (
-                    "punctuation not restored: some stretches have few sentence marks and no LLM is configured "
+                    "punctuation not restored: some stretches need punctuation or casing and no LLM is configured "
                     "(correction is skipped without one too)"
                 )
                 return _TextResult(stretches=stretches, notices=(notice,))
