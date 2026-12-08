@@ -9,8 +9,8 @@ key: casefolded letters and digits). Most are seam echoes: YouTube's own caption
 words count, since Mandarin reduplication (好好, 聊聊) is real speech.
 
 - ``rates``: stop-signature duplicates per hour of audio, by engine and language of the file's first row.
-- ``paired``: the same audio decoded as a whole file and in chunks. A chunk is one window, so it has no internal seam;
-  the duplicates only the whole-file decode has are the seam echoes, per hour.
+- ``paired``: the same audio decoded as a whole file and in chunks. A chunk is at most 30 s, so it has far fewer
+  seams; the duplicates only the whole-file decode has are mostly seam echoes, per hour.
 - ``merges --before DIR``: the duplicates ``DIR`` holds that the live rows hold once, and how many of those the
   reference repeats adjacently within ``REFERENCE_WINDOW_S``. A merge the reference repeats removed a real repeat.
 - ``residual``: tail-word echoes per hour, the second kind of seam echo: the next window decodes a word that fits the
