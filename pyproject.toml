@@ -24,7 +24,7 @@ dependencies = [
     "opencc>=1.4.2",
     "pydantic>=2.14",
     "rapidfuzz>=3.14",
-    "yt-dlp[default,curl-cffi]>=2026.10.26",
+    "yt-dlp[default,curl-cffi]>=2026.12.6",
 ]
 
 [project.optional-dependencies]
