@@ -55,10 +55,10 @@ _CJK_MIN_SIMILARITY = 0.65
 _CJK_RATIO_MIN_CHARS = 8
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 _CJK_NUMERAL_CHARS = "〇零一二两兩三四五六七八九十百千万萬亿億廿卅"
-_CJK_NUMERAL = re.compile(f"[{_CJK_NUMERAL_CHARS}]")
+CJK_NUMERAL = re.compile(f"[{_CJK_NUMERAL_CHARS}]")
 # `\d` is Unicode-aware and already matches full-width ０-９; spelling them out keeps a later narrowing to ASCII from
 # dropping protection for the full-width digits common on CJK finance slides.
-_DIGIT_RUN = re.compile(r"[\d０-９]+(?:\.[\d０-９]+)?")
+DIGIT_RUN = re.compile(r"[\d０-９]+(?:\.[\d０-９]+)?")
 _SIGN_OR_CURRENCY = r"(?:[-+−负負正](?:\s*[$¥€£])?\s*|[$¥€£](?:\s*[-+−负負正])?\s*)"
 # Digit quantities keep their sign, currency and unit. Chinese numerals are compared as quantity tokens instead, so
 # only a sign or currency symbol in front of them is tracked here (¥一百元 → 一百元 drops the currency).
@@ -95,7 +95,7 @@ _SINGLE_FINANCIAL_TICKER = re.compile(
 _CURRENCY_AMOUNT = re.compile(r"[$¥€£][\d０-９][\d０-９.,]*")
 # Spoken units carry value even when the recognizer writes the number as digits. A finite lexicon is deliberately
 # conservative; it is not a semantic proofreader.
-_NUMBER_WORDS = (
+NUMBER_WORDS = (
     r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
     r"hundreds?|thousands?|millions?|billions?|trillions?|half|halves|quarters?"
@@ -109,7 +109,7 @@ _CJK_CURRENCY_WORDS = (
     r"英镑|英鎊|新台币|新臺幣|台币|臺幣|澳元|澳币|澳幣|加元|新西兰元|紐西蘭元|瑞士法郎|韩元|韓元|韩币|韓幣"
 )
 _QUANTITY_TOKEN = re.compile(
-    rf"{_QUANTITY}|(?i:\b(?:{_NUMBER_WORDS}|{_QUANTITY_WORDS})\b)|"
+    rf"{_QUANTITY}|(?i:\b(?:{NUMBER_WORDS}|{_QUANTITY_WORDS})\b)|"
     rf"{_CJK_CURRENCY_WORDS}|{_SINGLE_FINANCIAL_TICKER.pattern}|{_DOTTED_TICKER.pattern}"
 )
 # Ordered numeric surface tokens: alphanumeric and dotted tickers (Q2, BRK.B, 0700.HK) and numbers with their sign,
@@ -150,6 +150,7 @@ _DIRECTION_SIDE = {
     for side, words in enumerate(sides)
     for word in words
 }
+_PARTICLE_DIRECTIONS = frozenset({"up", "down"})
 _DIRECTION_WORD = re.compile(
     "|".join(
         re.escape(word) if _CJK.match(word) else rf"(?<![a-z0-9_]){word}(?![a-z0-9_])"
@@ -187,13 +188,13 @@ def check_fix(original: str, fixed: str, *, min_keep_ratio: float = MIN_KEEP_RAT
         ("empty", lambda: not fixed),
         ("shrink", lambda: len(fixed) < min_keep_ratio * len(original)),
         ("balloon", lambda: len(fixed) > max(_BALLOON_FLOOR, int(len(original) * _BALLOON_RATIO))),
-        ("digits", lambda: _DIGIT_RUN.findall(fixed) != _DIGIT_RUN.findall(original)),
+        ("digits", lambda: DIGIT_RUN.findall(fixed) != DIGIT_RUN.findall(original)),
         ("numeric_spans", lambda: _numeric_spans(fixed) != _numeric_spans(original)),
         ("quantities", lambda: _quantity_runs(fixed) != _quantity_runs(original)),
         ("cjk_numerals", lambda: _cjk_numerals_changed(original, fixed)),
         ("negation", lambda: _negation_signature(fixed) != _negation_signature(original)),
         ("direction", lambda: _direction_flipped(original, fixed)),
-        ("symbols", lambda: _exact_symbols(fixed) != _exact_symbols(original)),
+        ("symbols", lambda: exact_symbols(fixed) != exact_symbols(original)),
         ("cjk_retention", lambda: _cjk_retention_broken(original, fixed)),
         ("cjk_similarity", lambda: _cjk_similarity_broken(original, fixed)),
     )
@@ -221,7 +222,7 @@ def check_numeric_fix(original: str, fixed: str, suspects: list[str]) -> bool:
         return False
     if len(fixed) > max(_BALLOON_FLOOR, int(len(original) * _BALLOON_RATIO)):
         return False
-    if _is_predominantly_cjk(original) and not _CJK.search(fixed):
+    if is_predominantly_cjk(original) and not _CJK.search(fixed):
         return False
     for tag, i1, i2, j1, j2 in SequenceMatcher(None, original, fixed, autojunk=False).get_opcodes():
         if tag != "equal" and (_NON_DATA_CHAR.search(original[i1:i2]) or _NON_DATA_CHAR.search(fixed[j1:j2])):
@@ -271,7 +272,7 @@ def name_changes(
     characters: Opcodes | None = None
     changes: list[EntityChange] = []
     for words in _changed_runs(ops, new, symbols):
-        if not any(_name_like(w, final, zh=zh) for w in words):
+        if not any(name_like(w, final, zh=zh) for w in words):
             continue
         start, end = words[0].start(), words[-1].end()
         if characters is None:
@@ -364,7 +365,7 @@ def _edge_letters(text: str, *, at_end: bool) -> int:
     return sum(1 for _ in takewhile(str.isalnum, reversed(text) if at_end else text))
 
 
-def _name_like(word: re.Match[str], text: str, *, zh: bool) -> bool:
+def name_like(word: re.Match[str], text: str, *, zh: bool) -> bool:
     if zh:
         return True
     surface = word[0]
@@ -413,7 +414,7 @@ def _is_near_symbol(before: str, after: str) -> bool:
 
 
 def _data_tokens(text: str) -> list[str]:
-    return _DIGIT_RUN.findall(text) + _BARE_SYMBOL.findall(text) + _CJK_NUMERAL.findall(text)
+    return DIGIT_RUN.findall(text) + _BARE_SYMBOL.findall(text) + CJK_NUMERAL.findall(text)
 
 
 def _cjk_numerals_changed(original: str, fixed: str) -> bool:
@@ -426,7 +427,7 @@ def _cjk_numerals_changed(original: str, fixed: str) -> bool:
     def values(text: str) -> list[tuple[str, str]]:
         return [(token.value_itn, token.kind) for token in quantity_tokens(text) if token.kind != "ticker"]
 
-    return values(original) != values(fixed) or _CJK_NUMERAL.findall(original) != _CJK_NUMERAL.findall(fixed)
+    return values(original) != values(fixed) or CJK_NUMERAL.findall(original) != CJK_NUMERAL.findall(fixed)
 
 
 def _numeric_spans(text: str) -> list[str]:
@@ -443,6 +444,35 @@ def _negation_signature(text: str) -> list[tuple[int, str]]:
     return [
         (len(_LEXICAL_UNIT.findall(normalized[: match.start()])), match[0]) for match in _NEGATION.finditer(normalized)
     ]
+
+
+def negations(text: str) -> list[str]:
+    """Negation matches in order, NFKC-folded and casefolded: contractions like ``don't`` and single CJK characters."""
+    normalized = unicodedata.normalize("NFKC", text).replace("’", "'").casefold()
+    return [match[0] for match in _NEGATION.finditer(normalized)]
+
+
+def latin_words(text: str) -> list[re.Match[str]]:
+    """Latin-script words with a letter in them; bare numbers are quantities and are left out."""
+    return [word for word in _LATIN_WORD.finditer(text) if any(c.isalpha() for c in word[0])]
+
+
+def direction_words(text: str) -> list[tuple[str, str]]:
+    """Buy and sell words and market-move words as ``(side, surface)`` pairs in order, NFKC-folded and casefolded.
+
+    A side is ``buy``, ``sell``, ``rise`` or ``fall``. Bare up and down are mostly particles (set up, sit down), and
+    the stance, amount and result groups are left out (多 in 很多 is not a bullish call).
+    """
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    found: list[tuple[int, str, str]] = [
+        (match.start(), "buy" if match[0] in _BUY_FORMS else "sell", match[0])
+        for match in _ACTION_DIRECTION.finditer(normalized)
+    ]
+    for match in _DIRECTION_WORD.finditer(normalized):
+        group, side = _DIRECTION_SIDE[match[0]]
+        if group == "move" and match[0] not in _PARTICLE_DIRECTIONS:
+            found.append((match.start(), ("rise", "fall")[side], match[0]))
+    return [(side, surface) for _, side, surface in sorted(found)]
 
 
 def _direction_signature(text: str) -> list[str]:
@@ -478,7 +508,7 @@ def _is_subsequence(short: list[int], long: list[int]) -> bool:
     return all(item in remaining for item in short)
 
 
-def _exact_symbols(text: str) -> Counter[str]:
+def exact_symbols(text: str) -> Counter[str]:
     return Counter(
         [
             *_DOTTED_TICKER.findall(text),
@@ -488,18 +518,18 @@ def _exact_symbols(text: str) -> Counter[str]:
     )
 
 
-def _is_predominantly_cjk(text: str) -> bool:
+def is_predominantly_cjk(text: str) -> bool:
     non_space = len(re.sub(r"\s+", "", text))
     return non_space > 0 and len(_CJK.findall(text)) >= 0.5 * non_space
 
 
 def _cjk_retention_broken(original: str, fixed: str) -> bool:
-    if not _is_predominantly_cjk(original):
+    if not is_predominantly_cjk(original):
         return False
     return len(_CJK.findall(fixed)) < _CJK_RETENTION_FLOOR * len(_CJK.findall(original))
 
 
 def _cjk_similarity_broken(original: str, fixed: str) -> bool:
-    if not _is_predominantly_cjk(original) or len(_CJK.findall(original)) < _CJK_RATIO_MIN_CHARS:
+    if not is_predominantly_cjk(original) or len(_CJK.findall(original)) < _CJK_RATIO_MIN_CHARS:
         return False
     return SequenceMatcher(None, original, fixed).ratio() < _CJK_MIN_SIMILARITY
