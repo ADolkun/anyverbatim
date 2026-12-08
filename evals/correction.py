@@ -46,7 +46,7 @@ from anyverbatim.text import clean, guards, numbers
 from anyverbatim.text import correct as correct_module
 from anyverbatim.text import punctuate as punctuate_module
 from anyverbatim.text.correct import Rejection, correct_segments
-from anyverbatim.text.punctuate import needs_punctuation, punctuate
+from anyverbatim.text.punctuate import pending, punctuate
 from evals import disk
 from evals.consensus import TimedUnit
 from evals.manifest import Manifest, Video
@@ -278,7 +278,12 @@ def candidate_path(store: Layout, candidate: Candidate, file: str) -> Path:
 
 
 def base_versions() -> dict[str, str]:
-    return {"stages": stages.VERSION, "clean": clean.VERSION, "punctuate": punctuate_module.PROMPT_VERSION}
+    return {
+        "stages": stages.VERSION,
+        "clean": clean.VERSION,
+        "punctuate": punctuate_module.PROMPT_VERSION,
+        "selection": punctuate_module.SELECTION_VERSION,
+    }
 
 
 def candidate_versions() -> dict[str, str]:
@@ -381,7 +386,7 @@ def _write_base(
     stretches = tuple(normalized)
     usage: tuple[LLMUsage, ...] = ()
     texts = [s.text for s in stretches]
-    if any(needs_punctuation(t, language) for t in texts):
+    if pending(texts, language):
         result = punctuate(texts, language=language, client=client, checkpoint_dir=base_dir(store) / "ckpt" / file)
         stretches = stages.with_results(stretches, result.texts, result.edits, record=False)
         usage = result.usage

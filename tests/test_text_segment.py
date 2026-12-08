@@ -142,6 +142,40 @@ def test_en_closing_quote_and_bracket_stay_with_the_sentence() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "It rose.",
+        "Why?",
+        "Stop!",
+        "Really?!",
+        'He said "go."',
+        "Okay (really).",
+        "Plan B.",
+        "Buy AAPL.",
+        "I said no.",
+        "It rose...",
+        "It rose…",
+        "It rose,",
+        "It rose",
+        "Ask Dr.",
+        "Apples, etc.",
+        "That is, i.e.",
+        "We flew to the U.S.",
+        "Prof. Lee agreed, e.g.",
+    ],
+)
+def test_closes_sentence_agrees_with_where_the_cutter_cuts_before_a_lowercase_word(ending: str) -> None:
+    cut = chunk_level(f"{ending} and then it went on.", "en") == [ending, "and then it went on."]
+    assert seg.closes_sentence(ending) is cut
+    assert seg.closes_sentence(f"{ending}  ") is cut
+
+
+def test_closes_sentence_is_false_without_any_text() -> None:
+    assert not seg.closes_sentence("")
+    assert not seg.closes_sentence("   ")
+
+
 def test_en_unpunctuated_text_is_cut_near_twenty_words() -> None:
     text = " ".join(f"word{n}" for n in range(70))
     parts = chunk_level(text, "en")

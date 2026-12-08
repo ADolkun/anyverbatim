@@ -94,8 +94,7 @@ EN_OPENING = (
 EN_REST = "Markets rose today. Then they fell sharply. Nobody was surprised by that outcome at all."
 
 
-def en_rows(request: WorkerRequest) -> list[ChunkHypothesis]:
-    texts = (EN_OPENING, EN_REST)
+def en_rows(request: WorkerRequest, texts: Sequence[str] = (EN_OPENING, EN_REST)) -> list[ChunkHypothesis]:
     return [
         ChunkHypothesis(
             hypothesis=request.engine.spec.id,
@@ -119,6 +118,7 @@ class FakeWorker:
     error: EngineError | None = None
     # Seconds between the Mandarin phrases; from 0.6 s each phrase becomes a stretch of its own.
     pause: float = 0.5
+    en_texts: Sequence[str] = (EN_OPENING, EN_REST)
 
     def __call__(self, request: WorkerRequest, *, python: str | None = None) -> WorkerResult:
         self.calls.append(request)
@@ -128,7 +128,7 @@ class FakeWorker:
         (out / METRICS_FILE).unlink(missing_ok=True)
         if self.error is not None:
             raise self.error
-        rows = en_rows(request) if request.files[0].id == EN else zh_rows(request, pause=self.pause)
+        rows = en_rows(request, self.en_texts) if request.files[0].id == EN else zh_rows(request, pause=self.pause)
         (out / HYPOTHESES_FILE).write_text("".join(row.model_dump_json() + "\n" for row in rows), encoding="utf-8")
         metrics = RunMetrics(
             hypothesis=request.engine.spec.id,
@@ -657,6 +657,59 @@ def test_only_the_unpunctuated_stretch_of_a_punctuated_video_goes_to_the_llm(
     assert doc.segments[0].text.startswith("So today")
     assert doc.transcript.punctuation == "llm"
     assert [s.text for s in doc.segments[-2:]] == ["Then they fell sharply.", EN_REST[44:]]
+
+
+def sent_to_punctuation(llm: FakeLLM) -> list[str]:
+    return [
+        item["text"]
+        for request in llm.requests
+        if '"items"' in request.user and "SEGMENTS:" in request.user
+        for item in json.loads(request.user.split("SEGMENTS:\n", 1)[1])
+    ]
+
+
+def test_a_lowercase_start_after_a_closed_sentence_is_the_only_reason_to_run_punctuation(
+    session_kit: SessionKit, worker: FakeWorker
+) -> None:
+    worker.en_texts = (
+        "Markets rose today.",
+        "and then they fell sharply. Nobody was surprised by that outcome at all.",
+    )
+    llm = FakeLLM()
+    _, results, _ = run(session_kit, session_kit.yt(), [EN], llm=llm)
+    doc = only_document(results)
+    assert sent_to_punctuation(llm) == ["and then they fell sharply."]
+    assert doc.segments[0].text == "Markets rose today."
+    assert doc.segments[1].text.startswith("And then they fell sharply.")
+    assert doc.transcript.punctuation == "llm"
+
+
+def test_the_punctuation_stage_is_skipped_when_no_stretch_is_pending(
+    session_kit: SessionKit, worker: FakeWorker
+) -> None:
+    worker.en_texts = ("Markets rose today.", "Then they fell sharply. Nobody was surprised by that outcome at all.")
+    llm = FakeLLM()
+    _, results, _ = run(session_kit, session_kit.yt(), [EN], llm=llm)
+    assert sent_to_punctuation(llm) == []
+    assert only_document(results).transcript.punctuation == "engine"
+
+
+def test_the_punctuate_stage_version_carries_the_selection_version() -> None:
+    assert punctuate_module.SELECTION_VERSION in pipeline.stage_versions()["punctuate"]
+
+
+def test_a_selection_bump_redoes_the_stage_but_reuses_its_batches(
+    session_kit: SessionKit, worker: FakeWorker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    yt = zh_yt(session_kit)
+    llm = FakeLLM()
+    run(session_kit, yt, llm=llm)
+    asked = len(sent_to_punctuation(llm))
+    assert asked > 0
+    monkeypatch.setattr(punctuate_module, "SELECTION_VERSION", punctuate_module.SELECTION_VERSION + "-bumped")
+    _, results, _ = run(session_kit, yt, llm=llm)
+    assert stored(results[0])["punctuate"] is False
+    assert len(sent_to_punctuation(llm)) == asked
 
 
 def set_info(kit: SessionKit, video: str, **fields: object) -> None:

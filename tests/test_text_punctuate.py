@@ -10,7 +10,7 @@ from anyverbatim.contract.models import LLMUsage
 from anyverbatim.errors import LLMOutputError
 from anyverbatim.llm.protocol import LLMRequest, LLMResponse, Usage
 from anyverbatim.text import punctuate as punctuate_module
-from anyverbatim.text.punctuate import PunctuationResult, guard_violation, needs_punctuation, punctuate
+from anyverbatim.text.punctuate import PunctuationResult, guard_violation, pending, punctuate
 
 CLIENT_ID = "fake:punctuator"
 ZH_BARE = "大家好欢迎回来今天我们聊聊个股的估值问题" * 5
@@ -51,28 +51,98 @@ def run(texts: list[str], client: FakeClient, tmp_path: Path, language: str = "z
 
 
 def test_density_flags_zh_without_marks_and_not_punctuated_zh() -> None:
-    assert needs_punctuation(ZH_BARE, "zh")
-    assert needs_punctuation("大家好 欢迎回来", "zh")
-    assert not needs_punctuation("大家好，欢迎回来。今天我们聊聊个股的估值问题。", "zh")
+    assert pending([ZH_BARE], "zh") == [0]
+    assert pending(["大家好 欢迎回来"], "zh") == [0]
+    assert pending(["大家好，欢迎回来。今天我们聊聊个股的估值问题。"], "zh") == []
 
 
 def test_density_flags_a_lowercase_english_intro_but_not_the_punctuated_rest() -> None:
-    assert needs_punctuation(EN_BARE, "en")
-    assert not needs_punctuation(EN_FINE, "en")
+    assert pending([EN_BARE, EN_FINE], "en") == [0]
 
 
 def test_a_lowercase_english_stretch_that_already_ends_in_periods_needs_recasing() -> None:
-    assert needs_punctuation("hey everyone welcome back to the channel. today we cover the q4 2026 results.", "en")
+    assert pending(["hey everyone welcome back to the channel. today we cover the q4 2026 results."], "en") == [0]
 
 
 def test_cased_english_and_short_lowercase_fragments_are_left_alone() -> None:
-    assert not needs_punctuation("Hey everyone, welcome back to the channel. Today we cover the q4 2026 results.", "en")
-    assert not needs_punctuation("so we go.", "en")
-    assert not needs_punctuation("1 2 3 4 5 6 7 8 9 10.", "en")
+    assert pending(["Hey everyone, welcome back to the channel. Today we cover the q4 2026 results."], "en") == []
+    assert pending(["so we go."], "en") == []
+    assert pending(["1 2 3 4 5 6 7 8 9 10."], "en") == []
 
 
 def test_zh_text_with_marks_is_unaffected_by_the_case_check() -> None:
-    assert not needs_punctuation("大家好，欢迎回来。今天我们聊聊个股的估值问题。", "zh")
+    assert pending(["大家好，欢迎回来。今天我们聊聊个股的估值问题。"], "zh") == []
+
+
+def test_blank_text_is_never_pending() -> None:
+    assert pending(["   ", "", "\n"], "en") == []
+    assert pending(["", "  "], "zh") == []
+
+
+def test_a_lowercase_start_after_a_closed_sentence_is_pending() -> None:
+    assert pending(["It was slow.", "and I was annoyed by that."], "en") == [1]
+    assert pending(["Was it slow?", "yes it was."], "en") == [1]
+
+
+def test_a_lowercase_start_looks_past_blank_stretches_and_ignores_speakers() -> None:
+    assert pending(["It was slow.", "  ", "and I was annoyed by that."], "en") == [2]
+    assert pending(["It was slow."] * 2 + ["and I was annoyed by that."], "en", ["en", "en", "en"]) == [2]
+
+
+def test_a_lowercase_start_after_an_unclosed_stretch_is_not_pending() -> None:
+    assert pending(["It was slow. We left,", "and I was annoyed by that."], "en") == []
+    assert pending(["It was slow. We left and", "then I was annoyed by that."], "en") == []
+    assert pending(["It was slow. We left…", "and I was annoyed by that."], "en") == []
+    assert pending(["It was slow. We left...", "and I was annoyed by that."], "en") == []
+    assert pending(["It was slow. Some fruit, e.g.", "apples are cheap."], "en") == []
+    assert pending(["It was slow. Ask Mr.", "smith about that."], "en") == []
+    assert pending(["It was slow. We flew to the U.S.", "last week."], "en") == []
+
+
+def test_a_lead_digit_is_not_a_lowercase_start() -> None:
+    assert pending(["It was slow.", "50% of them were annoyed by that."], "en") == []
+
+
+def test_a_lowercase_start_needs_something_before_it() -> None:
+    assert pending(["and I was annoyed by that."], "en") == []
+
+
+def test_a_lowercase_i_pronoun_is_pending_in_english() -> None:
+    assert pending(["We talked for a while. Then i left."], "en") == [0]
+    assert pending(["Well, i'm sure it works, and i've seen it."], "en") == [0]
+    assert pending(["We said i'll go, but i'd rather stay."], "en") == [0]
+
+
+def test_words_that_only_contain_an_i_are_not_a_lowercase_pronoun() -> None:
+    assert pending(["That is, i.e. the Wi-Fi on my iPhone."], "en") == []
+
+
+def test_a_glued_sentence_start_is_pending_in_english() -> None:
+    assert pending(["Thanks for watching Of course we will be back."], "en") == [0]
+    assert pending(["We went there and it was fine So the story is simple."], "en") == [0]
+
+
+def test_a_capitalised_name_after_a_lowercase_word_is_not_a_glued_start() -> None:
+    assert pending(["He worked at Meta on the React team."], "en") == []
+    assert pending(["It was fine. We said so. The end."], "en") == []
+
+
+def test_the_casing_checks_apply_only_to_text_read_by_english_rules() -> None:
+    assert pending(["He left.", "and then it ended."], "zh") == [1]
+    assert pending(["我们开会了。", "ok 然后 i 开始。"], "zh") == []
+    assert pending(["今天我们聊聊个股的估值问题。Thanks for watching Of course."], "zh") == []
+    assert pending(["i think so. So We left."], "fr") == []
+
+
+def test_a_text_is_read_in_its_own_language() -> None:
+    assert pending(["Then i left.", "Then i left."], "en", [None, "fr"]) == [0]
+    assert pending(["Then i left.", "Then i left."], "fr", [None, "en"]) == [1]
+    assert pending(["Then i left."], "zh", ["en"]) == [0]
+
+
+def test_languages_must_cover_every_text() -> None:
+    with pytest.raises(ValueError, match="argument 2"):
+        pending(["a", "b"], "en", ["en"])
 
 
 def test_a_lowercase_punctuated_english_stretch_is_sent_to_the_llm(tmp_path: Path) -> None:
@@ -85,13 +155,37 @@ def test_a_lowercase_punctuated_english_stretch_is_sent_to_the_llm(tmp_path: Pat
     assert "even when the text already ends in a period" in client.requests[0].system
 
 
-def test_density_ignores_blank_text() -> None:
-    assert not needs_punctuation("   ", "en")
-    assert not needs_punctuation("", "zh")
+def test_a_stretch_whose_casing_contradicts_its_punctuation_is_sent_with_its_before_and_fixed(tmp_path: Path) -> None:
+    texts = ["It was slow.", "and I was annoyed by that.", "Nobody was surprised by that outcome at all."]
+    client = FakeClient([reply((0, "And I was annoyed by that."))])
+    result = run(texts, client, tmp_path, "en")
+    (request,) = client.requests
+    assert asked(request) == [{"i": 0, "before": "It was slow.", "text": texts[1], "after": "Nobody was surprised by"}]
+    assert result.texts == (texts[0], "And I was annoyed by that.", texts[2])
+    assert result.failed == ()
+    assert [len(edits) for edits in result.edits] == [0, 1, 0]
+
+
+def test_a_lowercase_i_is_sent_and_a_reply_that_changes_a_word_is_kept_as_transcribed(tmp_path: Path) -> None:
+    text = "We talked for a while. Then i left."
+    bad = reply((0, "We talked for a while. Then I leave."))
+    result = run([text], FakeClient([bad, bad]), tmp_path, "en")
+    assert result.texts == (text,)
+    assert result.failed == (0,)
+
+
+def test_a_checkpoint_survives_a_selection_version_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    texts = ["It was slow.", "and I was annoyed by that."]
+    run(texts, FakeClient([reply((0, "And I was annoyed by that."))]), tmp_path, "en")
+    monkeypatch.setattr(punctuate_module, "SELECTION_VERSION", punctuate_module.SELECTION_VERSION + "-bumped")
+    again = FakeClient()
+    result = run(texts, again, tmp_path, "en")
+    assert again.requests == []
+    assert result.texts[1] == "And I was annoyed by that."
 
 
 def test_only_the_unpunctuated_stretches_go_to_the_llm(tmp_path: Path) -> None:
-    punctuated = "so today we talk about the fed. " + EN_FINE
+    punctuated = "Okay so today we talk about the fed. " + EN_FINE
     client = FakeClient(
         [
             reply(
