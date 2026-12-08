@@ -100,14 +100,13 @@ def make(
 def refresh(directory: Path, document: ContextDocument) -> bool:
     """Bring `edited.md` in line with `document` without asking the LLM; True only when it removed the file.
 
-    With no stored edit nothing is touched. A stored edit of the current paragraphs, whatever prompt or LLM made it,
-    writes the file when it is missing or its speaker labels changed. One of other paragraphs removes the file, and
-    is kept, so its checkpoints still answer a later `--edited` run. The caller holds the source's lock.
+    A stored edit of the current paragraphs, whatever prompt or LLM made it, writes the file when it is missing or its
+    speaker labels changed. Otherwise the file goes: a stored edit of other paragraphs is kept, so its checkpoints
+    still answer a later `--edited` run, and a file with no readable stored edit cannot be vouched for. The caller
+    holds the source's lock.
     """
     record = StageStore(directory).record(STAGE, _Record)
-    if record is None:
-        return False
-    if record.output.units == _digest(units(document)):
+    if record is not None and record.output.units == _digest(units(document)):
         _write(directory, document, record.output)
         return False
     path = directory / EDITED_MD

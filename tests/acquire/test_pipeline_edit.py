@@ -366,6 +366,17 @@ def test_without_a_stored_edit_refresh_touches_nothing(session_kit: SessionKit, 
     assert run.result.notices == ()
 
 
+def test_an_edited_md_with_no_readable_stored_edit_is_removed(
+    session_kit: SessionKit, worker: Worker, vdir: Path
+) -> None:
+    run = youtube(session_kit, session_kit.yt(), EditLLM(), edited_on=False)
+    assert run.result.document is not None
+    (vdir / EDITED_MD).write_text("left over from an older version\n", encoding="utf-8")
+
+    assert edited.refresh(vdir, run.result.document) is True
+    assert not (vdir / EDITED_MD).exists()
+
+
 def test_a_rename_renders_the_stored_edit_under_the_new_names_and_a_merge_keeps_it(
     session_kit: SessionKit, media: Media, worker: Worker, diarizer: Diarizer, meeting: Path
 ) -> None:
