@@ -17,6 +17,15 @@ A whole-file or run decode is many 30 s windows, and a decoder loop stays inside
 the windows mlx-whisper decoded, read from the `seek` each segment records, and `transcribe_window` decodes one
 window's audio on its own, so the quality guard can decode a looped window again instead of the whole call. It
 makes the same call as every mode, never with the prompt.
+
+When a window ends inside a segment, mlx-whisper drops that segment and starts the next window at the last kept
+word's end. Decoded without the previous text, the next window often transcribes that word's leftover audio as the
+word again ("dropped." then "dropped,"). In `whole_file` and `runs` decodes, where the next window starts exactly at
+the previous window's last word, up to three Latin-script words that the next window opens with and the previous one
+closes with, equal but for case and punctuation, are kept once: with the first copy's letters and case, the echo's
+trailing punctuation (decoded with the words that follow in view) and the echo's end. Equal words are compared only
+across such a seam, because real repeats ("Yeah. Yeah.") and Mandarin reduplication look the same anywhere else.
+`chunk` decodes and `transcribe_window` are left as mlx-whisper returns them.
 """
 
 import importlib
@@ -25,6 +34,7 @@ import re
 import unicodedata
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict, cast, override
 
@@ -49,6 +59,9 @@ ZH_INITIAL_PROMPT = "以下是普通话内容，请使用简体中文并加上�
 # paraphrases around it.
 _PROMPT_ECHO = "使用简体中文并加上标点符号"
 _WEIGHT_FILES = ("weights.safetensors", "weights.npz")
+# mlx-whisper seeks to the last word's end rounded to a 10 ms frame, so a seam is at most 5 ms off that end.
+_SEAM_TOLERANCE_S = 0.005
+_MAX_ECHO_WORDS = 3
 
 
 class _MlxCore(Protocol):
@@ -184,30 +197,43 @@ class WhisperEngine(Engine):
         if prompted and echoes_prompt(result):
             result = self._decode(audio, hint, None)
             flags = ("prompt_echo",)
-        return self._raw(audio, result, flags)
+        return self._raw(audio, result, flags, merge_seams=self.mode != "chunk")
 
     def transcribe_window(self, audio: NDArray[np.float32], *, language: str | None) -> RawChunk:
         """Decode at most one window's audio exactly as `transcribe` decodes a window, but never with the prompt."""
-        return self._raw(audio, self._decode(audio, _normalize_language(language), None), ())
+        return self._raw(audio, self._decode(audio, _normalize_language(language), None), (), merge_seams=False)
 
-    def _raw(self, audio: NDArray[np.float32], result: Mapping[str, Any], flags: tuple[ChunkFlag, ...]) -> RawChunk:
+    def _raw(
+        self,
+        audio: NDArray[np.float32],
+        result: Mapping[str, Any],
+        flags: tuple[ChunkFlag, ...],
+        *,
+        merge_seams: bool,
+    ) -> RawChunk:
         if self._audio is None:
             raise RuntimeError("load() must be called before transcribe()")
         segments = cast(Sequence[_WhisperSegment], result.get("segments") or ())
+        text = str(result.get("text", "")).strip()
         words = _words(segments)
+        windows = _windows(
+            segments,
+            frames_per_second=self._audio.FRAMES_PER_SECOND,
+            window_s=self._audio.N_FRAMES / self._audio.FRAMES_PER_SECOND,
+            duration=len(audio) / self._audio.SAMPLE_RATE,
+        )
+        if merge_seams:
+            merged, merged_windows = _merge_seam_echoes(words, windows)
+            if len(merged) != len(words):
+                text, words, windows = "".join(w.text for w in merged).strip(), merged, merged_windows
         probabilities = [w.conf for w in words if w.conf is not None]
         return RawChunk(
-            text=str(result.get("text", "")).strip(),
+            text=text,
             language=cast("str | None", result.get("language")),
             confidence=sum(probabilities) / len(probabilities) if probabilities else None,
             words=words,
             flags=flags,
-            windows=_windows(
-                segments,
-                frames_per_second=self._audio.FRAMES_PER_SECOND,
-                window_s=self._audio.N_FRAMES / self._audio.FRAMES_PER_SECOND,
-                duration=len(audio) / self._audio.SAMPLE_RATE,
-            ),
+            windows=windows,
         )
 
     def _loaded(self) -> tuple[_WhisperModule, _MlxCore, str]:
@@ -300,6 +326,62 @@ def _windows(
         Window(start, min(following, start + window_s, duration), count)
         for start, following, count in zip(starts, [*starts[1:], duration], counts, strict=True)
     )
+
+
+def _merge_seam_echoes(
+    words: tuple[Word, ...], windows: tuple[Window, ...]
+) -> tuple[tuple[Word, ...], tuple[Window, ...]]:
+    """Drop the words a window opens with when they echo the previous window's last words across a word-end seam.
+
+    The merged words stay in the earlier window and the echo leaves the later window's count, so the counts still
+    partition the words, as the guard's per-window repair needs.
+    """
+    merged: list[Word] = []
+    counts: list[int] = []
+    taken = 0
+    for window in windows:
+        own = words[taken : taken + window.words]
+        taken += window.words
+        before = merged[len(merged) - counts[-1] :] if counts and counts[-1] else []
+        seam = bool(before) and abs(window.start - before[-1].end) <= _SEAM_TOLERANCE_S
+        n = _echo_length(before, own) if seam else 0
+        for i, echo in enumerate(own[:n]):
+            first = merged[len(merged) - n + i]
+            merged[len(merged) - n + i] = Word(
+                text=first.text[: _body_end(first.text)] + echo.text[_body_end(echo.text) :],
+                start=first.start,
+                end=echo.end if i == n - 1 else first.end,
+                conf=first.conf,
+            )
+        merged.extend(own[n:])
+        counts.append(len(own) - n)
+    if len(merged) == len(words):
+        return words, windows
+    return tuple(merged), tuple(replace(window, words=count) for window, count in zip(windows, counts, strict=True))
+
+
+def _echo_length(before: Sequence[Word], after: Sequence[Word]) -> int:
+    for n in range(min(_MAX_ECHO_WORDS, len(before), len(after)), 0, -1):
+        pairs = zip(before[-n:], after[:n], strict=True)
+        if all((key := _echo_key(a.text)) is not None and key == _echo_key(b.text) for a, b in pairs):
+            return n
+    return 0
+
+
+def _echo_key(text: str) -> str | None:
+    """Return the casefolded letters and digits of a Latin-script word, or None for any other word."""
+    key = "".join(c for c in text.casefold() if c.isalnum())
+    if not key or not all(c.isdigit() or unicodedata.name(c, "").startswith("LATIN ") for c in key):
+        return None
+    return key
+
+
+def _body_end(text: str) -> int:
+    """Return where the trailing punctuation of `text` begins."""
+    end = len(text)
+    while end and not text[end - 1].isalnum():
+        end -= 1
+    return end
 
 
 @contextmanager

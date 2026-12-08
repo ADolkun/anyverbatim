@@ -16,7 +16,7 @@ from anyverbatim.asr.chunks import Chunk
 from anyverbatim.asr.engines import whisper_mlx
 from anyverbatim.asr.engines.whisper_mlx import WhisperEngine
 from anyverbatim.asr.models import HYPOTHESES_FILE, ChunkHypothesis, FileJob, WorkerRequest
-from anyverbatim.asr.protocol import Window
+from anyverbatim.asr.protocol import RawChunk, Window
 from anyverbatim.errors import ConfigError, DependencyError
 
 REPO_DIR = "models--mlx-community--whisper-large-v3-mlx"
@@ -624,3 +624,141 @@ def test_the_worker_decodes_runs_with_their_language_and_no_zh_prompt(
     ]
     assert [(r.start, r.end, r.language_prob) for r in rows] == [(0.5, 9.0, 0.8), (10.0, 19.0, 0.9), (20.0, 29.0, 0.7)]
     assert [w.start for w in rows[1].words] == [10.5, 11.0, 12.0]
+
+
+SeamWord = tuple[str, float, float] | tuple[str, float, float, float]
+
+
+def seams(*decoded: tuple[int, list[SeamWord]], text: str | None = None) -> dict[str, Any]:
+    """A transcribe() result with one segment per `(seek, words)`, each word `(text, start, end[, probability])`."""
+    segments = [
+        {
+            "seek": seek,
+            "text": "".join(w[0] for w in words),
+            "words": [
+                {"word": w[0], "start": w[1], "end": w[2], **({"probability": w[3]} if len(w) == 4 else {})}
+                for w in words
+            ],
+        }
+        for seek, words in decoded
+    ]
+    joined = "".join(segment["text"] for segment in segments)
+    return {"text": joined if text is None else text, "language": "en", "segments": segments}
+
+
+MINUTE = np.zeros(60 * 16_000, dtype=np.float32)
+ECHO = seams(
+    (0, [(" The", 1.0, 1.5, 0.9), (" kettle", 2.0, 2.5, 0.7), (" whistled.", 28.0, 29.503, 0.6)]),
+    (2950, [(" whistled,", 29.5, 29.9, 0.2), (" twice.", 30.0, 30.5, 0.8)]),
+)
+
+
+def words_of(raw: RawChunk) -> list[tuple[str, float, float, float | None]]:
+    return [(w.text, w.start, w.end, w.conf) for w in raw.words]
+
+
+@pytest.mark.parametrize("hypothesis", ["w-prod", "w-runs-lid"])
+def test_an_echo_at_a_word_end_seam_is_kept_once(hypothesis: str, fake: FakeWhisper) -> None:
+    fake.result = ECHO
+    raw = loaded(hypothesis, fake).transcribe(MINUTE, language="en", context=None)
+    assert words_of(raw) == [
+        (" The", 1.0, 1.5, 0.9),
+        (" kettle", 2.0, 2.5, 0.7),
+        (" whistled,", 28.0, 29.9, 0.6),
+        (" twice.", 30.0, 30.5, 0.8),
+    ]
+    assert raw.text == "The kettle whistled, twice."
+    assert raw.windows == (Window(0.0, 29.5, 3), Window(29.5, 59.5, 1))
+    assert sum(window.words for window in raw.windows) == len(raw.words)
+    assert raw.confidence == pytest.approx((0.9 + 0.7 + 0.6 + 0.8) / 4)
+
+
+@pytest.mark.parametrize(
+    ("first", "echo", "kept"),
+    [(" Right?", " right?", " Right?"), (" thing.", " thing,", " thing,"), (" that", " That", " that")],
+)
+def test_the_kept_word_has_the_first_copys_case_and_the_echos_punctuation(
+    first: str, echo: str, kept: str, fake: FakeWhisper
+) -> None:
+    fake.result = seams((0, [(first, 28.0, 29.5)]), (2950, [(echo, 29.5, 29.8), (" next", 30.0, 30.4)]))
+    raw = loaded("w-prod", fake).transcribe(MINUTE, language="en", context=None)
+    assert [w.text for w in raw.words] == [kept, " next"]
+
+
+def test_a_two_word_echo_is_kept_once_and_only_the_last_words_end_moves(fake: FakeWhisper) -> None:
+    fake.result = seams(
+        (0, [(" Bring", 26.0, 26.5), (" and", 27.0, 27.5), (" the", 28.5, 29.0)]),
+        (2900, [(" And", 29.0, 29.2), (" the", 29.2, 29.4), (" lamp.", 29.5, 30.0)]),
+    )
+    raw = loaded("w-prod", fake).transcribe(MINUTE, language="en", context=None)
+    assert words_of(raw) == [
+        (" Bring", 26.0, 26.5, None),
+        (" and", 27.0, 27.5, None),
+        (" the", 28.5, 29.4, None),
+        (" lamp.", 29.5, 30.0, None),
+    ]
+    assert raw.windows == (Window(0.0, 29.0, 3), Window(29.0, 59.0, 1))
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        # The next window starts a full window later, not at the last word's end.
+        seams((0, [(" whistled.", 28.0, 29.5)]), (3000, [(" whistled,", 30.0, 30.4)]), text="  whistled. whistled,"),
+        seams((0, [(" Yes.", 27.0, 27.5), (" Yes.", 28.0, 29.5)]), (2950, [(" Fine.", 29.5, 30.0)])),
+        seams((0, [(" reputation.", 28.0, 29.5)]), (2950, [(" implementation.", 29.5, 30.4)])),
+        seams((0, [("好", 28.0, 29.5)]), (2950, [("好", 29.5, 29.8)])),
+        seams((0, [(" да", 28.0, 29.5)]), (2950, [(" да", 29.5, 29.8)])),
+        seams((0, [(" ...", 28.0, 29.5)]), (2950, [(" ...", 29.5, 29.8)])),
+        seams((0, [(" whistled.", 28.0, 29.5)]), (2950, []), (5950, [(" whistled,", 59.5, 59.8)])),
+    ],
+    ids=["not-a-word-end-seam", "repeat-inside-a-window", "different-words", "cjk", "cyrillic", "no-letters", "empty"],
+)
+def test_a_decode_without_a_seam_echo_is_returned_untouched(result: dict[str, Any], fake: FakeWhisper) -> None:
+    fake.result = result
+    raw = loaded("w-prod", fake).transcribe(np.zeros(90 * 16_000, dtype=np.float32), language="en", context=None)
+    assert raw.text == result["text"].strip()
+    assert [w.text for w in raw.words] == [w["word"] for segment in result["segments"] for w in segment["words"]]
+    assert [window.words for window in raw.windows] == [len(segment["words"]) for segment in result["segments"]]
+
+
+def test_chunk_decodes_and_single_windows_keep_a_seam_echo(fake: FakeWhisper) -> None:
+    fake.result = ECHO
+    expected = ([" The", " kettle", " whistled.", " whistled,", " twice."], ECHO["text"].strip())
+    for hypothesis in ("w-vad", "w-vad-lid"):
+        raw = loaded(hypothesis, fake).transcribe(MINUTE, language="en", context=None)
+        assert ([w.text for w in raw.words], raw.text) == expected
+        assert [window.words for window in raw.windows] == [3, 2]
+    for hypothesis in ("w-prod", "w-runs-lid"):
+        raw = loaded(hypothesis, fake).transcribe_window(MINUTE, language="en")
+        assert ([w.text for w in raw.words], raw.text) == expected
+
+
+def test_the_worker_merges_a_seam_echo_and_repairs_a_looped_window_after_it(tmp_path: Path, fake: FakeWhisper) -> None:
+    looped: list[SeamWord] = [(c, 15.0 + i * 0.25, 15.25 + i * 0.25) for i, c in enumerate("风险限制" * 8)]
+    fake.results = [
+        seams(
+            (0, [(" The", 1.0, 1.5), (" kettle", 2.0, 2.5), (" whistled.", 9.0, 10.0)]),
+            (1000, [(" whistled,", 10.0, 10.3), (" twice.", 10.5, 11.0)]),
+            (1500, looped),
+            (2400, [(" Then", 24.0, 24.5), (" quiet.", 24.5, 25.0)]),
+        ),
+        seams((0, [(" left", 0.5, 1.0)])),
+        seams((0, [(" right", 0.5, 1.0)])),
+    ]
+    wav = write_silence(tmp_path / "seam.wav", 30.0)
+    out = tmp_path / "out"
+    request = WorkerRequest(
+        engine=registry.get("w-prod"), out_dir=str(out), files=(FileJob(id="f1", wav=str(wav), language="en"),)
+    )
+    worker.run_request(request, guard=worker.default_guard(request))
+    _, left, right = fake.calls
+    assert len(left[0]) + len(right[0]) == 9 * 16_000
+    (line,) = (out / HYPOTHESES_FILE).read_text(encoding="utf-8").splitlines()
+    row = ChunkHypothesis.model_validate_json(line)
+    assert (row.text, row.flags, row.anomaly_spans) == (
+        "The kettle whistled, twice. left right Then quiet.",
+        ("redecoded",),
+        (),
+    )
+    assert [w.text for w in row.words].count(" whistled,") == 1

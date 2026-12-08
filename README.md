@@ -149,7 +149,7 @@ To transcribe new memos on a schedule, see [Automation](docs/recordings.md#autom
 The stages run in this order:
 
 1. Metadata, captions and audio for YouTube, or the file's audio for a recording.
-2. ASR (or, with `--source captions`, the manual caption track).
+2. ASR (or, with `--source captions`, the manual caption track). A word Whisper decodes twice where one 30 s window hands over to the next is kept once.
 3. Speaker diarization, for every source transcribed with ASR unless it is turned off (see [Speakers](#speakers)). A manual caption track is never diarized.
 4. Normalize: Simplified Chinese by default, with ASCII marks next to Chinese characters written full-width (`[text] script = "keep"` leaves both alone). Both work on the characters, so Chinese inside an English stretch is converted too, whatever language the stretch was decoded in. Hesitation fillers (English um, uh, hmm, er; Chinese standalone 嗯 and 啊 at a boundary, doubled 然后 and 就是说) are removed by default and follow the stretch's language; `[text] fillers = "keep"` leaves the text exactly as said.
 5. Punctuation, only where the transcript has too few sentence marks.
