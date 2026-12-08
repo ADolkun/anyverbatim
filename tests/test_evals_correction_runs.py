@@ -138,6 +138,7 @@ def test_base_writes_punctuated_stretches_and_a_rerun_makes_no_calls(
     assert "".join(s.text for s in zh.stretches).replace("。", "") == "".join(ZH_TEXTS)
     assert zh.usage[0].calls >= 1
     assert zh.versions == correction.base_versions()
+    assert zh.versions["selection"] == punctuate_module.SELECTION_VERSION
     assert all(s.edits == () for s in zh.stretches)
     calls = len(llm.requests)
     assert calls > 0

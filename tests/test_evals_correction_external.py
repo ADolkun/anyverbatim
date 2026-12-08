@@ -241,6 +241,7 @@ def test_existing_candidates_keep_their_run_identity() -> None:
         "stages": correction.stages.VERSION,
         "clean": correction.clean.VERSION,
         "punctuate": correction.punctuate_module.PROMPT_VERSION,
+        "selection": correction.punctuate_module.SELECTION_VERSION,
         "correct": correction.correct_module.PROMPT_VERSION,
         "numbers": correction.numbers.VERSION,
         "guards": correction.guards.VERSION,

@@ -34,10 +34,11 @@ _ZH_TERMINATORS = re.compile(f"[。！？；…!?;]+[{_CLOSERS}]*")
 _EN_OPENERS = "\"'“‘(\\["
 # Any terminator before a capital or digit ends a sentence. Before a lowercase word only a plain period, "!" or "?"
 # does (Whisper lowercases whole stretches of speech); an ellipsis there is a trailing-off pause mid-sentence.
+_PLAIN_TERMINATOR = f"(?<![.…])(?:\\.|[!?]+)[{_CLOSERS}]*"
 _EN_TERMINATORS = re.compile(
-    f"[.!?…]+[{_CLOSERS}]*(?=\\s+[{_EN_OPENERS}]*[A-Z0-9])"
-    f"|(?<![.…])(?:\\.|[!?]+)[{_CLOSERS}]*(?=\\s+[{_EN_OPENERS}]*[a-z])"
+    f"[.!?…]+[{_CLOSERS}]*(?=\\s+[{_EN_OPENERS}]*[A-Z0-9])|{_PLAIN_TERMINATOR}(?=\\s+[{_EN_OPENERS}]*[a-z])"
 )
+_EN_CLOSING = re.compile(f"{_PLAIN_TERMINATOR}(?=\\s*$)")
 _EN_DENSITY_MARKS = re.compile(r"[.!?…]+(?=\s|$)")
 _ZH_DENSITY_MARKS = re.compile(r"[。！？；…!?;]")
 _ZH_UNITS = re.compile(f"[{_CJK}]|[A-Za-z0-9]+")
@@ -679,6 +680,15 @@ def _zh_units(text: str) -> int:
 
 def _en_units(text: str) -> int:
     return 1 if any(char.isalnum() for char in text) else 0
+
+
+def closes_sentence(text: str) -> bool:
+    """Whether English text ends a sentence by the cutter's own rule, so a lowercase word after it starts a new one.
+
+    A period, "!" or "?" with closing marks after it does; an ellipsis, an abbreviation and an initial do not.
+    """
+    match = _EN_CLOSING.search(text)
+    return match is not None and not _is_abbreviation(text, match)
 
 
 def _is_abbreviation(text: str, match: re.Match[str]) -> bool:
