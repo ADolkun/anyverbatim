@@ -45,7 +45,9 @@ class _Record(BaseModel):
 class Edited:
     """The `edited.md` a run made or reused: its text, how many of its passages are as transcribed, and its cost.
 
-    `usage` is what the stored edit cost in total, reused checkpoints included; `reused` says no LLM was asked now.
+    `texts` holds the stored edit of every `render.units(document)` entry, in order, and `kept_units` the indices of
+    those kept as transcribed. `usage` is what the stored edit cost in total, reused checkpoints included; `reused`
+    says no LLM was asked now.
     """
 
     text: str
@@ -53,6 +55,8 @@ class Edited:
     kept: int
     usage: tuple[LLMUsage, ...]
     reused: bool
+    texts: tuple[str, ...]
+    kept_units: tuple[int, ...]
 
     @property
     def notices(self) -> tuple[str, ...]:
@@ -100,6 +104,8 @@ def make(
         kept=len(record.kept),
         usage=record.usage,
         reused=reused,
+        texts=record.texts,
+        kept_units=record.kept,
     )
 
 

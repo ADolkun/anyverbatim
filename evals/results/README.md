@@ -144,6 +144,54 @@ uv run python -m evals.run_diarization compare --challenger d-nemotron-bf16
 
 WDER needs the words of an ASR run: `evals.run_recordings_asr words --hyp w-runs-lid` writes them first.
 
+# Edit-fidelity results
+
+Each `edit-<date>.md` here is written by `uv run python -m evals.edit_fidelity decide --split test`. It measures
+whether the opt-in LLM edit (`edited.md`) changes what a speaker said. It holds aggregates only: public hours per
+corpus rounded to 0.1 h, per-language hours rounded down to 0.5 h (every rate and bound uses those), the stored
+videos as a count, recall and error counts per kind and language, and the rule table with the decision. It never
+holds transcript text, document labels, ids or titles.
+
+## How a result is produced
+
+```bash
+export ANYVERBATIM_EVAL_DIR=~/.local/share/anyverbatim/eval
+# edit/sources.json lists each document folder with its corpus (ami, alimeeting, ascend, stored, added) and language.
+uv run python -m evals.edit_fidelity freeze --sol gpt-6.2-sol   # seeded split, inputs copied, Sol and versions pinned
+uv run python -m evals.edit_fidelity claims --split test --family opus --step extract   # blind to the edit
+uv run python -m evals.edit_fidelity claims --split test --family sol --step extract
+uv run python -m evals.edit_fidelity edit --split test --effort medium   # the pipeline's own edit, then measured
+uv run python -m evals.edit_fidelity plant --split test --effort medium --seed 20261207   # no LLM
+uv run python -m evals.edit_fidelity judge --split test --effort medium --reader opus
+uv run python -m evals.edit_fidelity judge --split test --effort medium --reader sol
+uv run python -m evals.edit_fidelity claims --split test --effort medium --family opus --step check
+uv run python -m evals.edit_fidelity claims --split test --effort medium --family sol --step check
+uv run python -m evals.edit_fidelity adjudicate --split test --effort medium --family opus   # writes the item list
+uv run python -m evals.edit_fidelity adjudicate --split test --effort medium --family sol
+uv run python -m evals.edit_fidelity adjudicate --split test --effort medium --tiebreak
+uv run python -m evals.edit_fidelity label --read --effort medium   # the owner's read comes first
+uv run python -m evals.edit_fidelity label --effort medium          # only while an item can change the decision
+uv run python -m evals.edit_fidelity decide --split test --effort medium
+```
+
+- `freeze` draws one dev session per public corpus by a seeded shuffle and puts every other session, the stored
+  videos and any added documents in test. A second `freeze` may only add test documents; `--update-versions` records
+  new prompt versions on purpose, and `edit` and `decide` on test refuse versions that differ from the frozen ones.
+- Readers: two judges (Opus 5.5 and the pinned Sol, both at xhigh) and two claim passes (Opus at xhigh, Sol at max)
+  read every pair and every plant blind, 8 per call, in a seeded order. Findings whose quotes overlap on one side of a
+  pair form one item. An item both families raised with one kind is settled; every other item goes to one adjudicator
+  per family, and Opus at max breaks their splits. The owner labels tie-broken items only while they could change the
+  decision.
+- On dev, `adjudicate --direct` and `--settled N` check the adjudicators, and `decide --split dev --compare
+  medium,xhigh` applies the editor-effort rule: a higher effort wins only with at least two fewer errors (splits
+  counted as errors) and no more paragraphs kept as transcribed.
+- Every command resumes from its cache. A usage or plan limit, or a lapsed sign-in, stops it with the provider's
+  message, the calls made and the batches left, and exit status 1: rerun the same command after the reset or after
+  `anyverbatim login`. Timeouts and other transient failures are retried three times; a reply that cannot be used
+  halves its batch down to one paragraph, then stops.
+- The rules (V1, V2, R1–R5) are in `evals/edit_fidelity_stats.py`. The edit can be proposed as the default only if
+  every one passes; a failed instrument check with every rule passing makes the result inconclusive.
+
 # Seam-echo counts
 
 `evals/seam_echoes.py` counts Whisper seam echoes in stored `hypotheses.jsonl` rows, with no ASR, LLM or network. Whisper

@@ -565,7 +565,7 @@ def test_the_note_escapes_a_model_id_markdown_would_read_as_markup() -> None:
 
 def test_one_kept_paragraph_reads_in_the_singular() -> None:
     assert edited.note("m", 1, 3).endswith("1 of 3 passages is as transcribed: its edit failed a fidelity check.")
-    made = edited.Edited(text="", passages=3, kept=1, usage=(), reused=True)
+    made = edited.Edited(text="", passages=3, kept=1, usage=(), reused=True, texts=("", "", ""), kept_units=(1,))
     assert made.notices == ("edited.md: 1 of 3 passages is as transcribed: its edit failed a fidelity check twice",)
 
 
