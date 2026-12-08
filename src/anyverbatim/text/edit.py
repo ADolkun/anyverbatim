@@ -35,6 +35,7 @@ from anyverbatim.llm.jsonio import complete_json
 from anyverbatim.llm.protocol import LLMClient, LLMRequest
 from anyverbatim.llm.usage import UsageMeter
 from anyverbatim.text import fidelity
+from anyverbatim.text.batching import index_batches
 from anyverbatim.text.segment import language_line, uses_zh_rules
 
 _log = logging.getLogger(__name__)
@@ -154,7 +155,7 @@ def edit_paragraphs(
         languages=languages,
         checkpoint_dir=checkpoint_dir,
     )
-    for batch in _batches(texts, [i for i, text in enumerate(texts) if text.strip()], BATCH_CHARS):
+    for batch in index_batches(texts, [i for i, text in enumerate(texts) if text.strip()], BATCH_CHARS):
         run.edit_batch(batch)
     result = EditResult(
         texts=tuple(run.texts),
@@ -339,20 +340,3 @@ def _head(text: str, language: str) -> str:
         return shown.strip()
     stub = re.search(r"\s\S*$", shown)
     return shown[: stub.start()].strip() if stub else shown
-
-
-def _batches(texts: Sequence[str], indices: list[int], batch_chars: int) -> list[list[int]]:
-    """Group indices into batches closing after the text that brings the running total to ``batch_chars``."""
-    batches: list[list[int]] = []
-    current: list[int] = []
-    running = 0
-    for i in indices:
-        current.append(i)
-        running += len(texts[i])
-        if running >= batch_chars:
-            batches.append(current)
-            current = []
-            running = 0
-    if current:
-        batches.append(current)
-    return batches

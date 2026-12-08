@@ -9,7 +9,7 @@ import pytest
 from anyverbatim.contract.models import LLMUsage
 from anyverbatim.errors import LLMOutputError
 from anyverbatim.llm.protocol import LLMRequest, LLMResponse, Usage
-from anyverbatim.text import correct, edit, fidelity
+from anyverbatim.text import edit, fidelity
 from anyverbatim.text.edit import EditResult, edit_paragraphs
 
 CLIENT_ID = "fake:editor"
@@ -95,14 +95,6 @@ def failing(real: Callable[[str, str], tuple[str, ...]], edited: str) -> Callabl
 
 def usage(calls: int) -> tuple[LLMUsage, ...]:
     return (LLMUsage(stage="edit", client=CLIENT_ID, calls=calls, input_tokens=100 * calls, output_tokens=20 * calls),)
-
-
-@pytest.mark.parametrize("limit", [1, 5, 40, 100, 1000])
-@pytest.mark.parametrize("lengths", [[10, 10, 10, 10], [50, 3, 3, 60, 3], [200], [], [7, 100, 7, 7, 100, 7]])
-def test_batching_matches_correction_batching(lengths: list[int], limit: int) -> None:
-    texts = ["x" * n for n in lengths]
-    indices = list(range(len(texts)))
-    assert edit._batches(texts, indices, limit) == correct._index_batches(texts, indices, limit)
 
 
 def test_a_batch_closes_after_the_paragraph_that_reaches_the_limit(
