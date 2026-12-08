@@ -1,0 +1,156 @@
+"""`edited.md`: the transcript's paragraphs edited for reading by the run's LLM, stored beside the verbatim document.
+
+Opt-in (`TextOptions.edited`), and never part of `context.json` or the run key: the edit is derived from a finished
+document, so turning it on, or changing its prompt, never makes a document stale. `.stages/edit.json` holds the stored
+edit, keyed by the paragraphs it was made from (`units`), their languages and the LLM; `.stages/edit/` holds the
+per-request checkpoints of `text.edit`.
+
+One invariant keeps the file honest: `edited.md` exists only while the stored edit was made from the document's
+current paragraphs. `refresh` enforces it whenever a document is written or reused, at no LLM cost: it re-renders the
+file after a speaker rename and removes it once the text changed. Only `make`, which a run calls under `--edited`,
+spends LLM calls.
+"""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from anyverbatim import atomic, store
+from anyverbatim.contract import ContextDocument, LLMUsage
+from anyverbatim.llm.protocol import LLMClient
+from anyverbatim.render import EDITED_MD, Unit, escape, render_edited, units
+from anyverbatim.store import StageStore, input_hash
+from anyverbatim.text import edit, fidelity, guards, numbers
+
+# The stored edit's version. Deliberately not in `pipeline.stage_versions()`, which the run key folds in whole.
+VERSION = f"1+{edit.PROMPT_VERSION}+{fidelity.VERSION}+{numbers.VERSION}+{guards.VERSION}"
+STAGE = edit.STAGE
+_CONVERSATION_MIN_SPEAKERS = 2
+
+
+class _Record(BaseModel):
+    """`.stages/edit.json`: the edited text of every unit, and what made it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    units: str
+    llm: str
+    texts: tuple[str, ...]
+    kept: tuple[int, ...]
+    usage: tuple[LLMUsage, ...]
+
+
+@dataclass(frozen=True)
+class Edited:
+    """The `edited.md` a run made or reused: its text, how many of its paragraphs are as transcribed, and its cost.
+
+    `usage` is what the stored edit cost in total, reused checkpoints included; `reused` says no LLM was asked now.
+    """
+
+    text: str
+    paragraphs: int
+    kept: int
+    usage: tuple[LLMUsage, ...]
+    reused: bool
+
+    @property
+    def notices(self) -> tuple[str, ...]:
+        if not self.kept:
+            return ()
+        return (f"{EDITED_MD}: {_kept_count(self.kept, self.paragraphs)}: {_kept_reason(self.kept)} twice",)
+
+
+def make(
+    directory: Path, document: ContextDocument, client: LLMClient, *, started: Callable[[], None] | None = None
+) -> Edited:
+    """Write `edited.md` from the stored edit of `document`'s paragraphs, editing them first when none is stored.
+
+    `started` is called just before the first LLM request, never when the stored edit answers. Raises the `LLMError`
+    of a failed edit, after keeping every finished batch. The caller holds the source's lock.
+    """
+    found = units(document)
+    digest = _digest(found)
+    transcript = document.transcript
+    key = input_hash(
+        STAGE,
+        VERSION,
+        {"units": digest, "language": transcript.language, "languages": list(transcript.languages), "llm": client.id},
+    )
+    stages = StageStore(directory)
+
+    def compute() -> _Record:
+        if started is not None:
+            started()
+        result = edit.edit_paragraphs(
+            [unit.text for unit in found],
+            speakers=[unit.speaker for unit in found],
+            client=client,
+            language=transcript.language,
+            languages=transcript.languages,
+            checkpoint_dir=stages.work_dir(STAGE),
+        )
+        return _Record(units=digest, llm=client.id, texts=result.texts, kept=result.kept, usage=result.usage)
+
+    record, reused = stages.run(STAGE, VERSION, key, _Record, compute)
+    text = _write(directory, document, record)
+    return Edited(text=text, paragraphs=len(found), kept=len(record.kept), usage=record.usage, reused=reused)
+
+
+def refresh(directory: Path, document: ContextDocument) -> bool:
+    """Bring `edited.md` in line with `document` without asking the LLM; True only when it removed the file.
+
+    With no stored edit nothing is touched. A stored edit of the current paragraphs, whatever prompt or LLM made it,
+    writes the file when it is missing or its speaker labels changed. One of other paragraphs removes the file, and
+    is kept, so its checkpoints still answer a later `--edited` run. The caller holds the source's lock.
+    """
+    record = StageStore(directory).record(STAGE, _Record)
+    if record is None:
+        return False
+    if record.output.units == _digest(units(document)):
+        _write(directory, document, record.output)
+        return False
+    path = directory / EDITED_MD
+    if not path.is_file():
+        return False
+    path.unlink()
+    return True
+
+
+def note(llm: str, kept: int, paragraphs: int) -> str:
+    """Return the Markdown line under `edited.md`'s facts line: who edited it, that it is not verbatim, what is kept."""
+    text = (
+        f"Edited for reading by {llm}: hesitations, false starts and repetitions removed, grammar lightly fixed. "
+        "Not verbatim: quote transcript.md or context.md."
+    )
+    if kept:
+        text += f" {_kept_count(kept, paragraphs)}: {_kept_reason(kept)}."
+    return escape(text)
+
+
+def _write(directory: Path, document: ContextDocument, record: _Record) -> str:
+    rendered = render_edited(document, record.texts, note(record.llm, len(record.kept), len(record.texts)))
+    path = directory / EDITED_MD
+    try:
+        current = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        current = None
+    if current != rendered:
+        atomic.write_text(path, rendered)
+    return rendered
+
+
+def _digest(found: Sequence[Unit]) -> str:
+    # Speaker ids only in a conversation, as the edit's prompt has them; names never, so a rename or a merge keeps the
+    # stored edit, which `refresh` then renders under the new labels.
+    if len({unit.speaker for unit in found} - {None}) >= _CONVERSATION_MIN_SPEAKERS:
+        return store.digest([[unit.text, unit.speaker] for unit in found])
+    return store.digest([unit.text for unit in found])
+
+
+def _kept_count(kept: int, paragraphs: int) -> str:
+    return f"{kept} of {paragraphs} paragraphs {'is' if kept == 1 else 'are'} as transcribed"
+
+
+def _kept_reason(kept: int) -> str:
+    return f"{'its' if kept == 1 else 'their'} edit failed a fidelity check"

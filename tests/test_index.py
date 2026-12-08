@@ -101,3 +101,17 @@ def test_the_index_links_a_transcript_only_where_the_file_exists(tmp_path: Path)
     assert "| Text |" in lines[2]
     assert lines[4].endswith("| - | [transcript](rec-aaaaaaaaaaaaaaaa/transcript.md) |")
     assert lines[5].endswith("| - | - |")
+
+
+def test_the_index_links_the_edited_text_after_the_transcript_only_where_it_exists(tmp_path: Path) -> None:
+    recording(tmp_path, "a", "Edited", datetime(2026, 1, 2, tzinfo=UTC), 1.0)
+    recording(tmp_path, "b", "Verbatim only", datetime(2026, 1, 1, tzinfo=UTC), 1.0)
+    for digit in "ab":
+        (tmp_path / f"rec-{digit * 16}" / "transcript.md").write_text("# Title\n", encoding="utf-8")
+    (tmp_path / "rec-aaaaaaaaaaaaaaaa" / "edited.md").write_text("# Title\n", encoding="utf-8")
+
+    lines = write_index(tmp_path).read_text(encoding="utf-8").splitlines()
+    assert lines[4].endswith(
+        "| [transcript](rec-aaaaaaaaaaaaaaaa/transcript.md) · [edited](rec-aaaaaaaaaaaaaaaa/edited.md) |"
+    )
+    assert lines[5].endswith("| [transcript](rec-bbbbbbbbbbbbbbbb/transcript.md) |")

@@ -15,7 +15,7 @@ from pathlib import Path
 from anyverbatim import atomic, ids
 from anyverbatim.contract import ContextDocument, RecordingSource, load_document
 from anyverbatim.errors import ContractError
-from anyverbatim.render import TRANSCRIPT_MD
+from anyverbatim.render import EDITED_MD, TRANSCRIPT_MD
 
 log = logging.getLogger(__name__)
 
@@ -81,8 +81,13 @@ def _row(root: Path, source: RecordingSource, labels: tuple[str, ...]) -> str:
     title = source.title.strip() or source.file_name
     link = f"[{_cell(title)}]({source.id}/{_CONTEXT_MD})"
     speakers = _cell(", ".join(labels)) if labels else "-"
-    # A recording not run since transcript.md existed has none, and a link to it would be dead.
-    text = f"[transcript]({source.id}/{TRANSCRIPT_MD})" if (root / source.id / TRANSCRIPT_MD).is_file() else "-"
+    # A recording not run since transcript.md existed has none, and edited.md is opt-in: a link to either may be dead.
+    texts = [
+        f"[{name.removesuffix('.md')}]({source.id}/{name})"
+        for name in (TRANSCRIPT_MD, EDITED_MD)
+        if (root / source.id / name).is_file()
+    ]
+    text = " · ".join(texts) or "-"
     return f"| {_recorded(source.recorded_at)} | {link} | {_clock(source.duration_s)} | {speakers} | {text} |"
 
 

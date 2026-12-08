@@ -178,3 +178,12 @@ def test_the_glossary_is_a_list_of_strings_that_an_override_replaces(tmp_path: P
     assert load_options(path, {"text": {"glossary": ("Zorblax",)}}).text.glossary == ("Zorblax",)
     with pytest.raises(ConfigError, match=r"text\.glossary must be a list of strings"):
         load_options(_write(tmp_path, '[text]\nglossary = "Acme"\n'))
+
+
+def test_the_edited_text_is_off_by_default_and_a_bool_an_override_beats(tmp_path: Path) -> None:
+    assert load_options(tmp_path / "missing.toml").text.edited is False
+    path = _write(tmp_path, "[text]\nedited = true\n")
+    assert load_options(path).text.edited is True
+    assert load_options(path, {"text": {"edited": False}}).text.edited is False
+    with pytest.raises(ConfigError, match=r"text\.edited must be of type bool"):
+        load_options(_write(tmp_path, '[text]\nedited = "yes"\n'))

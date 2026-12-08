@@ -72,6 +72,7 @@ EXPECTED_STAGES = (
     "numeric",
     "numerals",
     "write",
+    "edit",
 )
 
 
@@ -88,7 +89,7 @@ def test_the_top_level_names_are_pinned() -> None:
 def test_the_progress_stages_are_pinned() -> None:
     assert anyverbatim.STAGES == EXPECTED_STAGES
     assert typing.get_args(anyverbatim.ProgressStage) == EXPECTED_STAGES
-    assert set(anyverbatim.LLM_STAGES) == {"punctuate", "correct", "numeric"}
+    assert set(anyverbatim.LLM_STAGES) == {"punctuate", "correct", "numeric", "edit"}
     assert set(anyverbatim.STAGES).issuperset(anyverbatim.LLM_STAGES)
 
 
@@ -188,6 +189,7 @@ DATACLASSES: dict[str, list[str]] = {
         "fillers: Literal['keep', 'remove'] = 'remove'",
         "numerals: Literal['digits', 'keep'] = 'digits'",
         "glossary: tuple[str, ...] = ()",
+        "edited: bool = False",
     ],
     "DiarizeOptions": ["mode: Literal['auto', 'on', 'off'] = 'auto'"],
     "LLMOptions": [

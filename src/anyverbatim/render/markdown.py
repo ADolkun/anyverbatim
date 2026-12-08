@@ -112,7 +112,7 @@ class _Renderer:
     def _header(self) -> list[str]:
         source = self._doc.source
         if isinstance(source, YouTubeSource):
-            facts = [_escape(source.channel)]
+            facts = [escape(source.channel)]
             if source.upload_date is not None:
                 facts.append(source.upload_date.isoformat())
             facts += [self._clock(source.duration_s), f"{_WATCH_URL}{source.id}"]
@@ -121,7 +121,7 @@ class _Renderer:
         if self._labelled:
             facts.append(f"Speakers: {self._shares()}")
         title = source.title if isinstance(source, YouTubeSource) else source.title.strip() or source.file_name
-        header = [f"# {_escape(title)}", " · ".join(facts)]
+        header = [f"# {escape(title)}", " · ".join(facts)]
         if self._timed:
             return [*header, self._provenance()]
         return [*header, self._note] if self._texts is not None else header
@@ -130,7 +130,7 @@ class _Renderer:
         facts: list[str] = []
         if source.recorded_at is not None:
             facts.append(f"Recorded {_recorded(source.recorded_at)}")
-        facts += [self._clock(source.duration_s), _escape(_ORIGIN.get(source.origin, source.file_name))]
+        facts += [self._clock(source.duration_s), escape(_ORIGIN.get(source.origin, source.file_name))]
         return facts
 
     def _shares(self) -> str:
@@ -140,18 +140,18 @@ class _Renderer:
             talk[name] = talk.get(name, 0.0) + speaker.speech_s
         total = sum(talk.values())
         return " · ".join(
-            f"{_escape(name)} ({round(100 * seconds / total) if total else 0}%)" for name, seconds in talk.items()
+            f"{escape(name)} ({round(100 * seconds / total) if total else 0}%)" for name, seconds in talk.items()
         )
 
     def _provenance(self) -> str:
         transcript = self._doc.transcript
         flags = len(self._footnotes)
-        parts = [f"Transcript: {_escape(self._source_label())}"]
+        parts = [f"Transcript: {escape(self._source_label())}"]
         if isinstance(self._doc.source, RecordingSource) and transcript.languages:
             parts.append(f"languages: {', '.join(transcript.languages)}")
         parts += [
             f"punctuation: {transcript.punctuation}",
-            f"corrected by: {_escape(transcript.correction_llm or 'none')}",
+            f"corrected by: {escape(transcript.correction_llm or 'none')}",
             f"{flags} flag" if flags == 1 else f"{flags} flags",
         ]
         return " · ".join(parts)
@@ -179,7 +179,7 @@ class _Renderer:
         for chapter_index, group in groupby(self._blocks(), key=lambda block: self._groups[block[0]][0].chapter):
             if chapter_index is not None and chapter_index != current_chapter:
                 chapter = doc.chapters[chapter_index]
-                title = _escape(chapter.title)
+                title = escape(chapter.title)
                 if self._timed:
                     blocks.append(f"## {self._link(chapter.start)} {title}")
                 elif title.strip():
@@ -223,7 +223,7 @@ class _Renderer:
         start = paragraph.start if first.id == paragraph.first_segment else first.start
         head = [self._link(start)] if self._timed else []
         if self._labelled and paragraph.speaker is not None:
-            head.append(f"**{_escape(self._names[paragraph.speaker])}:**")
+            head.append(f"**{escape(self._names[paragraph.speaker])}:**")
         text = self._text(block)
         if not self._timed:
             if not text:
@@ -236,7 +236,7 @@ class _Renderer:
     def _text(self, block: list[int]) -> str:
         if self._texts is not None:
             edited = [self._texts[index] for index in block]
-            return _joined(edited, [_escape(text).strip() for text in edited])
+            return _joined(edited, [escape(text).strip() for text in edited])
         segments = [segment for index in block for segment in self._groups[index]]
         return _joined([segment.text for segment in segments], [self._segment(segment) for segment in segments])
 
@@ -257,12 +257,12 @@ class _Renderer:
 
     def _footnote(self, segment: Segment, flag: Flag) -> str:
         head = f"{self._clock(segment.start)} — {flag.kind}"
-        parts = [f"{head}: {_escape(flag.note)}" if flag.note else head]
+        parts = [f"{head}: {escape(flag.note)}" if flag.note else head]
         before = _before_text(segment, flag)
         if before is not None:
-            parts.append(f"was {_escape(before)}")
+            parts.append(f"was {escape(before)}")
         if flag.readings:
-            heard = " / ".join(f"{_escape(r.text)} ({_escape(r.source)})" for r in flag.readings)
+            heard = " / ".join(f"{escape(r.text)} ({escape(r.source)})" for r in flag.readings)
             parts.append(f"heard {heard}")
         return "; ".join(parts)
 
@@ -323,7 +323,8 @@ def _one_line(text: str) -> str:
     return text.replace("\r", " ").replace("\n", " ")
 
 
-def _escape(text: str) -> str:
+def escape(text: str) -> str:
+    """`text` on one line, with every character Markdown would read as markup escaped."""
     flat = _one_line(text)
     escaped = _escape_positions(flat)
     return "".join(f"\\{char}" if offset in escaped else char for offset, char in enumerate(flat))

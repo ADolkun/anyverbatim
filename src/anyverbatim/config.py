@@ -66,6 +66,9 @@ class TextOptions:
     numerals: Literal["digits", "keep"] = "digits"
     # Terms the correction pass should prefer (names, jargon), for every source; YouTube adds its tags after them.
     glossary: tuple[str, ...] = ()
+    # Also write edited.md, every paragraph edited for reading by the LLM; not verbatim, and no finished document
+    # depends on it. True without an LLM is an error.
+    edited: bool = False
 
 
 @dataclass(frozen=True)
