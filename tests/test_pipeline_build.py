@@ -684,6 +684,18 @@ def test_a_text_stage_emptying_a_speaker_drops_it_without_renumbering_the_others
     assert "**Speaker 3:** and we left" in render_markdown(doc)
 
 
+def test_speakers_are_listed_in_id_order_when_one_first_speaks_after_a_higher_id() -> None:
+    # S2's first stretch is a lone full stop, which joins S1's sentence, so S2 is first heard after S3.
+    spoken = words((*THREE_VOICES, " right"))
+    rows = [row(0, "".join(w.text for w in spoken), 0.0, 3.2, chunk_words=spoken)]
+    voices = diarized([(0.0, 1.2, 0), (1.2, 1.6, 5), (1.6, 2.8, 2), (2.8, 3.2, 5)])
+    source = from_asr_rows(rows, registry.get("w-prod"), "en", voices)
+    texts = iter((" we met today", ".", " and we left", " right"))
+    doc = assemble(source, [s.model_copy(update={"text": next(texts)}) for s in source.stretches])
+    assert [s.speaker for s in doc.segments] == ["S1", "S3", "S2"]
+    assert [s.id for s in doc.speakers] == ["S1", "S2", "S3"]
+
+
 def test_sentences_are_re_cut_only_within_one_speakers_stretches() -> None:
     rows, voices = three_voices()
     source = from_asr_rows(rows, registry.get("w-prod"), "en", voices)
