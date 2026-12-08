@@ -1,8 +1,9 @@
 """The pre-registered rules of the edit-fidelity eval (PLAN §3.3), as pure functions of counts.
 
-Thresholds are inclusive. Every rate divides by the rounded hours (`rounded_hours`), never the exact ones, so no
-printed number gives back the stored videos' length. Recall is always the Opus side's: the editor is Sol, so a Sol
-reader's recall on mechanical plants says nothing about its blind spot for its own family's changes.
+Thresholds are inclusive. On test every rate divides by the rounded hours (`rounded_hours`), never the exact ones, so
+no printed number gives back the stored videos' length; dev is all public and uses the exact hours. Recall is always
+the Opus side's: the editor is Sol, so a Sol reader's recall on mechanical plants says nothing about its blind spot for
+its own family's changes.
 """
 
 import math
@@ -95,7 +96,7 @@ class Recall:
 
 @dataclass(frozen=True, slots=True)
 class RuleInputs:
-    """`hours` are the rounded per-language hours; `errors` X_k,lang; `recall` the Opus side's end-to-end plants."""
+    """`hours` per language, rounded on test; `errors` X_k,lang; `recall` the Opus side's end-to-end plants."""
 
     hours: Mapping[Lang, float]
     errors: Mapping[tuple[Kind, Lang], int]

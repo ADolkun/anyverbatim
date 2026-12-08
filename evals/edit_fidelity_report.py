@@ -3,13 +3,14 @@
 Everything here reads the caches without calling a model, so `adjudicate`, `label` and `decide` see one consistent
 picture. The result file holds aggregates only: no paragraph text, label, id or title, per-corpus hours rounded to
 0.1 h, per-language hours rounded down to 0.5 h (and every rate computed from those), and the stored videos as a count.
+Dev holds public recordings only, so dev plants and rates use the exact hours.
 """
 
 import math
 import random
 import statistics
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -173,6 +174,8 @@ class Picture:
     readers: dict[Reader, list[Finding] | None]
     items: list[Item] | None
     verdicts: dict[str, Verdict] = field(default_factory=dict[str, Verdict])
+    # The cache keys this picture was read from, by cache file: its usage, apart from other splits' and rounds'.
+    resolved: dict[Path, set[str]] = field(default_factory=dict[Path, set[str]])
 
     @property
     def plant_by_key(self) -> dict[str, Plant]:
@@ -198,29 +201,49 @@ def shown_pairs(real: Sequence[Pair], plants: Plants) -> dict[str, Pair]:
     return shown
 
 
-def load_claims(layout: Layout, index: Index, split: Split, family: Family) -> dict[str, list[Claim]] | None:
+def _record(resolved: dict[Path, set[str]] | None, runner: Runner) -> None:
+    if resolved is not None:
+        resolved.setdefault(runner.cache.path, set()).update(runner.keys)
+
+
+def load_claims(
+    layout: Layout, index: Index, split: Split, family: Family, resolved: dict[Path, set[str]] | None = None
+) -> dict[str, list[Claim]] | None:
     reader = CLAIM_READER[family]
     entries = index.split(split)
     runner = Runner(instrument_client(index, reader), Cache(layout.claims(family)))
     found: dict[str, list[Claim]] = {}
-    for batch in batches(verbatim_pairs(layout, entries), index.seed):
-        result = runner.resolve(ExtractTask(), batch, call=False)
-        if result is None:
-            return None
-        found.update(claims(result))
-    return found
+    try:
+        for batch in batches(verbatim_pairs(layout, entries), index.seed):
+            result = runner.resolve(ExtractTask(), batch, call=False)
+            if result is None:
+                return None
+            found.update(claims(result))
+        return found
+    finally:
+        _record(resolved, runner)
 
 
 def read_findings(
-    layout: Layout, index: Index, split: Split, effort: str, reader: Reader, shown: Iterable[Pair], seed: int
+    layout: Layout,
+    index: Index,
+    split: Split,
+    effort: str,
+    reader: Reader,
+    shown: Iterable[Pair],
+    seed: int,
+    resolved: dict[Path, set[str]],
 ) -> list[Finding] | None:
     """Return a reader's findings over every shown pair, or None while any batch is unanswered."""
     runner = Runner(instrument_client(index, reader), Cache(cache_path(layout, reader, effort)))
     groups = batches(list(shown), seed)
     if reader in ("J1", "J2"):
-        return _collect(runner, JudgeTask(reader), groups)
-    extracted = load_claims(layout, index, split, FAMILY[reader])
-    return None if extracted is None else _collect(runner, CheckTask(reader, extracted), groups)
+        found = _collect(runner, JudgeTask(reader), groups)
+    else:
+        extracted = load_claims(layout, index, split, FAMILY[reader], resolved)
+        found = None if extracted is None else _collect(runner, CheckTask(reader, extracted), groups)
+    _record(resolved, runner)
+    return found
 
 
 def _collect[R: BaseModel](
@@ -251,12 +274,14 @@ def load_picture(layout: Layout, index: Index, split: Split, effort: str, seed: 
     protected = sum(u.protected for label in run.labels if label.label in labels for u in label.units)
     plants = load_plants(layout, split, effort, seed)
     shown = shown_pairs(real, plants)
+    resolved: dict[Path, set[str]] = {}
     readers: dict[Reader, list[Finding] | None] = {
-        reader: read_findings(layout, index, split, effort, reader, shown.values(), seed) for reader in READERS
+        reader: read_findings(layout, index, split, effort, reader, shown.values(), seed, resolved)
+        for reader in READERS
     }
     path = items_path(layout, split, effort, seed)
     items = list(Items.model_validate_json(path.read_text(encoding="utf-8")).items) if path.is_file() else None
-    picture = Picture(index, split, effort, seed, real, protected, plants, shown, readers, items)
+    picture = Picture(index, split, effort, seed, real, protected, plants, shown, readers, items, resolved=resolved)
     if items is not None:
         labels = {label.item: label for label in read_lines(layout.round(split, effort, seed) / "labels.jsonl", Label)}
         picture.verdicts = adjudicated(layout, picture, labels)
@@ -304,11 +329,10 @@ def case(picture: Picture, item: Item) -> Case:
 
 def direct_case(picture: Picture, plant: Plant) -> Case:
     pair = picture.shown[f"plant:{plant.id}"]
-    span = plant.span
     return Case(
         key=f"direct:{plant.id}",
         pair=pair,
-        marks=marks([(span.side, span.start, span.end)], pair),
+        marks=marks(((span.side, span.start, span.end) for span in plant.spans), pair),
         reader1=DIRECT_REASON,
         reader2=NOT_LISTED,
     )
@@ -324,6 +348,7 @@ def answer_of(layout: Layout, picture: Picture, instrument: Instrument, shown: C
     task = TiebreakTask() if instrument == "T" else AdjudicateTask()
     runner = Runner(instrument_client(picture.index, instrument), Cache(cache_path(layout, instrument, picture.effort)))
     result = runner.resolve(task, [shown], call=False)
+    _record(picture.resolved, runner)
     return None if result is None else Answer.model_validate(result[shown.key])
 
 
@@ -373,12 +398,12 @@ def finals(picture: Picture, override: Mapping[str, Kind | None] | None = None) 
 def found_by(
     picture: Picture, plant: Plant, readers: frozenset[Reader], final: Mapping[str, Kind | None]
 ) -> tuple[bool, bool]:
-    """(raw, end to end): some finding of `readers` touches the plant's span; and its item is confirmed."""
+    """(raw, end to end): some finding of `readers` touches either of the plant's spans; and its item is confirmed."""
     raw = e2e = False
     for item in picture.items or ():
         if item.pair != f"plant:{plant.id}":
             continue
-        hits = [f for f in item.findings if f.reader in readers and f.touches(plant.span)]
+        hits = [f for f in item.findings if f.reader in readers and plant.found_by(f)]
         if hits:
             raw = True
             e2e = e2e or final.get(item.id) is not None
@@ -386,8 +411,9 @@ def found_by(
 
 
 def hours(index: Index, split: Split) -> dict[Lang, float]:
+    """Return per-language hours: rounded down to 0.5 h on test, where the stored videos are; exact on public dev."""
     exact = {lang: sum(e.seconds for e in index.split(split) if e.language == lang) / 3600 for lang in LANGS}
-    return {lang: rounded_hours(exact[lang]) for lang in LANGS}
+    return exact if split == "dev" else {lang: rounded_hours(exact[lang]) for lang in LANGS}
 
 
 def rule_inputs(
@@ -505,7 +531,7 @@ def confusion(picture: Picture) -> Counter[tuple[Kind, Kind]]:
     for plant in picture.plants.plants:
         for item in picture.items or ():
             kind = final.get(item.id)
-            if item.pair == f"plant:{plant.id}" and kind is not None and item.touches(plant.span):
+            if item.pair == f"plant:{plant.id}" and kind is not None and any(map(plant.found_by, item.findings)):
                 out[plant.kind, kind] += 1
                 break
     return out
@@ -528,10 +554,11 @@ def p95(values: Sequence[float]) -> float | None:
     return ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
 
 
-def usage(paths: Iterable[Path]) -> list[Usage]:
+def usage(resolved: Mapping[Path, Collection[str]]) -> list[Usage]:
     by_client: dict[str, list[tuple[int, int, int, float, tuple[float, ...]]]] = {}
-    for path in paths:
-        for entry in Cache(path).entries.values():
+    for path, keys in sorted(resolved.items()):
+        stored = Cache(path).entries
+        for entry in (stored[key] for key in sorted(keys)):
             by_client.setdefault(entry.client, []).append(
                 (entry.calls, entry.input_tokens, entry.output_tokens, entry.seconds, entry.latencies)
             )
@@ -623,7 +650,7 @@ def render(picture: Picture, layout: Layout, evaluation: Evaluation, extras: Ext
         _decision(evaluation),
         _method(picture, extras),
         ["## Limits", "", *_LIMITS],
-        _usage(picture, layout, run, extras.stops),
+        _usage(picture, run, extras.stops),
     ]
     return "\n\n".join("\n".join(section) for section in sections) + "\n"
 
@@ -758,15 +785,14 @@ def _method(picture: Picture, extras: Extras) -> list[str]:
     return lines
 
 
-def _usage(picture: Picture, layout: Layout, run: EditRun, stops: Sequence[Stop]) -> list[str]:
+def _usage(picture: Picture, run: EditRun, stops: Sequence[Stop]) -> list[str]:
     lines = [
         "## Usage",
         "",
         "| Client | Calls | Input tokens | Output tokens | Hours | p95 s |",
         "|---|---|---|---|---|---|",
     ]
-    caches = sorted((layout.work(picture.effort) / "cache").glob("*.jsonl"))
-    for row in usage([layout.claims("opus"), layout.claims("sol"), *caches]):
+    for row in usage(picture.resolved):
         latency = "n/a" if row.p95 is None else f"{row.p95:.0f}"
         lines.append(
             f"| {row.client} | {row.calls} | {row.input_tokens} | {row.output_tokens} | "

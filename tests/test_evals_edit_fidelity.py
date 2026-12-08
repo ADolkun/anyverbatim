@@ -2,6 +2,7 @@
 
 import difflib
 import json
+import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -41,7 +42,17 @@ from evals.edit_fidelity_readers import (
     TIEBREAK_SYSTEM,
     batches,
 )
-from evals.edit_fidelity_report import Picture, client_id, confusion, load_picture, recall_table, rule_inputs
+from evals.edit_fidelity_report import (
+    Label,
+    Picture,
+    client_id,
+    confusion,
+    hours,
+    load_picture,
+    recall_table,
+    rule_inputs,
+    usage,
+)
 from evals.edit_fidelity_stats import (
     KINDS,
     LANGS,
@@ -56,7 +67,17 @@ from evals.edit_fidelity_stats import (
     rounded_hours,
     wilson_lower,
 )
-from evals.edit_fidelity_store import Layout, Pair, load_edits, load_index, pairs
+from evals.edit_fidelity_store import (
+    Cache,
+    CacheEntry,
+    Layout,
+    Pair,
+    append_line,
+    load_edits,
+    load_index,
+    pairs,
+    read_lines,
+)
 from evals.manifest import EVAL_DIR_ENV
 
 SOL = "gpt-6.2-sol"
@@ -335,10 +356,10 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Layout:
     monkeypatch.setattr(ef, "RESULTS_DIR", tmp_path / "results")
     layout = Layout(tmp_path / "eval" / "edit")
     sources: list[dict[str, str]] = []
-    for number, (corpus, language, hours, speakers) in enumerate(CORPUS):
+    for number, (corpus, language, length, speakers) in enumerate(CORPUS):
         folder = tmp_path / "docs" / f"doc{number}"
         folder.mkdir(parents=True)
-        doc = make_doc(corpus_texts(number, language), language=language, hours=hours, speakers=speakers)
+        doc = make_doc(corpus_texts(number, language), language=language, hours=length, speakers=speakers)
         (folder / "context.json").write_text(dump_document(doc), encoding="utf-8")
         sources.append({"corpus": corpus, "folder": str(folder), "language": language})
     layout.root.mkdir(parents=True)
@@ -716,16 +737,114 @@ def test_plants_follow_the_quota_per_subtype_and_language_and_report_shortfalls(
     assert by_subtype["C1", "zh"].planted == 6, "the shortfall is refilled from the same kind and language"
     assert len({p.source for p in made.plants}) == len(made.plants)
     by_key = {p.key: p for p in found}
+    sides = {"A": ("edited",), "C": ("edited", "verbatim"), "D": ("verbatim",)}
     for p in made.plants:
         source = by_key[p.source]
         assert not fidelity.problems(source.verbatim, p.edited)
-        side_text = collapse(source.verbatim if p.span.side == "verbatim" else p.edited)
-        assert p.span.side == ("verbatim" if p.kind == "D" else "edited")
+        assert tuple(span.side for span in p.spans) == sides[p.kind]
+        verbatim = collapse(source.verbatim)
         if p.kind == "D":
-            assert len(occurrences(side_text[p.span.start : p.span.end], side_text)) == 1
-            assert side_text[p.span.start : p.span.end] not in p.edited
+            (span,) = p.spans
+            assert len(occurrences(verbatim[span.start : span.end], verbatim)) == 1
+            assert verbatim[span.start : span.end] not in p.edited
+        if p.kind == "C":
+            new, old = p.spans
+            original = collapse(source.edited)[new.start : new.start + old.end - old.start]
+            assert verbatim[old.start : old.end] == original, "the verbatim span holds the word the plant changed"
     lacking = plant_mod.plant(found, {"en": 2.0, "zh": 2.0}, SEED, 60)
     assert lacking.shortfalls(), "more than the paragraphs can carry is reported, not invented"
+
+
+def _pair(edited_text: str, verbatim: str | None = None, language: Lang = "en") -> Pair:
+    return Pair(
+        key="en-01#0",
+        label="en-01",
+        index=0,
+        language=language,
+        verbatim=verbatim or edited_text,
+        edited=edited_text,
+        before="",
+        after="",
+        kept=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        ("I think it works. Then I left.", ["We think it works. Then I left.", "I think it works. Then we left."]),
+        ("So we are going home.", ["So they are going home."]),
+        ("Then I was late.", []),
+        ("We were late today.", ["They were late today."]),
+        ("I'm not sure, we're shipping.", []),
+        ("Was I late? Were we late?", ["Was I late? Were they late?"]),
+        ("He has it, she does too.", ["She has it, she does too.", "He has it, he does too."]),
+    ],
+)
+def test_a_pronoun_swap_keeps_agreement_contractions_and_capitals(text: str, made: list[str]) -> None:
+    assert [c.edited for c in plant_mod._c1(_pair(text))] == made
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        ("I was there, they had it, did you go?", []),
+        ("He was here and it is fine.", ["He is here and it is fine.", "He was here and it was fine."]),
+    ],
+)
+def test_a_tense_flip_keeps_agreement(text: str, made: list[str]) -> None:
+    assert [c.edited for c in plant_mod._c3(_pair(text))] == made
+
+
+def test_a_moved_clause_reads_as_mid_sentence_unless_it_starts_with_i_or_a_name() -> None:
+    neighbour = "Well. We moved the launch date, and McDonald said fine. Then Alice came home. I'm going home now."
+    pair = _pair("It went fine, really, she said.")
+    inserted = {c.edited[span.start : span.end] for c in plant_mod._a1(pair, [neighbour]) for span in c.spans}
+    assert inserted == {
+        "we moved the launch date",
+        "and McDonald said fine",
+        "then Alice came home",
+        "I'm going home now",
+    }
+
+
+def test_mandarin_plants_never_split_a_word() -> None:
+    text = "我们俩去了，自我感觉不错，我觉得好。"
+    assert [c.edited for c in plant_mod._c1(_pair(text, language="zh"))] == ["我们俩去了，自我感觉不错，我们觉得好。"]
+    assert [c.edited for c in plant_mod._a2(_pair("其他人说，他们俩去了。", language="zh"))] == []
+
+
+def test_a_changed_plant_is_found_by_a_finding_that_quotes_only_the_verbatim_side() -> None:
+    pair = _pair("Well so we are going home, she said.", verbatim="Well, so we are going home, she said.")
+    candidate = next(plant_mod._c1(pair))
+    assert candidate.edited == "Well so they are going home, she said."
+    edited_span, verbatim_span = candidate.spans
+    assert verbatim_span.start == edited_span.start + 1, "located through the anchor, past the comma the edit dropped"
+    found = plant_mod.Plant(
+        id="p001",
+        kind="C",
+        subtype="C1",
+        language="en",
+        source=pair.key,
+        edited=candidate.edited,
+        spans=candidate.spans,
+    )
+    verbatim_only = Finding(
+        reader="J1",
+        pair="plant:p001",
+        kind="dropped",
+        why="r",
+        verbatim=locate("we are", pair.verbatim, "verbatim"),
+        edited=None,
+    )
+    elsewhere = verbatim_only.model_copy(update={"verbatim": locate("Well", pair.verbatim, "verbatim")})
+    assert found.found_by(verbatim_only)
+    assert not found.found_by(elsewhere)
+
+
+def test_a_changed_word_whose_anchor_is_not_unique_is_skipped() -> None:
+    made = [c.edited for c in plant_mod._c1(_pair("we are here and we are there."))]
+    assert made == ["we are here and they are there."], "the first 'we are' occurs twice, so only the second is planted"
 
 
 def test_a_candidate_the_mechanical_checks_reject_is_discarded(
@@ -737,6 +856,28 @@ def test_a_candidate_the_mechanical_checks_reject_is_discarded(
     made = plant_mod.plant(_real_pairs(), {"en": 2.0, "zh": 2.0}, SEED, 12)
     assert made.plants == ()
     assert len(made.shortfalls()) == 6
+
+
+def test_dev_plants_and_rates_use_exact_hours(store: Layout, models: Models) -> None:
+    ok("freeze", "--sol", SOL)
+    data = json.loads(store.index.read_text(encoding="utf-8"))
+    for entry in data["entries"]:
+        if entry["split"] == "dev" and entry["language"] == "en":
+            entry["seconds"] = 0.42 * 3600
+    store.index.write_text(json.dumps(data), encoding="utf-8")
+    models.editors[client_id("sol", "medium", SOL)].edit = _slower_when_she_said
+    assert hours(load_index(store), "dev")["en"] == pytest.approx(0.42)
+    assert hours(load_index(store), "test")["en"] == 2.0
+    through_adjudication("dev")
+    shown = picture("dev")
+    assert {p.kind for p in shown.plants.plants if p.language == "en"} == {"A", "C", "D"}
+    evaluation = evaluate(rule_inputs(shown, read=None))
+    assert evaluation.errors["C"] > 0
+    assert all(math.isfinite(evaluation.estimate_lang[k, "en"]) for k in KINDS)
+
+
+def _slower_when_she_said(text: str) -> str:
+    return text.replace("it was slow", "it is slow") if "she said" in text else text
 
 
 # --- readers --------------------------------------------------------------------------------------------------
@@ -782,6 +923,18 @@ def test_reader_caches_resume_and_another_effort_misses_them(store: Layout, mode
     ok("plant", "--split", "test", "--effort", "high")
     ok("judge", "--split", "test", "--effort", "high", "--reader", "opus")
     assert len(models.opus.requests) > asked
+
+
+def test_a_rounds_usage_counts_only_the_calls_its_own_pictures_read(store: Layout, models: Models) -> None:
+    through_adjudication("dev")
+    fakes = {fake.id: fake for fake in (models.opus, models.opus_max, models.sol, models.sol_max)}
+    before = {client: len(fake.requests) for client, fake in fakes.items()}
+    through_adjudication("test")
+    spent = {client: len(fake.requests) - before[client] for client, fake in fakes.items()}
+    rows = usage(picture().resolved)
+    assert {row.client: row.calls for row in rows} == {client: n for client, n in spent.items() if n}
+    every = usage({path: Cache(path).entries.keys() for path in store.root.rglob("*.jsonl")})
+    assert sum(row.calls for row in every) > sum(row.calls for row in rows), "the dev calls are in the caches"
 
 
 def test_extraction_never_shows_the_edit_and_is_reused_across_edit_runs(store: Layout, models: Models) -> None:
@@ -1046,6 +1199,17 @@ def test_the_owner_step_and_the_result_file(store: Layout, models: Models, capsy
         assert word not in outputs, word
 
 
+def test_test_runs_refuse_an_effort_other_than_the_dev_winner(store: Layout, models: Models) -> None:
+    ok("freeze", "--sol", SOL)
+    store.compare.write_text(json.dumps({"runs": [["medium", 4, 0], ["high", 1, 0]], "winner": "high"}), "utf-8")
+    for command in ("edit", "decide"):
+        refused = cli(command, "--split", "test")
+        assert isinstance(refused.exception, ConfigError)
+        assert "chose high" in str(refused.exception)
+    ok("edit", "--split", "test", "--effort", "high")
+    ok("edit", "--split", "dev")
+
+
 def test_unsure_counts_as_an_error(store: Layout, models: Models) -> None:
     through_adjudication()
     ok("label", "--read", input_text="y\n0\n")
@@ -1083,3 +1247,18 @@ def test_q_counts_confirmed_errors_only_a_claim_pass_raised(store: Layout, model
     models.sol_max.adjudicate = answer("error", "C")
     through_adjudication()
     assert rule_inputs(picture(), read=True).claim_only == 1
+
+
+def test_an_append_cuts_a_torn_last_line_first(tmp_path: Path) -> None:
+    path = tmp_path / "labels.jsonl"
+    append_line(path, Label(item="i0001", answer="error", kind="C"))
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"item": "i00')
+    append_line(path, Label(item="i0002", answer="not_error"))
+    assert [label.item for label in read_lines(path, Label)] == ["i0001", "i0002"]
+    cache = tmp_path / "cache.jsonl"
+    Cache(cache).append(CacheEntry(key="a", client="c", prompt_version="v", ok=True))
+    with cache.open("a", encoding="utf-8") as handle:
+        handle.write('{"key": "b"')
+    Cache(cache).append(CacheEntry(key="c", client="c", prompt_version="v", ok=True))
+    assert list(Cache(cache).entries) == ["a", "c"]

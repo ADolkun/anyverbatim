@@ -473,6 +473,8 @@ class Runner:
         self.cache = cache
         self.max_calls = max_calls
         self.calls = 0
+        # The stored entries this runner resolved from, failed batches included: what its batches spent.
+        self.keys: set[str] = set()
         self._sleep = sleep
 
     def resolve[S, R: BaseModel](
@@ -481,6 +483,8 @@ class Runner:
         user = task.user(batch)
         key = request_key(task.version, self.client.id, task.system, user)
         entry = self.cache.get(key)
+        if entry is not None:
+            self.keys.add(key)
         if entry is not None and entry.ok:
             return _object(entry.result)
         if entry is None:

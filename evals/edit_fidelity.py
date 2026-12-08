@@ -169,6 +169,16 @@ def _drive[S, R: BaseModel](command: str, runner: Runner, task: Task[S, R], grou
     return True
 
 
+def _comparison(store: Layout) -> Compare | None:
+    return Compare.model_validate_json(store.compare.read_text(encoding="utf-8")) if store.compare.is_file() else None
+
+
+def _require_winner(store: Layout, effort: str) -> None:
+    comparison = _comparison(store)
+    if comparison is not None and comparison.winner != effort:
+        raise ConfigError(f"the dev effort comparison chose {comparison.winner}; test runs at the winner, not {effort}")
+
+
 @click.group()
 def main() -> None:
     """Edit-fidelity eval (data under $ANYVERBATIM_EVAL_DIR/edit)."""
@@ -202,6 +212,7 @@ def edit_command(split: Split, effort: str) -> None:
     index = load_index(store)
     if split == "test":
         check_versions(index, versions())
+        _require_winner(store, effort)
     editor = build_client("sol", effort, index.sol)
     labels: list[LabelEdit] = []
     for entry in index.split(split):
@@ -599,6 +610,7 @@ def decide_command(split: Split, effort: str, seed: int, compare: str | None, da
         click.echo(json.dumps(summary, indent=2))
         return
     check_versions(index, versions())
+    _require_winner(store, effort)
     if not store.read(effort).is_file():
         raise ConfigError("the owner's read is missing: run `label --read`")
     read = Read.model_validate_json(store.read(effort).read_text(encoding="utf-8"))
@@ -617,15 +629,12 @@ def decide_command(split: Split, effort: str, seed: int, compare: str | None, da
             continue
         if earlier.items is not None and not any(v.status == "pending" for v in earlier.verdicts.values()):
             rounds.append((other, evaluate(rule_inputs(earlier, read=read.hand_over))))
-    comparison = (
-        Compare.model_validate_json(store.compare.read_text(encoding="utf-8")) if store.compare.is_file() else None
-    )
     extras = Extras(
         read=read,
         labels=_labels(store, effort, seed),
         rounds=rounds,
         dev=_dev_checks(store, index, effort, seed),
-        compare=comparison,
+        compare=_comparison(store),
         stops=read_lines(store.stops, Stop),
         versions_now=versions(),
         date=day or datetime.now().astimezone().date().isoformat(),

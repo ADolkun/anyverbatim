@@ -367,28 +367,14 @@ class Cache:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.entries: dict[str, CacheEntry] = {}
-        if path.exists():
-            data = path.read_text(encoding="utf-8")
-            # A last line torn by a crash mid-append is ignored, and that call is made again.
-            for line in data[: data.rfind("\n") + 1].splitlines():
-                if line:
-                    entry = CacheEntry.model_validate_json(line)
-                    self.entries[entry.key] = entry
+        # A last line torn by a crash mid-append is ignored, and that call is made again.
+        self.entries: dict[str, CacheEntry] = {entry.key: entry for entry in read_lines(path, CacheEntry)}
 
     def get(self, key: str) -> CacheEntry | None:
         return self.entries.get(key)
 
     def append(self, entry: CacheEntry) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a+b") as handle:
-            handle.seek(0)
-            data = handle.read()
-            if data and not data.endswith(b"\n"):
-                handle.truncate(data.rfind(b"\n") + 1)
-            handle.write((entry.model_dump_json() + "\n").encode("utf-8"))
-            handle.flush()
-            os.fsync(handle.fileno())
+        append_line(self.path, entry)
         self.entries[entry.key] = entry
 
 
@@ -398,8 +384,13 @@ def request_key(prompt_version: str, client: str, system: str, user: str) -> str
 
 
 def append_line(path: Path, model: BaseModel) -> None:
+    """Append one JSON line, first cutting a last line torn by a crash mid-append so it cannot fuse with this one."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("ab") as handle:
+    with path.open("a+b") as handle:
+        handle.seek(0)
+        data = handle.read()
+        if data and not data.endswith(b"\n"):
+            handle.truncate(data.rfind(b"\n") + 1)
         handle.write((model.model_dump_json() + "\n").encode("utf-8"))
         handle.flush()
         os.fsync(handle.fileno())

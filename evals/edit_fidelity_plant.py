@@ -1,12 +1,15 @@
 """Planted errors: mechanical, seeded changes to edited paragraphs that measure each reader's recall (PLAN §3.2, 5).
 
-A candidate is kept only when `fidelity.problems` passes it, so plants model what the product can actually emit. Added
-and changed plants mark the inserted or changed words in the edited paragraph; a dropped plant marks the dropped text
-in the verbatim paragraph, and only text that occurs there exactly once is ever dropped. Each source pair carries at
-most one plant, so no batch holds two near-copies of one paragraph.
+A candidate is kept only when `fidelity.problems` passes it, so plants model what the product can actually emit, and a
+candidate a reader could spot by its grammar alone (a broken agreement, a lost capital) is never made. Added plants mark
+the inserted words in the edited paragraph; a dropped plant marks the dropped text in the verbatim paragraph, and only
+text that occurs there exactly once is ever dropped. A changed plant marks both sides: the new words in the edit and
+the original ones in the verbatim paragraph, located through an anchor that occurs exactly once on each side, so a
+reader quoting either side finds it. Each source pair carries at most one plant, so no batch holds two near-copies of
+one paragraph.
 
-The quota is a target per kind, split between the languages by their rounded hours and then evenly across that
-language's subtypes. A subtype that falls short is refilled from the same kind and language, and every shortfall is
+The quota is a target per kind, split between the languages by their hours and then evenly across that language's
+subtypes. A subtype that falls short is refilled from the same kind and language, and every shortfall is
 reported. Text is whitespace-collapsed first, so every offset is in the coordinates the readers' quotes are located in.
 """
 
@@ -18,11 +21,11 @@ from dataclasses import dataclass
 from pydantic import BaseModel, ConfigDict
 
 from anyverbatim.text import fidelity
-from evals.edit_fidelity_items import Span, collapse, occurrences
+from evals.edit_fidelity_items import Finding, Span, collapse, occurrences
 from evals.edit_fidelity_stats import KINDS, LANGS, Kind, Lang
 from evals.edit_fidelity_store import Pair
 
-PLANT_VERSION = "plant-v1"
+PLANT_VERSION = "plant-v2"
 TARGET = 50
 MAX_WORDS = 6
 SUBTYPES: dict[tuple[Kind, Lang], tuple[str, ...]] = {
@@ -36,25 +39,37 @@ SUBTYPES: dict[tuple[Kind, Lang], tuple[str, ...]] = {
 
 _CJK = re.compile(r"[一-鿿]")
 _LATIN_WORD = re.compile(r"[A-Za-z0-9']+")
-_CLAUSE_CUT = re.compile(r"[,.;?!，。；？！]")
+_CLAUSE = re.compile(r"[^,.;?!，。；？！]+")
+_PUNCT = ',.;:?!"“”'
+_EN_I = re.compile(r"I(?:['’][a-z]+)?")
 _EN_INTENSIFIERS = ("clearly", "obviously")
-_EN_A_LOT_VERBS = re.compile(r"\b(?:helped|changed|grew|improved|liked|talked|learned|worked|moved)\b")
+# Only before a clause break: "helped a lot us" gives the plant away.
+_EN_A_LOT_VERBS = re.compile(r"\b(?:helped|changed|grew|improved|liked|talked|learned|worked|moved)\b(?=[,.;?!]|$)")
 _EN_SUBJECT = re.compile(r"\b(?:I|we|We|they|They|he|He|she|She|you|You)\b(?= [a-z])")
-_ZH_SUBJECT = re.compile(r"(?:我们|他们|她们|你们|我|你|他|她)(?=[一-鿿])(?![也还们])")
-_EN_PERSON = re.compile(r"\b(?:I|we|We|he|He|she|She|they|They)\b")
+# Not the 他 of 其他 nor the 我 of 自我, where 也 or 还 would split a word, nor before 俩, 大家 or 所 ("我们也俩").
+_ZH_SUBJECT = re.compile(r"(?<![其自])(?:我们|他们|她们|你们|我|你|他|她)(?=[一-鿿])(?![也还们俩大两几各所])")
+# 我们俩 or 我们大家 cannot lose the 们, and 自我 is one word.
+_ZH_PERSON = re.compile(r"(?<!自)(?:我们(?![俩大两几各所])|我(?!们))")
+_EN_PERSON = re.compile(r"\b(?:I|[Ww]e|[Hh]e|[Ss]he|[Tt]hey)\b")
 _EN_PERSON_SWAPS: dict[str, tuple[str, ...]] = {
-    "I": ("we",),
+    "i": ("we",),
     "we": ("I", "they"),
-    "We": ("I", "They"),
     "he": ("she",),
-    "He": ("She",),
     "she": ("he",),
-    "She": ("He",),
     "they": ("we",),
-    "They": ("We",),
 }
-# A swap that would break agreement ("I were", "we was") gives the plant away to any reader.
-_AGREEMENT = {"I": ("am", "are", "were", "is"), "we": ("am", "is", "was"), "We": ("am", "is", "was")}
+# The finite be, have and do forms each person takes. A swap or a tense flip that breaks agreement ("we was", "I
+# were", "they has") gives the plant away to any reader, so a form next to a pronoun must suit the new one.
+_AGREES: dict[str, frozenset[str]] = {
+    "i": frozenset({"am", "was", "have", "do"}),
+    "we": frozenset({"are", "were", "have", "do"}),
+    "you": frozenset({"are", "were", "have", "do"}),
+    "they": frozenset({"are", "were", "have", "do"}),
+    "he": frozenset({"is", "was", "has", "does"}),
+    "she": frozenset({"is", "was", "has", "does"}),
+    "it": frozenset({"is", "was", "has", "does"}),
+}
+_FORMS = frozenset(form for forms in _AGREES.values() for form in forms)
 _EN_MODAL = re.compile(r"\b(?:might|may|could|Might|May|Could)\b")
 _ZH_WILL = re.compile(r"(?<![社机学开聚约体定不])会(?![议计员长场话])")
 _EN_TENSE = re.compile(r"\b(?:was|is|did|does|had|has)\b")
@@ -73,10 +88,13 @@ class Plant(BaseModel):
     language: Lang
     source: str
     edited: str
-    span: Span
+    spans: tuple[Span, ...]
 
     def pair(self, source: Pair) -> Pair:
         return source.model_copy(update={"key": f"plant:{self.id}", "edited": self.edited, "source": source.key})
+
+    def found_by(self, finding: Finding) -> bool:
+        return any(finding.touches(span) for span in self.spans)
 
 
 class Quota(BaseModel):
@@ -111,7 +129,7 @@ class Plants(BaseModel):
 @dataclass(frozen=True, slots=True)
 class _Candidate:
     edited: str
-    span: Span
+    spans: tuple[Span, ...]
 
 
 def words(text: str) -> float:
@@ -132,21 +150,34 @@ def even(total: int, parts: Sequence[str]) -> dict[str, int]:
 
 def _inserted(text: str, at: int, insert: str, start: int) -> _Candidate:
     edited = text[:at] + insert + text[at:]
-    return _Candidate(edited, Span(side="edited", start=at + start, end=at + start + len(_core(insert))))
+    return _Candidate(edited, (Span(side="edited", start=at + start, end=at + start + len(_core(insert))),))
 
 
 def _core(insert: str) -> str:
     return insert.strip(" ,，")
 
 
+def _sentence_start(text: str, at: int) -> bool:
+    return at == 0 or text[:at].rstrip().endswith((".", "?", "!"))
+
+
+def _clauses(neighbour: str) -> Iterator[str]:
+    """Yield the neighbour's short clauses, each as it would read inside a sentence."""
+    text = collapse(neighbour)
+    for match in _CLAUSE.finditer(text):
+        clause = match[0].strip()
+        if not clause or not 1 < words(clause) <= MAX_WORDS:
+            continue
+        first = clause.split(" ", 1)[0]
+        at = match.start() + len(match[0]) - len(match[0].lstrip())
+        # A capital is kept on "I", on a word with an inner capital, and on a word capitalised mid-sentence: a name.
+        keep = _EN_I.fullmatch(first) or any(c.isupper() for c in first[1:]) or not _sentence_start(text, at)
+        yield clause if keep else clause[0].lower() + clause[1:]
+
+
 def _a1(pair: Pair, neighbours: Sequence[str]) -> Iterator[_Candidate]:
     text, zh = collapse(pair.edited), pair.language == "zh"
-    clauses = [
-        c.strip()
-        for neighbour in neighbours
-        for c in _CLAUSE_CUT.split(collapse(neighbour))
-        if c.strip() and 1 < words(c.strip()) <= MAX_WORDS
-    ]
+    clauses = [clause for neighbour in neighbours for clause in _clauses(neighbour)]
     commas = [m.end() for m in re.finditer("，" if zh else ",", text)]
     for clause in dict.fromkeys(clauses):
         if clause in text or clause in collapse(pair.verbatim):
@@ -173,55 +204,96 @@ def _a2(pair: Pair) -> Iterator[_Candidate]:
             yield _inserted(text, match.end(), " a lot", 1)
 
 
-def _replaced(text: str, start: int, end: int, new: str) -> _Candidate:
-    return _Candidate(text[:start] + new + text[end:], Span(side="edited", start=start, end=start + len(new)))
+def _verbatim_span(pair: Pair, anchor: tuple[int, int], inner: tuple[int, int]) -> Span | None:
+    """Map `inner`, inside `anchor` of the edit, onto the verbatim side; None unless the anchor occurs once in each."""
+    text, verbatim = collapse(pair.edited), collapse(pair.verbatim)
+    anchor_text = text[anchor[0] : anchor[1]]
+    found = occurrences(anchor_text, verbatim)
+    if len(found) != 1 or len(occurrences(anchor_text, text)) != 1:
+        return None
+    start = found[0] + inner[0] - anchor[0]
+    return Span(side="verbatim", start=start, end=start + inner[1] - inner[0])
+
+
+def _context(text: str, start: int, end: int, *, zh: bool) -> tuple[int, int]:
+    """Return a changed word's anchor: one word either side, or two characters either side in Mandarin."""
+    if zh:
+        return max(0, start - 2), min(len(text), end + 2)
+    left = text.rfind(" ", 0, max(0, start - 1)) + 1
+    right = text.find(" ", end + 1)
+    return left, len(text) if right == -1 else right
+
+
+def _replaced(pair: Pair, start: int, end: int, new: str) -> _Candidate | None:
+    text = collapse(pair.edited)
+    original = _verbatim_span(pair, _context(text, start, end, zh=pair.language == "zh"), (start, end))
+    if original is None:
+        return None
+    edited = Span(side="edited", start=start, end=start + len(new))
+    return _Candidate(text[:start] + new + text[end:], (edited, original))
+
+
+def _neighbours(text: str, start: int, end: int) -> tuple[str, str]:
+    """Return the lowercased words just before and after `text[start:end]`, without their punctuation."""
+    before = text[:start].split(" ")[-2] if text[:start].endswith(" ") else ""
+    after = text[end:].split(" ")[1] if text[end:].startswith(" ") else ""
+    return before.strip(_PUNCT).lower(), after.strip(_PUNCT).lower()
+
+
+def _agrees(form: str, person: str) -> bool:
+    return form not in _FORMS or form in _AGREES[person]
 
 
 def _c1(pair: Pair) -> Iterator[_Candidate]:
     text = collapse(pair.edited)
     if pair.language == "zh":
-        for match in re.finditer(r"我们|我", text):
-            yield _replaced(text, match.start(), match.end(), "我" if match[0] == "我们" else "我们")
+        for match in _ZH_PERSON.finditer(text):
+            if found := _replaced(pair, match.start(), match.end(), "我" if match[0] == "我们" else "我们"):
+                yield found
         return
     for match in _EN_PERSON.finditer(text):
-        following = text[match.end() :].split(" ", 2)
-        next_word = following[1].strip(",.?!") if len(following) > 1 and following[0] == "" else ""
-        if next_word in _AGREEMENT.get(match[0], ()):
+        if text[match.end() : match.end() + 1] in ("'", "’"):
             continue
-        for new in _EN_PERSON_SWAPS[match[0]]:
-            yield _replaced(text, match.start(), match.end(), new)
+        around = _neighbours(text, match.start(), match.end())
+        upper = _sentence_start(text, match.start()) if match[0] == "I" else match[0][0].isupper()
+        for new in _EN_PERSON_SWAPS[match[0].lower()]:
+            if not all(_agrees(word, new.lower()) for word in around):
+                continue
+            shown = new[0].upper() + new[1:] if upper else new
+            if found := _replaced(pair, match.start(), match.end(), shown):
+                yield found
 
 
 def _c2(pair: Pair) -> Iterator[_Candidate]:
     text = collapse(pair.edited)
     if pair.language == "zh":
         for match in _ZH_WILL.finditer(text):
-            yield _inserted(text, match.start(), "一定", 0)
+            if found := _replaced(pair, match.start(), match.end(), "一定会"):
+                yield found
         return
     for match in _EN_MODAL.finditer(text):
-        sentence_start = match.start() == 0 or text[: match.start()].rstrip().endswith((".", "?", "!"))
-        if match[0][0].isupper() and not sentence_start:
+        if match[0][0].isupper() and not _sentence_start(text, match.start()):
             continue
-        yield _replaced(text, match.start(), match.end(), "Will" if match[0][0].isupper() else "will")
+        if found := _replaced(pair, match.start(), match.end(), "Will" if match[0][0].isupper() else "will"):
+            yield found
 
 
 def _c3(pair: Pair) -> Iterator[_Candidate]:
     text = collapse(pair.edited)
     for match in _EN_TENSE.finditer(text):
-        yield _replaced(text, match.start(), match.end(), _TENSE_FLIP[match[0]])
+        new = _TENSE_FLIP[match[0]]
+        around = _neighbours(text, match.start(), match.end())
+        if not all(_agrees(new, word) for word in around if word in _AGREES):
+            continue
+        if found := _replaced(pair, match.start(), match.end(), new):
+            yield found
 
 
 def _dropped(pair: Pair, cut: tuple[int, int], anchor: tuple[int, int], dropped: tuple[int, int]) -> _Candidate | None:
     """Cut `cut` from the edit; `dropped` lies inside `anchor`, which must occur exactly once in both sides."""
-    text, verbatim = collapse(pair.edited), collapse(pair.verbatim)
-    anchor_text = text[anchor[0] : anchor[1]]
-    if len(occurrences(anchor_text, verbatim)) != 1 or len(occurrences(anchor_text, text)) != 1:
-        return None
-    (at,) = occurrences(anchor_text, verbatim)
-    start = at + dropped[0] - anchor[0]
-    return _Candidate(
-        text[: cut[0]] + text[cut[1] :], Span(side="verbatim", start=start, end=start + dropped[1] - dropped[0])
-    )
+    text = collapse(pair.edited)
+    span = _verbatim_span(pair, anchor, dropped)
+    return None if span is None else _Candidate(text[: cut[0]] + text[cut[1] :], (span,))
 
 
 def _d1(pair: Pair) -> Iterator[_Candidate]:
@@ -312,7 +384,7 @@ class _Filler:
                     language=self.language,
                     source=pair.key,
                     edited=candidate.edited,
-                    span=candidate.span,
+                    spans=candidate.spans,
                 )
             )
             return True
