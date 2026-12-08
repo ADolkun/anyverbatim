@@ -43,6 +43,7 @@ from evals.edit_fidelity_readers import (
     batches,
 )
 from evals.edit_fidelity_report import (
+    Compare,
     Label,
     Picture,
     client_id,
@@ -364,6 +365,7 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Layout:
         sources.append({"corpus": corpus, "folder": str(folder), "language": language})
     layout.root.mkdir(parents=True)
     layout.sources.write_text(json.dumps({"sources": sources}), encoding="utf-8")
+    layout.compare.write_text(Compare(runs=(), winner="medium").model_dump_json(), encoding="utf-8")
     return layout
 
 
@@ -693,9 +695,19 @@ def test_edit_goes_through_the_pipeline_entry_point_and_each_effort_has_its_own_
     medium_calls = len(models.editors[client_id("sol", "medium", SOL)].requests)
     ok("edit", "--split", "test")
     assert len(models.editors[client_id("sol", "medium", SOL)].requests) == medium_calls, "a rerun reuses the edit"
-    ok("edit", "--split", "test", "--effort", "high")
+    ok("edit", "--split", "dev", "--effort", "high")
     assert models.editors[client_id("sol", "high", SOL)].requests, "another effort is a separate run"
-    assert (store.edit_dir("high", index.split("test")[0].label) / ".stages" / "edit.json").is_file()
+    assert (store.edit_dir("high", index.split("dev")[0].label) / ".stages" / "edit.json").is_file()
+
+
+def test_the_test_split_waits_for_the_dev_effort_comparison(store: Layout, models: Models) -> None:
+    store.compare.unlink()
+    ok("freeze", "--sol", SOL)
+    for command in ("edit", "decide"):
+        result = cli(command, "--split", "test")
+        assert result.exit_code != 0
+        assert "waits for the dev effort comparison" in str(result.exception)
+    ok("edit", "--split", "dev")
 
 
 def test_an_editor_usage_limit_stops_the_edit_with_the_providers_message(store: Layout, models: Models) -> None:
@@ -915,13 +927,13 @@ def test_a_plant_is_found_on_span_overlap_whatever_kind_the_finding_names(store:
 
 
 def test_reader_caches_resume_and_another_effort_misses_them(store: Layout, models: Models) -> None:
-    through_readers()
+    through_readers("dev")
     asked = len(models.opus.requests)
-    ok("judge", "--split", "test", "--reader", "opus")
+    ok("judge", "--split", "dev", "--reader", "opus")
     assert len(models.opus.requests) == asked
-    ok("edit", "--split", "test", "--effort", "high")
-    ok("plant", "--split", "test", "--effort", "high")
-    ok("judge", "--split", "test", "--effort", "high", "--reader", "opus")
+    ok("edit", "--split", "dev", "--effort", "high")
+    ok("plant", "--split", "dev", "--effort", "high")
+    ok("judge", "--split", "dev", "--effort", "high", "--reader", "opus")
     assert len(models.opus.requests) > asked
 
 
@@ -1136,7 +1148,7 @@ def test_the_dev_effort_comparison_counts_splits_as_errors(store: Layout, models
     assert errors["medium"] >= 2
     assert errors["high"] == 0
     assert result["winner"] == "high"
-    assert store.compare.is_file()
+    assert json.loads(store.compare.read_text(encoding="utf-8"))["winner"] == "high"
 
 
 def _misses_slow(fields: dict[str, str]) -> list[dict[str, str]]:

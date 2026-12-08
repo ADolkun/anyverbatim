@@ -175,7 +175,11 @@ def _comparison(store: Layout) -> Compare | None:
 
 def _require_winner(store: Layout, effort: str) -> None:
     comparison = _comparison(store)
-    if comparison is not None and comparison.winner != effort:
+    if comparison is None:
+        raise ConfigError(
+            "the test split waits for the dev effort comparison; run `decide --split dev --compare` first"
+        )
+    if comparison.winner != effort:
         raise ConfigError(f"the dev effort comparison chose {comparison.winner}; test runs at the winner, not {effort}")
 
 
