@@ -722,16 +722,27 @@ def test_a_decode_without_a_seam_echo_is_returned_untouched(result: dict[str, An
     assert [window.words for window in raw.windows] == [len(segment["words"]) for segment in result["segments"]]
 
 
-def test_chunk_decodes_and_single_windows_keep_a_seam_echo(fake: FakeWhisper) -> None:
+def test_chunk_decodes_and_single_windows_merge_a_seam_echo_too(fake: FakeWhisper) -> None:
     fake.result = ECHO
-    expected = ([" The", " kettle", " whistled.", " whistled,", " twice."], ECHO["text"].strip())
+    expected = ([" The", " kettle", " whistled,", " twice."], "The kettle whistled, twice.")
     for hypothesis in ("w-vad", "w-vad-lid"):
         raw = loaded(hypothesis, fake).transcribe(MINUTE, language="en", context=None)
         assert ([w.text for w in raw.words], raw.text) == expected
-        assert [window.words for window in raw.windows] == [3, 2]
-    for hypothesis in ("w-prod", "w-runs-lid"):
+        assert [window.words for window in raw.windows] == [3, 1]
+    for hypothesis in ("w-prod", "w-vad"):
         raw = loaded(hypothesis, fake).transcribe_window(MINUTE, language="en")
         assert ([w.text for w in raw.words], raw.text) == expected
+        assert [window.words for window in raw.windows] == [3, 1]
+
+
+def test_a_chunk_decoded_in_one_window_is_returned_untouched(fake: FakeWhisper) -> None:
+    fake.result = seams(
+        (0, [(" Yes.", 1.0, 1.5), (" yes,", 2.0, 2.5), (" fine.", 3.0, 3.5)]), text="  Yes. yes, fine. "
+    )
+    raw = loaded("w-vad", fake).transcribe(np.zeros(5 * 16_000, dtype=np.float32), language="en", context=None)
+    assert raw.text == "Yes. yes, fine."
+    assert [w.text for w in raw.words] == [" Yes.", " yes,", " fine."]
+    assert raw.windows == (Window(0.0, 5.0, 3),)
 
 
 def test_the_worker_merges_a_seam_echo_and_repairs_a_looped_window_after_it(tmp_path: Path, fake: FakeWhisper) -> None:

@@ -20,12 +20,13 @@ makes the same call as every mode, never with the prompt.
 
 When a window ends inside a segment, mlx-whisper drops that segment and starts the next window at the last kept
 word's end. Decoded without the previous text, the next window often transcribes that word's leftover audio as the
-word again ("dropped." then "dropped,"). In `whole_file` and `runs` decodes, where the next window starts exactly at
-the previous window's last word, up to three Latin-script words that the next window opens with and the previous one
-closes with, equal but for case and punctuation, are kept once: with the first copy's letters and case, the echo's
-trailing punctuation (decoded with the words that follow in view) and the echo's end. Equal words are compared only
-across such a seam, because real repeats ("Yeah. Yeah.") and Mandarin reduplication look the same anywhere else.
-`chunk` decodes and `transcribe_window` are left as mlx-whisper returns them.
+word again ("dropped." then "dropped,"). Where the next window starts exactly at the previous window's last word, up
+to three Latin-script words that the next window opens with and the previous one closes with, equal but for case and
+punctuation, are kept once: with the first copy's letters and case, the echo's trailing punctuation (decoded with the
+words that follow in view) and the echo's end. Equal words are compared only across such a seam, because real
+repeats ("Yeah. Yeah.") and Mandarin reduplication look the same anywhere else. Every decode is merged this way,
+since a chunk or a single re-decoded window shorter than 30 s still spans two windows when its first one ends inside
+a segment.
 """
 
 import importlib
@@ -197,35 +198,29 @@ class WhisperEngine(Engine):
         if prompted and echoes_prompt(result):
             result = self._decode(audio, hint, None)
             flags = ("prompt_echo",)
-        return self._raw(audio, result, flags, merge_seams=self.mode != "chunk")
+        return self._raw(audio, result, flags)
 
     def transcribe_window(self, audio: NDArray[np.float32], *, language: str | None) -> RawChunk:
         """Decode at most one window's audio exactly as `transcribe` decodes a window, but never with the prompt."""
-        return self._raw(audio, self._decode(audio, _normalize_language(language), None), (), merge_seams=False)
+        return self._raw(audio, self._decode(audio, _normalize_language(language), None), ())
 
-    def _raw(
-        self,
-        audio: NDArray[np.float32],
-        result: Mapping[str, Any],
-        flags: tuple[ChunkFlag, ...],
-        *,
-        merge_seams: bool,
-    ) -> RawChunk:
+    def _raw(self, audio: NDArray[np.float32], result: Mapping[str, Any], flags: tuple[ChunkFlag, ...]) -> RawChunk:
         if self._audio is None:
             raise RuntimeError("load() must be called before transcribe()")
         segments = cast(Sequence[_WhisperSegment], result.get("segments") or ())
         text = str(result.get("text", "")).strip()
-        words = _words(segments)
-        windows = _windows(
-            segments,
-            frames_per_second=self._audio.FRAMES_PER_SECOND,
-            window_s=self._audio.N_FRAMES / self._audio.FRAMES_PER_SECOND,
-            duration=len(audio) / self._audio.SAMPLE_RATE,
+        decoded = _words(segments)
+        words, windows = _merge_seam_echoes(
+            decoded,
+            _windows(
+                segments,
+                frames_per_second=self._audio.FRAMES_PER_SECOND,
+                window_s=self._audio.N_FRAMES / self._audio.FRAMES_PER_SECOND,
+                duration=len(audio) / self._audio.SAMPLE_RATE,
+            ),
         )
-        if merge_seams:
-            merged, merged_windows = _merge_seam_echoes(words, windows)
-            if len(merged) != len(words):
-                text, words, windows = "".join(w.text for w in merged).strip(), merged, merged_windows
+        if len(words) != len(decoded):
+            text = "".join(w.text for w in words).strip()
         probabilities = [w.conf for w in words if w.conf is not None]
         return RawChunk(
             text=text,
