@@ -693,6 +693,7 @@ def test_speakers_are_listed_in_id_order_when_one_first_speaks_after_a_higher_id
     texts = iter((" we met today", ".", " and we left", " right"))
     doc = assemble(source, [s.model_copy(update={"text": next(texts)}) for s in source.stretches])
     assert [s.speaker for s in doc.segments] == ["S1", "S3", "S2"]
+    assert doc.segments[0].text.endswith(".")
     assert [s.id for s in doc.speakers] == ["S1", "S2", "S3"]
 
 
