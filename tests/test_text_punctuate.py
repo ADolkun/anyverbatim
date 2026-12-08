@@ -99,6 +99,11 @@ def test_a_lowercase_start_after_an_unclosed_stretch_is_not_pending() -> None:
     assert pending(["It was slow. We flew to the U.S.", "last week."], "en") == []
 
 
+def test_a_brand_with_an_inner_capital_is_not_a_lowercase_start() -> None:
+    assert pending(["It shipped.", "iPhone sales rose."], "en") == []
+    assert pending(["It shipped.", "iphone sales rose."], "en") == [1]
+
+
 def test_a_lead_digit_is_not_a_lowercase_start() -> None:
     assert pending(["It was slow.", "50% of them were annoyed by that."], "en") == []
 
@@ -122,6 +127,18 @@ def test_a_glued_sentence_start_is_pending_in_english() -> None:
     assert pending(["We went there and it was fine So the story is simple."], "en") == [0]
 
 
+def test_a_glued_start_is_found_with_an_apostrophe_or_a_period_after_it() -> None:
+    assert pending(["We tried It's fine."], "en") == [0]
+    assert pending(["We tried It’s fine."], "en") == [0]
+    assert pending(["It was fine Yeah."], "en") == [0]
+
+
+def test_a_number_sign_and_a_title_are_not_glued_starts() -> None:
+    assert pending(["We moved to item No. 5 today."], "en") == []
+    assert pending(["I read The Economist every day."], "en") == []
+    assert pending(["We were fine The end came soon."], "en") == [0]
+
+
 def test_a_capitalised_name_after_a_lowercase_word_is_not_a_glued_start() -> None:
     assert pending(["He worked at Meta on the React team."], "en") == []
     assert pending(["It was fine. We said so. The end."], "en") == []
@@ -138,6 +155,8 @@ def test_a_text_is_read_in_its_own_language() -> None:
     assert pending(["Then i left.", "Then i left."], "en", [None, "fr"]) == [0]
     assert pending(["Then i left.", "Then i left."], "fr", [None, "en"]) == [1]
     assert pending(["Then i left."], "zh", ["en"]) == [0]
+    assert pending(["Then i left."], "en", [""]) == [0]
+    assert pending(["Then i left."], "zh", [""]) == []
 
 
 def test_languages_must_cover_every_text() -> None:

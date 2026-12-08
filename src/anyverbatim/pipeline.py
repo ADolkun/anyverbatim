@@ -1502,7 +1502,7 @@ class _Transcription:
                 return _TextResult(stretches=stretches)
             if llm is None:
                 notice = (
-                    "punctuation not restored: some stretches have few sentence marks and no LLM is configured "
+                    "punctuation not restored: some stretches need punctuation or casing and no LLM is configured "
                     "(correction is skipped without one too)"
                 )
                 return _TextResult(stretches=stretches, notices=(notice,))

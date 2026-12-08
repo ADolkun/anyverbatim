@@ -26,7 +26,8 @@ punctuation, are kept once: with the first copy's letters and case, the echo's t
 words that follow in view) and the echo's end. Equal words are compared only across such a seam, because real
 repeats ("Yeah. Yeah.") and Mandarin reduplication look the same anywhere else. Every decode is merged this way,
 since a chunk or a single re-decoded window shorter than 30 s still spans two windows when its first one ends inside
-a segment.
+a segment. When the guard repairs the window after a seam, its re-decode starts at the seam and can decode the echo
+again; that splice is left as is, since it takes a loop in the very window after an echo.
 """
 
 import importlib
@@ -334,23 +335,25 @@ def _merge_seam_echoes(
     merged: list[Word] = []
     counts: list[int] = []
     taken = 0
+    echoed = False
     for window in windows:
         own = words[taken : taken + window.words]
         taken += window.words
         before = merged[len(merged) - counts[-1] :] if counts and counts[-1] else []
         seam = bool(before) and abs(window.start - before[-1].end) <= _SEAM_TOLERANCE_S
         n = _echo_length(before, own) if seam else 0
+        echoed = echoed or n > 0
         for i, echo in enumerate(own[:n]):
             first = merged[len(merged) - n + i]
             merged[len(merged) - n + i] = Word(
                 text=first.text[: _body_end(first.text)] + echo.text[_body_end(echo.text) :],
                 start=first.start,
-                end=echo.end if i == n - 1 else first.end,
+                end=max(first.end, echo.end) if i == n - 1 else first.end,
                 conf=first.conf,
             )
         merged.extend(own[n:])
         counts.append(len(own) - n)
-    if len(merged) == len(words):
+    if not echoed:
         return words, windows
     return tuple(merged), tuple(replace(window, words=count) for window, count in zip(windows, counts, strict=True))
 

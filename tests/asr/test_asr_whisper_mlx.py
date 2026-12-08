@@ -349,7 +349,10 @@ def test_the_decode_reports_its_windows_from_each_segments_seek(fake: FakeWhispe
 def test_a_result_without_window_offsets_reports_no_windows(fake: FakeWhisper) -> None:
     segment = {"text": " x", "words": [{"word": " x", "start": 0.0, "end": 1.0}]}
     fake.result = {"text": " x", "language": "en", "segments": [segment]}
-    assert loaded("w-prod", fake).transcribe(AUDIO, language="en", context=None).windows == ()
+    raw = loaded("w-prod", fake).transcribe(AUDIO, language="en", context=None)
+    assert raw.windows == ()
+    assert [w.text for w in raw.words] == [" x"]
+    assert raw.text == "x"
 
 
 @pytest.mark.parametrize("hypothesis", ["w-prod", "w-vad", "w-vad-lid", "w-runs-lid"])
@@ -720,6 +723,35 @@ def test_a_decode_without_a_seam_echo_is_returned_untouched(result: dict[str, An
     assert raw.text == result["text"].strip()
     assert [w.text for w in raw.words] == [w["word"] for segment in result["segments"] for w in segment["words"]]
     assert [window.words for window in raw.windows] == [len(segment["words"]) for segment in result["segments"]]
+
+
+@pytest.mark.parametrize(("last_end", "merged"), [(29.505, True), (29.506, False)])
+def test_a_seam_merges_only_within_five_milliseconds_of_the_last_word_end(
+    last_end: float, merged: bool, fake: FakeWhisper
+) -> None:
+    fake.result = seams((0, [(" whistled.", 28.0, last_end)]), (2950, [(" whistled,", 29.5, 29.9)]))
+    raw = loaded("w-prod", fake).transcribe(MINUTE, language="en", context=None)
+    assert [w.text for w in raw.words] == ([" whistled,"] if merged else [" whistled.", " whistled,"])
+
+
+def test_an_echo_merges_at_most_three_words(fake: FakeWhisper) -> None:
+    fake.result = seams(
+        (0, [(" zero", 25.0, 25.5), (" one", 26.0, 26.5), (" two", 27.0, 27.5), (" three", 28.0, 29.5)]),
+        (2950, [(" one", 29.5, 29.6), (" two", 29.6, 29.7), (" three", 29.7, 29.8), (" four", 30.0, 30.5)]),
+    )
+    raw = loaded("w-prod", fake).transcribe(MINUTE, language="en", context=None)
+    assert [w.text for w in raw.words] == [" zero", " one", " two", " three", " four"]
+    assert [window.words for window in raw.windows] == [4, 1]
+
+
+def test_a_four_word_echo_is_left_alone(fake: FakeWhisper) -> None:
+    fake.result = seams(
+        (0, [(" one", 26.0, 26.5), (" two", 27.0, 27.5), (" three", 28.0, 28.5), (" four", 29.0, 29.5)]),
+        (2950, [(" one", 29.5, 29.6), (" two", 29.6, 29.7), (" three", 29.7, 29.8), (" four", 29.8, 29.9)]),
+    )
+    raw = loaded("w-prod", fake).transcribe(MINUTE, language="en", context=None)
+    assert [w.text for w in raw.words] == [" one", " two", " three", " four"] * 2
+    assert [window.words for window in raw.windows] == [4, 4]
 
 
 def test_chunk_decodes_and_single_windows_merge_a_seam_echo_too(fake: FakeWhisper) -> None:

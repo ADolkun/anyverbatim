@@ -57,13 +57,15 @@ BATCH_CHARS = 1500
 _UNCASED_MIN_WORDS = 8
 # A lowercase "i" pronoun, but not the i of "i.e.", "iPhone" or "Wi-Fi".
 _LOWERCASE_I = re.compile(r"(?<![\w'’-])i(?:['’](?:m|ve|ll|d))?(?![\w'’-]|\.\w)")
-# Words that are capitalised only at the start of a sentence, so after a lowercase word with no mark between they show
-# that Whisper left a boundary out. A closed list: names and titles ("the React team") must not match.
+# Words capitalised only at the start of a sentence, so after a lowercase word with no mark between they show that
+# Whisper left a boundary out. A closed list: names ("the React team") must not match, nor a title after "The"
+# ("I read The Economist") or the number sign in "No. 5".
 _SENTENCE_STARTERS = (
-    "So|But|And|Or|How|What|Why|Where|When|Of|The|Okay|Yeah|Yes|No|Well|Now|Then|That|This|It|We|You|They|He|She|There"
-    "|If|Because|Like|Oh|Right|Anyway|Also"
+    "So|But|And|Or|How|What|Why|Where|When|Of|The(?!\\s+[A-Z])|Okay|Yeah|Yes|No(?!\\.)|Well|Now|Then|That|This|It|We|You"
+    "|They|He|She|There|If|Because|Like|Oh|Right|Anyway|Also"
 )
-_GLUED_SENTENCE_START = re.compile(rf"(?<![.!?…,;:\"”’)\]])\b[a-z][\w'’-]*\s+(?:{_SENTENCE_STARTERS})\b(?![.'’])")
+_GLUED_SENTENCE_START = re.compile(rf"\b[a-z][\w'’-]*\s+(?:{_SENTENCE_STARTERS})\b")
+_LEAD_WORD = re.compile(r"[^\W_][\w'’-]*")
 STAGE = "punctuation"
 
 # Replies echo their input, and the claude CLI also counts thinking tokens here.
@@ -182,8 +184,10 @@ def _needs_punctuation(text: str, language: str) -> bool:
 def _casing_contradicts(text: str, language: str, previous: str | None) -> bool:
     if uses_zh_rules(text, language):
         return False
-    lead = next((char for char in text if char.isalnum()), "")
-    if lead.islower() and previous is not None and closes_sentence(previous):
+    first = _LEAD_WORD.search(text)
+    # An inner capital marks a brand ("iPhone"), which is lowercase at a sentence start on purpose.
+    lowercase_start = first is not None and first.group()[0].islower() and not any(c.isupper() for c in first.group())
+    if lowercase_start and previous is not None and closes_sentence(previous):
         return True
     return language.startswith("en") and bool(_LOWERCASE_I.search(text) or _GLUED_SENTENCE_START.search(text))
 

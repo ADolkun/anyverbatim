@@ -685,7 +685,8 @@ def _en_units(text: str) -> int:
 def closes_sentence(text: str) -> bool:
     """Whether English text ends a sentence by the cutter's own rule, so a lowercase word after it starts a new one.
 
-    A period, "!" or "?" with closing marks after it does; an ellipsis, an abbreviation and an initial do not.
+    A period, "!" or "?" with closing marks after it does; an ellipsis, an abbreviation and a dotted initial (U.S.)
+    do not.
     """
     match = _EN_CLOSING.search(text)
     return match is not None and not _is_abbreviation(text, match)
