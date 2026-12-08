@@ -11,7 +11,7 @@ file after a speaker rename and removes it once the text changed. Only `make`, w
 spends LLM calls.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,13 +43,13 @@ class _Record(BaseModel):
 
 @dataclass(frozen=True)
 class Edited:
-    """The `edited.md` a run made or reused: its text, how many of its paragraphs are as transcribed, and its cost.
+    """The `edited.md` a run made or reused: its text, how many of its passages are as transcribed, and its cost.
 
     `usage` is what the stored edit cost in total, reused checkpoints included; `reused` says no LLM was asked now.
     """
 
     text: str
-    paragraphs: int
+    passages: int
     kept: int
     usage: tuple[LLMUsage, ...]
     reused: bool
@@ -58,7 +58,7 @@ class Edited:
     def notices(self) -> tuple[str, ...]:
         if not self.kept:
             return ()
-        return (f"{EDITED_MD}: {_kept_count(self.kept, self.paragraphs)}: {_kept_reason(self.kept)} twice",)
+        return (f"{EDITED_MD}: {_kept_count(self.kept, self.passages)}: {_kept_reason(self.kept)} twice",)
 
 
 def make(
@@ -94,7 +94,13 @@ def make(
 
     record, reused = stages.run(STAGE, VERSION, key, _Record, compute)
     text = _write(directory, document, record)
-    return Edited(text=text, paragraphs=len(found), kept=len(record.kept), usage=record.usage, reused=reused)
+    return Edited(
+        text=text,
+        passages=_passages(unit.text for unit in found),
+        kept=len(record.kept),
+        usage=record.usage,
+        reused=reused,
+    )
 
 
 def refresh(directory: Path, document: ContextDocument) -> bool:
@@ -116,19 +122,19 @@ def refresh(directory: Path, document: ContextDocument) -> bool:
     return True
 
 
-def note(llm: str, kept: int, paragraphs: int) -> str:
+def note(llm: str, kept: int, passages: int) -> str:
     """Return the Markdown line under `edited.md`'s facts line: who edited it, that it is not verbatim, what is kept."""
     text = (
         f"Edited for reading by {llm}: hesitations, false starts and repetitions removed, grammar lightly fixed. "
         "Not verbatim: quote transcript.md or context.md."
     )
     if kept:
-        text += f" {_kept_count(kept, paragraphs)}: {_kept_reason(kept)}."
+        text += f" {_kept_count(kept, passages)}: {_kept_reason(kept)}."
     return escape(text)
 
 
 def _write(directory: Path, document: ContextDocument, record: _Record) -> str:
-    rendered = render_edited(document, record.texts, note(record.llm, len(record.kept), len(record.texts)))
+    rendered = render_edited(document, record.texts, note(record.llm, len(record.kept), _passages(record.texts)))
     path = directory / EDITED_MD
     try:
         current = path.read_text(encoding="utf-8")
@@ -147,8 +153,13 @@ def _digest(found: Sequence[Unit]) -> str:
     return store.digest([unit.text for unit in found])
 
 
-def _kept_count(kept: int, paragraphs: int) -> str:
-    return f"{kept} of {paragraphs} paragraphs {'is' if kept == 1 else 'are'} as transcribed"
+def _passages(texts: Iterable[str]) -> int:
+    # What a reader sees as a passage is a non-blank unit; blank ones are not edited and render nothing.
+    return sum(1 for text in texts if text.strip())
+
+
+def _kept_count(kept: int, passages: int) -> str:
+    return f"{kept} of {passages} passages {'is' if kept == 1 else 'are'} as transcribed"
 
 
 def _kept_reason(kept: int) -> str:

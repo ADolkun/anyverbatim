@@ -63,7 +63,7 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `transcript_path` | `directory / "transcript.md"`: the text of `render_transcript(document)`, without timestamps. A property, not a field, so a `Result` built without it keeps working. |
 | `video_path` | The validated `video.mp4` when the video track was requested (`ytdlp.video`), else `None`. It is probed under the same lock as `json_bytes`; a video that is missing or cannot be probed fails the call with `stage == "video"`. |
 | `reused` | What an earlier run already had: `context` when the whole document was current, otherwise any of `info`, `captions`, `audio`, `wav`, `video`. |
-| `notices` | The stages that could not run as asked (for example punctuation without an LLM). They are also in `document.quality.warnings`, except the notices of the edit (`edited.md` removed, or paragraphs kept as transcribed), which are not about the document. |
+| `notices` | The stages that could not run as asked (for example punctuation without an LLM). They are also in `document.quality.warnings`, except the notices of the edit (`edited.md` removed, or passages kept as transcribed), which are not about the document. |
 
 ### `expand`
 

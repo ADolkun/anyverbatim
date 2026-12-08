@@ -173,10 +173,10 @@ memory_cap_gib = 8
 
 ## Edited text
 
-`--edited` (or `[text] edited = true`) also writes `edited.md` beside `transcript.md`: the same title, chapters, paragraphs and speaker labels, with each paragraph edited for reading by the run's LLM. Hesitations, filler phrases, stutters and false starts go, and punctuation and light grammar slips are fixed. Every number, name, negation, hedge and qualifier stays, and nothing is added. Each edited paragraph is checked against what was said. One that fails the check is asked again once, then kept as transcribed. A line under the facts line names the LLM, says the text is not verbatim, and counts the paragraphs kept as transcribed:
+`--edited` (or `[text] edited = true`) also writes `edited.md` beside `transcript.md`: the same title, chapters, paragraphs and speaker labels, with each paragraph edited for reading by the run's LLM. Hesitations, filler phrases, stutters and false starts go, and punctuation and light grammar slips are fixed. Every number, name, negation, hedge and qualifier stays, and nothing is added. Each edited paragraph is checked against what was said. One that fails the check is asked again once, then kept as transcribed. A line under the facts line names the LLM, says the text is not verbatim, and counts the passages kept as transcribed (a paragraph, or its part under one chapter):
 
 ```markdown
-Edited for reading by chatgpt:gpt-6.2-sol@medium: hesitations, false starts and repetitions removed, grammar lightly fixed. Not verbatim: quote transcript.md or context.md. 2 of 166 paragraphs are as transcribed: their edit failed a fidelity check.
+Edited for reading by chatgpt:gpt-6.2-sol@medium: hesitations, false starts and repetitions removed, grammar lightly fixed. Not verbatim: quote transcript.md or context.md. 2 of 166 passages are as transcribed: their edit failed a fidelity check.
 ```
 
 - **Off by default, and not yet measured.** How faithful the edit is has not been measured yet, so quote `transcript.md` or `context.md`, never `edited.md`.

@@ -549,10 +549,10 @@ def test_paragraphs_that_fail_the_check_twice_are_kept_and_counted(
     result = process(meeting, config.load_options(overrides={"text": {"edited": True}}), llm=llm, out=session_kit.out)
 
     rdir = session_kit.out / rec_id()
-    notice = "edited.md: 2 of 2 paragraphs are as transcribed: their edit failed a fidelity check twice"
+    notice = "edited.md: 2 of 2 passages are as transcribed: their edit failed a fidelity check twice"
     assert notice in result.notices
     assert notice not in result.document.quality.warnings
-    assert "2 of 2 paragraphs are as transcribed: their edit failed a fidelity check." in text(rdir)
+    assert "2 of 2 passages are as transcribed: their edit failed a fidelity check." in text(rdir)
     assert ACME.strip() not in text(rdir)
     assert len(llm.edits) == 2, "one request, then one retry of the failing paragraphs"
     raw = json.loads((rdir / ".stages" / "edit.json").read_text(encoding="utf-8"))
@@ -564,6 +564,10 @@ def test_the_note_escapes_a_model_id_markdown_would_read_as_markup() -> None:
 
 
 def test_one_kept_paragraph_reads_in_the_singular() -> None:
-    assert edited.note("m", 1, 3).endswith("1 of 3 paragraphs is as transcribed: its edit failed a fidelity check.")
-    made = edited.Edited(text="", paragraphs=3, kept=1, usage=(), reused=True)
-    assert made.notices == ("edited.md: 1 of 3 paragraphs is as transcribed: its edit failed a fidelity check twice",)
+    assert edited.note("m", 1, 3).endswith("1 of 3 passages is as transcribed: its edit failed a fidelity check.")
+    made = edited.Edited(text="", passages=3, kept=1, usage=(), reused=True)
+    assert made.notices == ("edited.md: 1 of 3 passages is as transcribed: its edit failed a fidelity check twice",)
+
+
+def test_a_blank_unit_is_not_a_passage() -> None:
+    assert edited._passages(["One.", "", "  ", "Two."]) == 2

@@ -5,10 +5,11 @@ the speaker said. `measure` computes the numbers and `problems` turns them into 
 for the retry prompt. They are conservative checks, not a proof that the meaning survived: pronoun swaps, tense
 changes, qualifiers outside the lists and a completed fragment that adds few words all pass.
 
-Protected tokens (numbers, names, negations, buy/sell and market-move words, hedges and qualifiers) must satisfy
-``count(collapse(verbatim)) <= count(edited) <= count(verbatim)``: a stutter may lose its first copy, nothing else
-goes, and nothing appears that was not said. Content words are bounded by how many distinct ones went missing or came
-in.
+Protected tokens (numbers, names, negations, buy/sell, market-move, amount and result words, hedges and qualifiers)
+must satisfy ``count(collapse(verbatim)) <= count(edited) <= count(verbatim)``: a stutter may lose its first copy,
+nothing else goes, and nothing appears that was not said. A repeated number is a stutter only across a pause (a comma,
+an ellipsis or a spaced dash); twenty twenty-two, 5-5 and seven seven are said that way on purpose. Content words are
+bounded by how many distinct ones went missing or came in.
 
 Every bound and word list is a module constant, so they can be tuned in one place.
 """
@@ -24,6 +25,7 @@ from anyverbatim.text.guards import (
     CJK_NUMERAL,
     DIGIT_RUN,
     NUMBER_WORDS,
+    amount_words,
     direction_words,
     exact_symbols,
     is_predominantly_cjk,
@@ -34,7 +36,7 @@ from anyverbatim.text.guards import (
 from anyverbatim.text.numbers import itn, quantity_tokens
 
 # Part of the key of a stored edit: bump it on any change to what these checks accept.
-VERSION = "fidelity-v1"
+VERSION = "fidelity-v2"
 
 MAX_PROBLEMS = 6
 # A stutter is a back-to-back repeat of up to this many units, a unit being a Latin word or one CJK character.
@@ -103,6 +105,9 @@ CJK_QUALIFIERS = (
     "最多",
 )
 
+# Negative pronouns and adverbs that guards counts no negation for; no one is also caught by its no.
+ENGLISH_NEGATIVE_WORDS = ("nobody", "nothing", "none", "nowhere", "no one")
+
 ENGLISH_FILLER_PHRASES = ("you know", "i mean", "you see", "kind of", "sort of", "kinda", "sorta")
 ENGLISH_FILLER_WORDS = frozenset(
     "um uh er hmm like basically actually really just well okay ok so right yeah yes oh literally honestly anyway "  # noqa: SIM905 - running text is easier to read and edit than a list
@@ -129,6 +134,7 @@ _NUMBER_WORD_SPAN = re.compile(rf"\b{_NUMBER_WORD.pattern}\b", re.IGNORECASE)
 _TAG_QUESTION = re.compile(r"(?![不没沒无無未非勿别別莫甭否负負])([\u4e00-\u9fff])[不没沒]\1")
 _LABEL = re.compile(r"[\s*_#>]*(?:S\d+|speaker[ _]?\d+)[*_]*\s*[:：]", re.IGNORECASE)
 _POSSESSIVE = re.compile(r"'s$")
+_PAUSE = re.compile(r"[,，…—]|\.\.\.|\s[-–]\s")
 
 
 def _phrases(words: tuple[str, ...]) -> str:
@@ -144,6 +150,8 @@ _FILLER = _spoken(
     (*ENGLISH_FILLER_PHRASES, *ENGLISH_QUALIFIERS),
     (*CJK_FILLER_PHRASES, *CJK_QUALIFIERS),
 )
+
+_NEGATIVE_WORD = re.compile(rf"(?<![a-z0-9'])(?:{_phrases(ENGLISH_NEGATIVE_WORDS)})(?![a-z0-9'])")
 
 type Tokens = list[tuple[str, str]]
 
@@ -174,11 +182,23 @@ def collapse(text: str) -> str:
     Copies are compared casefolded and punctuation between them does not matter, so "I don't, I don't think so" and
     "Yeah, yeah, yeah." collapse to "I don't think so" and "yeah."; a copy that is not adjacent stays.
     """
-    units = [(match.start(), match[0].casefold()) for match in _UNIT.finditer(text)]
+    return _collapse(text, deliberate_numbers=False)
+
+
+def _collapse(text: str, *, deliberate_numbers: bool) -> str:
+    """`collapse`, optionally keeping a repeated number unless a pause or a doubled CJK numeral marks a stutter."""
+    units = [(match.start(), match.end(), match[0].casefold()) for match in _UNIT.finditer(text)]
     cuts: list[tuple[int, int]] = []
     i = 0
     while i < len(units):
-        size = next((n for n in range(1, MAX_REPEAT_UNITS + 1) if _repeats(units, i, n)), None)
+        size = next(
+            (
+                n
+                for n in range(1, MAX_REPEAT_UNITS + 1)
+                if _stutters(text, units, i, n, deliberate_numbers=deliberate_numbers)
+            ),
+            None,
+        )
         if size is None:
             i += 1
             continue
@@ -195,10 +215,20 @@ def collapse(text: str) -> str:
     return "".join(kept)
 
 
-def _repeats(units: list[tuple[int, str]], i: int, size: int) -> bool:
-    return i + 2 * size <= len(units) and [u[1] for u in units[i : i + size]] == [
-        u[1] for u in units[i + size : i + 2 * size]
-    ]
+def _stutters(text: str, units: list[tuple[int, int, str]], i: int, size: int, *, deliberate_numbers: bool) -> bool:
+    if i + 2 * size > len(units):
+        return False
+    copy = [u[2] for u in units[i : i + size]]
+    if copy != [u[2] for u in units[i + size : i + 2 * size]]:
+        return False
+    if not deliberate_numbers or not any(_is_number_unit(unit) for unit in copy):
+        return True
+    gap = text[units[i + size - 1][1] : units[i + size][0]]
+    return bool(_PAUSE.search(gap)) or (not gap and all(CJK_NUMERAL.fullmatch(unit) for unit in copy))
+
+
+def _is_number_unit(unit: str) -> bool:
+    return bool(_NUMBER_WORD.fullmatch(unit) or CJK_NUMERAL.fullmatch(unit) or any(char.isdigit() for char in unit))
 
 
 def measure(verbatim: str, edited: str) -> Fidelity:
@@ -289,17 +319,18 @@ _PHRASING = {
 
 
 def _protected(before: str, after: str, names: frozenset[str]) -> tuple[str, ...]:
-    collapsed = collapse(before)
+    spoken = collapse(before)
     found: list[str] = []
     classes: tuple[tuple[str, Callable[[str], Tokens]], ...] = (
         ("number", _number_tokens),
         ("name", partial(_name_tokens, names=names)),
         ("symbol", _symbol_tokens),
         ("negation", _negation_tokens),
-        ("direction", direction_words),
+        ("direction", _direction_tokens),
         ("qualifier", _qualifier_tokens),
     )
     for kind, extract in classes:
+        collapsed = _collapse(before, deliberate_numbers=True) if kind == "number" else spoken
         dropped, added = _differences(extract(before), extract(collapsed), extract(after))
         if kind == "number":
             dropped, added, respelled = _respelled(dropped, added)
@@ -311,7 +342,9 @@ def _protected(before: str, after: str, names: frozenset[str]) -> tuple[str, ...
 
 def _differences(before: Tokens, collapsed: Tokens, after: Tokens) -> tuple[list[str], list[str]]:
     """Shown forms of the tokens the edit dropped (below the collapsed count) and added (above the original count)."""
-    low, high, final = (Counter(key for key, _ in tokens) for tokens in (collapsed, before, after))
+    low, original, final = (Counter(key for key, _ in tokens) for tokens in (collapsed, before, after))
+    # The parser may read a collapsed stutter as a number the verbatim never spells (两两个 → 两个).
+    high = original | low
     shown: dict[str, str] = {}
     for key, word in (*before, *after):
         shown.setdefault(key, word)
@@ -367,10 +400,16 @@ def _symbol_tokens(text: str) -> Tokens:
 
 def _negation_tokens(text: str) -> Tokens:
     tokens: Tokens = []
-    for found in negations(_TAG_QUESTION.sub(" ", text)):
+    asked = _TAG_QUESTION.sub(" ", text)
+    for found in negations(asked):
         folded = "not" if found == "cannot" or found.endswith(("n't", "nt")) else found
         tokens.append((folded, folded))
+    tokens.extend((re.sub(r"\s+", " ", m[0]),) * 2 for m in _NEGATIVE_WORD.finditer(asked.casefold()))
     return tokens
+
+
+def _direction_tokens(text: str) -> Tokens:
+    return [*direction_words(text), *amount_words(text)]
 
 
 def _qualifier_tokens(text: str) -> Tokens:
@@ -385,7 +424,9 @@ def _is_common(key: str) -> bool:
         or _QUALIFIER.fullmatch(key)
         or _NUMBER_WORD.fullmatch(key)
         or negations(key)
+        or _NEGATIVE_WORD.fullmatch(key)
         or direction_words(key)
+        or amount_words(key)
     )
 
 

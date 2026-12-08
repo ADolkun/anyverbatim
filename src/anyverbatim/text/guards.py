@@ -150,6 +150,7 @@ _DIRECTION_SIDE = {
     for side, words in enumerate(sides)
     for word in words
 }
+_AMOUNT_SIDES = {"amount": ("increase", "decrease"), "result": ("gain", "loss")}
 _PARTICLE_DIRECTIONS = frozenset({"up", "down"})
 _DIRECTION_WORD = re.compile(
     "|".join(
@@ -473,6 +474,21 @@ def direction_words(text: str) -> list[tuple[str, str]]:
         if group == "move" and match[0] not in _PARTICLE_DIRECTIONS:
             found.append((match.start(), ("rise", "fall")[side], match[0]))
     return [(side, surface) for _, side, surface in sorted(found)]
+
+
+def amount_words(text: str) -> list[tuple[str, str]]:
+    """English increase, decrease, gain and loss words as ``(side, surface)`` pairs, NFKC-folded and casefolded.
+
+    A side is ``increase``, ``decrease``, ``gain`` or ``loss``. The Chinese members of these groups (多 in 很多, 空) are
+    ambiguous and `direction_words` leaves them out for the same reason.
+    """
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    found: list[tuple[str, str]] = []
+    for match in _DIRECTION_WORD.finditer(normalized):
+        group, side = _DIRECTION_SIDE[match[0]]
+        if group in _AMOUNT_SIDES and not _CJK.match(match[0]):
+            found.append((_AMOUNT_SIDES[group][side], match[0]))
+    return found
 
 
 def _direction_signature(text: str) -> list[str]:

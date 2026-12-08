@@ -8,7 +8,7 @@ from anyverbatim.text.fidelity import (
     measure,
     problems,
 )
-from anyverbatim.text.guards import direction_words, latin_words, negations
+from anyverbatim.text.guards import amount_words, direction_words, latin_words, negations
 
 VERBATIM = (
     "So, I I think the, the main thing is, you know, we shipped it in March, and it was, like, it was about 40% "
@@ -200,6 +200,75 @@ def test_collapse_cascades_after_a_cut() -> None:
     assert collapse("a b a a b") == "a b"
 
 
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("back in twenty twenty-two", "back in twenty-two", id="year"),
+        pytest.param("The vote was 5-5.", "The vote was 5.", id="score"),
+        pytest.param("a fifty-fifty call", "a fifty call", id="hyphenated-word"),
+        pytest.param("ends in seven seven", "ends in seven", id="bare-space"),
+        pytest.param("The match ended 1-1.", "The match ended 1.", id="digit-score"),
+    ],
+)
+def test_a_deliberate_repeated_number_is_not_a_stutter(verbatim: str, edited: str) -> None:
+    assert any("number" in problem for problem in problems(verbatim, edited)), problems(verbatim, edited)
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("三，三个人来了", "三个人来了", id="cjk-comma"),
+        pytest.param("we paid 5... 5 dollars", "we paid 5 dollars", id="ellipsis"),
+        pytest.param("we paid 5 - 5 dollars", "we paid 5 dollars", id="spaced-dash"),
+        pytest.param("it was five—five times", "it was five times", id="em-dash"),
+        pytest.param("it was five，five times", "it was five times", id="full-width-comma"),
+    ],
+)
+def test_a_number_repeated_across_a_pause_is_a_stutter(verbatim: str, edited: str) -> None:
+    assert problems(verbatim, edited) == ()
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("我们有两两个问题", "我们有两个问题", id="two"),
+        pytest.param("大概五五十个人", "大概五十个人", id="fifty"),
+        pytest.param("它涨了百分之五五", "它涨了百分之五", id="percent"),
+        pytest.param("一共三百三百个人", "一共三百个人", id="two-character-run"),
+    ],
+)
+def test_a_doubled_cjk_numeral_may_lose_its_first_copy(verbatim: str, edited: str) -> None:
+    assert problems(verbatim, edited) == ()
+
+
+def test_a_cjk_numeral_repeat_across_a_space_stays() -> None:
+    assert any("number" in problem for problem in problems("三 三个人来了", "三个人来了"))
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("Nobody objected", "Everybody objected", id="nobody"),
+        pytest.param("None of the tests passed", "All of the tests passed", id="none"),
+        pytest.param("We found nothing there", "We found something there", id="nothing"),
+        pytest.param("It is nowhere to be seen", "It is everywhere to be seen", id="nowhere"),
+        pytest.param("No one objected", "Someone objected", id="no-one"),
+        pytest.param("Neither side objected", "Either side objected", id="neither"),
+        pytest.param("Revenue increased", "Revenue decreased", id="increase"),
+        pytest.param("Costs are decreasing", "Costs are increasing", id="decrease"),
+        pytest.param("We gained share", "We lost share", id="gain"),
+        pytest.param("We took a loss", "We took a gain", id="loss"),
+    ],
+)
+def test_a_one_word_swap_of_a_negative_or_amount_word_fails(verbatim: str, edited: str) -> None:
+    assert any("negation" in p or "direction" in p for p in problems(verbatim, edited)), problems(verbatim, edited)
+
+
+def test_negative_pronouns_and_amount_words_may_be_respelled_in_form() -> None:
+    assert problems("Nobody came, nobody said", "Nobody came, nobody said.") == ()
+    assert problems("Revenue increased", "Revenue is increasing") == ()
+
+
 def test_every_copy_beyond_the_second_may_go_too() -> None:
     assert problems("two, two, two problems", "two problems") == ()
     assert problems("two, two problems", "problems") != ()
@@ -215,6 +284,15 @@ def test_direction_reads_buy_sell_and_moves() -> None:
         ("rise", "rose"),
         ("fall", "跌"),
         ("sell", "sold"),
+    ]
+
+
+def test_amount_words_are_the_english_ones_with_their_side() -> None:
+    assert amount_words("Increased, then Decreases; gains and Losses, 很多 空 增加") == [
+        ("increase", "increased"),
+        ("decrease", "decreases"),
+        ("gain", "gains"),
+        ("loss", "losses"),
     ]
 
 
