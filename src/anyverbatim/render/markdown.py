@@ -1,6 +1,7 @@
 import math
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
 
@@ -39,6 +40,16 @@ _LEADING = re.compile(r"^[\u2000-\u206f\"'(（「『《【〔\[]+")
 
 
 TRANSCRIPT_MD = "transcript.md"
+EDITED_MD = "edited.md"
+
+
+@dataclass(frozen=True, slots=True)
+class Unit:
+    """One paragraph of one chapter, as the edit sees it: its speaker id (None when undiarized) and chapter index."""
+
+    text: str
+    speaker: str | None
+    chapter: int | None
 
 
 def render_markdown(doc: ContextDocument) -> str:
@@ -49,10 +60,41 @@ def render_transcript(doc: ContextDocument) -> str:
     return _Renderer(doc, timed=False).render()
 
 
+def units(doc: ContextDocument) -> list[Unit]:
+    return [
+        Unit(
+            text=_joined([s.text for s in group], [_one_line(s.text).strip() for s in group]),
+            speaker=doc.paragraphs[group[0].paragraph].speaker,
+            chapter=group[0].chapter,
+        )
+        for group in _groups(doc)
+    ]
+
+
+def render_edited(doc: ContextDocument, texts: Sequence[str], note: str) -> str:
+    """Render `texts`, one per `units(doc)` entry, in `transcript.md`'s layout with `note` after the facts line.
+
+    `note` is markdown the caller has already escaped. A unit whose text is empty is left out.
+    """
+    return _Renderer(doc, timed=False, texts=texts, note=note).render()
+
+
+def _groups(doc: ContextDocument) -> list[list[Segment]]:
+    return [list(group) for _, group in groupby(doc.segments, key=lambda s: (s.paragraph, s.chapter))]
+
+
 class _Renderer:
-    def __init__(self, doc: ContextDocument, *, timed: bool) -> None:
+    def __init__(
+        self, doc: ContextDocument, *, timed: bool, texts: Sequence[str] | None = None, note: str = ""
+    ) -> None:
         self._doc = doc
         self._timed = timed
+        self._groups = _groups(doc)
+        if texts is not None and len(texts) != len(self._groups):
+            msg = f"{len(texts)} texts for {len(self._groups)} units"
+            raise ValueError(msg)
+        self._texts = texts
+        self._note = note
         self._hours = doc.source.duration_s >= _HOUR
         self._footnotes: list[str] = []
         self._names = {speaker.id: speaker.label for speaker in doc.speakers}
@@ -80,7 +122,9 @@ class _Renderer:
             facts.append(f"Speakers: {self._shares()}")
         title = source.title if isinstance(source, YouTubeSource) else source.title.strip() or source.file_name
         header = [f"# {_escape(title)}", " · ".join(facts)]
-        return [*header, self._provenance()] if self._timed else header
+        if self._timed:
+            return [*header, self._provenance()]
+        return [*header, self._note] if self._texts is not None else header
 
     def _recording_facts(self, source: RecordingSource) -> list[str]:
         facts: list[str] = []
@@ -132,7 +176,7 @@ class _Renderer:
         if self._timed and not doc.chapters:
             blocks.append("## Transcript")
         current_chapter: int | None = None
-        for chapter_index, group in groupby(self._blocks(), key=lambda segments: segments[0].chapter):
+        for chapter_index, group in groupby(self._blocks(), key=lambda block: self._groups[block[0]][0].chapter):
             if chapter_index is not None and chapter_index != current_chapter:
                 chapter = doc.chapters[chapter_index]
                 title = _escape(chapter.title)
@@ -141,45 +185,46 @@ class _Renderer:
                 elif title.strip():
                     blocks.append(f"## {title}")
                 current_chapter = chapter_index
-            paragraphs = (self._paragraph(segments) for segments in group)
+            paragraphs = (self._paragraph(block) for block in group)
             blocks += paragraphs if self._timed else (text for text in paragraphs if text)
         return blocks
 
-    def _blocks(self) -> list[list[Segment]]:
-        """Group the segments into rendered paragraphs: one per paragraph and chapter, one person's turns joined.
+    def _blocks(self) -> list[list[int]]:
+        """Group the segment groups into rendered paragraphs: one per paragraph and chapter, one person's turns joined.
 
         Paragraphs of two ids that share a name are one person's, so they join where the paragraph splitter itself
         would not have broken them: no chapter start, a short pause, and the joined block within its size limits.
+        A block lists the indices of its groups, which are also the indices of `units` and of the edited texts.
         """
-        blocks: list[list[Segment]] = []
-        for _, group in groupby(self._doc.segments, key=lambda s: (s.paragraph, s.chapter)):
-            segments = list(group)
+        blocks: list[list[int]] = []
+        for index, segments in enumerate(self._groups):
             if blocks and self._same_person(blocks[-1], segments):
-                blocks[-1] += segments
+                blocks[-1].append(index)
             else:
-                blocks.append(segments)
+                blocks.append([index])
         return blocks
 
-    def _same_person(self, block: list[Segment], following: list[Segment]) -> bool:
-        last, first = block[-1], following[0]
+    def _same_person(self, block: list[int], following: list[Segment]) -> bool:
+        first_segment = self._groups[block[0]][0]
+        last, first = self._groups[block[-1]][-1], following[0]
         before, after = last.speaker, first.speaker
         if before is None or after is None or before == after or self._names[before] != self._names[after]:
             return False
         return (
             last.chapter == first.chapter
             and first.start - last.end < seg.PARAGRAPH_PAUSE_S
-            and len(block) + len(following) <= seg.PARAGRAPH_MAX_SENTENCES
-            and following[-1].end - block[0].start < seg.PARAGRAPH_MAX_S
+            and sum(len(self._groups[index]) for index in block) + len(following) <= seg.PARAGRAPH_MAX_SENTENCES
+            and following[-1].end - first_segment.start < seg.PARAGRAPH_MAX_S
         )
 
-    def _paragraph(self, segments: list[Segment]) -> str:
-        first = segments[0]
+    def _paragraph(self, block: list[int]) -> str:
+        first = self._groups[block[0]][0]
         paragraph = self._doc.paragraphs[first.paragraph]
         start = paragraph.start if first.id == paragraph.first_segment else first.start
         head = [self._link(start)] if self._timed else []
         if self._labelled and paragraph.speaker is not None:
             head.append(f"**{_escape(self._names[paragraph.speaker])}:**")
-        text = _joined(segments, [self._segment(segment) for segment in segments])
+        text = self._text(block)
         if not self._timed:
             if not text:
                 return ""
@@ -188,8 +233,15 @@ class _Renderer:
         head.append(text)
         return " ".join(head)
 
+    def _text(self, block: list[int]) -> str:
+        if self._texts is not None:
+            edited = [self._texts[index] for index in block]
+            return _joined(edited, [_escape(text).strip() for text in edited])
+        segments = [segment for index in block for segment in self._groups[index]]
+        return _joined([segment.text for segment in segments], [self._segment(segment) for segment in segments])
+
     def _segment(self, segment: Segment) -> str:
-        text = segment.text.replace("\r", " ").replace("\n", " ")
+        text = _one_line(segment.text)
         escaped = _escape_positions(text)
         markers: dict[int, list[str]] = {}
         flags = _visible_flags(segment) if self._timed else []
@@ -238,14 +290,17 @@ def _recorded(moment: datetime) -> str:
     return f"{moment:%Y-%m-%d %H:%M} {offset[:3]}:{offset[3:5]}"
 
 
-def _joined(segments: Sequence[Segment], rendered: Sequence[str]) -> str:
-    """Join rendered segments with one space where Latin script meets Latin script, and with none at CJK."""
+def _joined(sources: Sequence[str], rendered: Sequence[str]) -> str:
+    """Join rendered pieces with one space where Latin script meets Latin script, and with none at CJK.
+
+    The boundary is judged on `sources`, the pieces' text before escaping and footnote markers.
+    """
     out = ""
     left = ""
-    for segment, text in zip(segments, rendered, strict=True):
+    for source, text in zip(sources, rendered, strict=True):
         if not text:
             continue
-        stripped = segment.text.strip()
+        stripped = source.strip()
         if out:
             right = _LEADING.sub("", stripped)[:1]
             out += "" if _CJK.match(left) or _CJK.match(right) else " "
@@ -264,8 +319,12 @@ def _escape_block_start(text: str) -> str:
     return _BLOCK_START.sub(lambda match: f"{match.group()}\\", text, count=1)
 
 
+def _one_line(text: str) -> str:
+    return text.replace("\r", " ").replace("\n", " ")
+
+
 def _escape(text: str) -> str:
-    flat = text.replace("\r", " ").replace("\n", " ")
+    flat = _one_line(text)
     escaped = _escape_positions(flat)
     return "".join(f"\\{char}" if offset in escaped else char for offset, char in enumerate(flat))
 
