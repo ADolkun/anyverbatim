@@ -473,3 +473,57 @@ def test_a_cjk_or_mixed_repeat_over_its_limit_stays(unit: str) -> None:
     verbatim = f"{unit}，{unit}吧"
     assert collapse(verbatim) == verbatim
     assert any("dropped a negation" in p for p in problems(verbatim, f"{unit}吧"))
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("so what about the budget", "What's the budget?", id="what-about"),
+        pytest.param("we were talking about the launch", "We discussed the launch.", id="talking-about"),
+        pytest.param("I care about it", "I care for it.", id="care-about"),
+        pytest.param("So, yeah, about, um, the plan", "The plan.", id="stray-about"),
+    ],
+)
+def test_about_as_a_preposition_is_not_a_qualifier(verbatim: str, edited: str) -> None:
+    assert problems(verbatim, edited) == ()
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited", "named"),
+    [
+        pytest.param("it took about 5 days", "it took 5 days", 'dropped "about"', id="digit"),
+        pytest.param("it cost about $40", "it cost $40", 'dropped "about"', id="currency"),
+        pytest.param("about twenty people came", "twenty people came", 'dropped "about"', id="number-word"),
+        pytest.param("about half of them left", "half of them left", 'dropped "about"', id="half"),
+        pytest.param("about a dozen people came", "a dozen people came", 'dropped "about"', id="a-dozen"),
+        pytest.param("five people came", "about five people came", 'added "about"', id="added"),
+    ],
+)
+def test_about_before_an_amount_is_a_qualifier(verbatim: str, edited: str, named: str) -> None:
+    assert named in problems(verbatim, edited)
+
+
+@pytest.mark.parametrize(
+    "edited",
+    [
+        pytest.param('He said "we ship it".', id="straight"),
+        pytest.param("He said “we ship it”.", id="curly"),
+        pytest.param("He said ‘we ship it’.", id="single"),
+        pytest.param("他说「我们上线」。", id="corner"),
+    ],
+)
+def test_added_quotation_marks_fail(edited: str) -> None:
+    verbatim = "他说我们上线" if "他" in edited else "he said we ship it"
+    assert "added quotation marks" in problems(verbatim, edited)
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("we don't ship", "We don’t ship.", id="apostrophe"),
+        pytest.param("the students’ room", "The students’ room.", id="possessive"),
+        pytest.param('he said "we ship it"', "He said “we ship it”.", id="restyled"),
+    ],
+)
+def test_apostrophes_and_the_speakers_own_quotes_pass(verbatim: str, edited: str) -> None:
+    assert problems(verbatim, edited) == ()

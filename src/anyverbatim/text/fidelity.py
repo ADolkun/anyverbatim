@@ -64,6 +64,8 @@ MAX_LISTED_WORDS = 5
 # Shorter words end in s without being plurals (this, was, its).
 _MIN_PLURAL_LENGTH = 3
 MARKUP_CHARS = "#*[]>|`"
+# A closing ’ is also an apostrophe, so single quotes are told by their opening mark.
+QUOTE_CHARS = '“”「」『』"‘'
 
 ORDINALS = (
     "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|"
@@ -81,7 +83,6 @@ ENGLISH_QUALIFIERS = (
     "definitely",
     "certainly",
     "always",
-    "about",
     "around",
     "roughly",
     "approximately",
@@ -122,7 +123,7 @@ ENGLISH_FILLER_WORDS = frozenset(
 ENGLISH_FUNCTION_WORDS = frozenset(
     "a an the and but or nor if then than that which who whom whose this these those there here it its i me my we "  # noqa: SIM905 - running text is easier to read and edit than a list
     "us our you your he him his she her they them their be am is are was were been being do does did have has had "
-    "will would shall should can could may must to of in on at by for with from into as out off over also too "
+    "will would shall should can could may must to of in on at by for with from into as out off over about also too "
     "very going get got".split()
 )
 CJK_FILLER_PHRASES = (
@@ -175,7 +176,9 @@ def _spoken(latin: tuple[str, ...], cjk: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(rf"(?<![a-z0-9'])(?:{_phrases(latin)})(?![a-z0-9'])|{_phrases(cjk)}")
 
 
-_QUALIFIER = _spoken(ENGLISH_QUALIFIERS, CJK_QUALIFIERS)
+# "about" hedges only an amount ("about 5", "about twenty", "about half"); "what about" and "talking about" do not.
+_APPROXIMATE_ABOUT = rf"(?<![a-z0-9'])about(?=\s+(?:an?\s+)?(?:[$¥€£]?[\d０-９]|(?:{NUMBER_WORDS}|dozens?)(?![a-z])))"
+_QUALIFIER = re.compile(rf"{_spoken(ENGLISH_QUALIFIERS, CJK_QUALIFIERS).pattern}|{_APPROXIMATE_ABOUT}")
 _FILLER = _spoken(
     (*ENGLISH_FILLER_PHRASES, *ENGLISH_QUALIFIERS),
     (*CJK_FILLER_PHRASES, *CJK_QUALIFIERS),
@@ -332,7 +335,14 @@ def _structure(verbatim: str, edited: str) -> tuple[str, ...]:
     found.extend(
         f'added the markup character "{char}"' for char in MARKUP_CHARS if char in edited and char not in verbatim
     )
+    # Counted as one class, so a quotation the speaker's transcript already marks may change its style.
+    if _quote_marks(edited) > _quote_marks(verbatim):
+        found.append("added quotation marks")
     return tuple(found)
+
+
+def _quote_marks(text: str) -> int:
+    return sum(text.count(char) for char in QUOTE_CHARS)
 
 
 def _cjk_share(text: str) -> float:
