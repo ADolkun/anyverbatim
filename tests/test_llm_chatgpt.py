@@ -229,6 +229,25 @@ def test_a_failed_response_is_transient_only_for_a_server_side_code(
     assert raised.value.transient is transient
 
 
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "error", "code": "subscription_sharing_usage_limit_exceeded", "message": "x"},
+        {"type": "error", "error": {"type": "usage_limit_reached", "message": "x"}},
+        {
+            "type": "response.failed",
+            "response": {"status": "failed", "error": {"code": "usage_limit_reached"}, "usage": USAGE},
+        },
+    ],
+)
+def test_a_usage_limit_in_the_stream_says_so_and_is_not_retried(signed_in: list[str], event: dict[str, object]) -> None:
+    opener = stream(sse(event))
+    with pytest.raises(LLMUnavailableError, match="plan usage limit reached") as raised:
+        client(opener).complete(REQUEST)
+    assert raised.value.transient is False
+    assert len(opener.requests) == 1
+
+
 def test_an_incomplete_response_is_an_output_error_with_its_reason(signed_in: list[str]) -> None:
     incomplete = {
         "type": "response.incomplete",
