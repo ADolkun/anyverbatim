@@ -37,7 +37,7 @@ from anyverbatim.text.guards import (
 from anyverbatim.text.numbers import itn, quantity_tokens
 
 # Part of the key of a stored edit: bump it on any change to what these checks accept.
-VERSION = "fidelity-v3"
+VERSION = "fidelity-v4"
 
 MAX_PROBLEMS = 6
 # A stutter is a back-to-back repeat of up to this many units, a unit being a Latin word or one CJK character. A CJK
@@ -155,8 +155,13 @@ _CJK = re.compile(r"[\u4e00-\u9fff]")
 _UNIT = re.compile(r"[^\W_\u4e00-\u9fff]+(?:'[^\W_\u4e00-\u9fff]+)*|[\u4e00-\u9fff]")
 _NUMBER_WORD = re.compile(rf"(?:{NUMBER_WORDS}|{ORDINALS})", re.IGNORECASE)
 _NUMBER_WORD_SPAN = re.compile(rf"\b{_NUMBER_WORD.pattern}\b", re.IGNORECASE)
+# Two-character words ending in 是: in 但是不是 the 是 closes the word and 不是 negates, as when the edit drops the
+# 其实 of 但是其实不是, so their 是不是 is no tag.
+_SHI_WORD_HEADS = "但就还還可只要于於而总總倒正若凡或硬"
 # Mandarin A不A and A没A questions ask; they do not negate.
-_TAG_QUESTION = re.compile(r"(?![不没沒无無未非勿别別莫甭否负負])([\u4e00-\u9fff])[不没沒]\1")
+_TAG_QUESTION = re.compile(
+    rf"(?<![{_SHI_WORD_HEADS}])是[不没沒]是|(?![不没沒无無未非勿别別莫甭否负負是])([\u4e00-\u9fff])[不没沒]\1"
+)
 # 一 as an article or in a vague amount (一个, 一些, 一下, 一起) is often filler, so the edit may drop it; it may not
 # add one, which would change what was said.
 _DROPPABLE_ONE = re.compile(r"cjk\|一|1[个個些下种種点點起样樣]\|cjk_quantity")
@@ -476,7 +481,7 @@ def _negation_tokens(text: str) -> Tokens:
 
 
 def _tag_negations(text: str) -> Tokens:
-    """Return the 不 or 没 of each A不A question, which an edit may keep alone as a plain negation (就是不是 → 不是)."""
+    """Return the 不 or 没 of each A不A question, which an edit may keep alone as a plain negation (是不是 → 不是)."""
     return [(m[0][1], m[0][1]) for m in _TAG_QUESTION.finditer(text)]
 
 

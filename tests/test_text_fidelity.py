@@ -405,7 +405,8 @@ def test_words_whose_negation_character_negates_nothing(verbatim: str, edited: s
     [
         pytest.param("他不负责这个", "他负责这个", "dropped a negation (不)", id="dropped-bu"),
         pytest.param("他负责这个", "他不负责这个", "added a negation (不)", id="added-bu"),
-        pytest.param("就是不是单一的问题", "不是不单一的问题", "added a negation (不)", id="two-from-a-tag"),
+        pytest.param("你是不是单一的问题", "你不是不单一的问题", "added a negation (不)", id="two-from-a-tag"),
+        pytest.param("但是不是技术的", "但是技术的", "dropped a negation (不)", id="word-final-shi"),
     ],
 )
 def test_real_cjk_negations_stay_protected(verbatim: str, edited: str, named: str) -> None:
@@ -413,7 +414,12 @@ def test_real_cjk_negations_stay_protected(verbatim: str, edited: str, named: st
 
 
 def test_a_tag_question_may_leave_its_negation() -> None:
-    assert problems("就是不是单一的问题", "不是单一的问题") == ()
+    assert problems("你是不是单一的问题", "你不是单一的问题") == ()
+
+
+@pytest.mark.parametrize("head", list("但就还可只要于而总倒正若凡或硬"))
+def test_a_shi_that_closes_a_word_makes_no_tag(head: str) -> None:
+    assert problems(f"{head}是其实不是技术的", f"{head}是不是技术的") == ()
 
 
 def test_the_cjk_share_ignores_punctuation() -> None:
