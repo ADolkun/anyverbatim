@@ -75,6 +75,7 @@ from evals.edit_fidelity_report import (
     direct_case,
     finals,
     hours,
+    is_real,
     items_path,
     label_order,
     load_claims,
@@ -344,11 +345,16 @@ def _adjudicate(
 
 
 def _settled_sample(picture: Picture, count: int) -> list[Item]:
+    """Return a seeded `count` of the settled items, every real one first: plants say little about the real ones."""
     settled = sorted(
         (i for i in picture.items or () if i.settled is not None and picture.scored(i)), key=lambda i: i.id
     )
-    random.Random(f"{picture.seed}:settled").shuffle(settled)
-    return sorted(settled[:count], key=lambda i: i.id)
+    shuffle = random.Random(f"{picture.seed}:settled")
+    real = [i for i in settled if is_real(i.pair)]
+    plants = [i for i in settled if not is_real(i.pair)]
+    shuffle.shuffle(real)
+    shuffle.shuffle(plants)
+    return sorted([*real, *plants][:count], key=lambda i: i.id)
 
 
 @main.command(name="adjudicate")

@@ -1398,6 +1398,25 @@ def test_direct_and_settled_run_on_dev_only(store: Layout, models: Models) -> No
     assert "R5" not in [rule["rule"] for rule in summary["rules"]]
 
 
+def test_the_settled_sample_takes_every_real_item_before_any_plant(store: Layout, models: Models) -> None:
+    through_adjudication("dev")
+    shown = picture("dev")
+    real_key = shown.real[0].key
+    raised = [
+        finding_at(reader, "dropped", (0, 2), None).model_copy(update={"pair": real_key}) for reader in ("J1", "J2")
+    ]
+    (real,) = merge(raised)
+    real = real.model_copy(update={"id": "i9999"})
+    shown.items = [*(shown.items or ()), real]
+    plants = [i for i in shown.items if i.settled is not None and not is_real(i.pair)]
+    assert plants, "the fixture settles plants"
+
+    assert ef._settled_sample(shown, 1) == [real]
+    sample = ef._settled_sample(shown, 3)
+    assert real in sample
+    assert len(sample) == min(3, len(plants) + 1)
+
+
 def test_the_dev_effort_comparison_counts_splits_as_errors(store: Layout, models: Models) -> None:
     def two_errors(text: str) -> str:
         return text.replace("it was slow", "it is slow") if any(n in text for n in ("blorp", "zindle")) else text
