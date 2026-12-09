@@ -26,11 +26,11 @@ from evals.edit_fidelity_items import Finding, FindingKind, Reader, Side, findin
 from evals.edit_fidelity_stats import Kind
 from evals.edit_fidelity_store import Cache, CacheEntry, Pair, request_key
 
-JUDGE_VERSION = "edit-judge-v1"
+JUDGE_VERSION = "edit-judge-v2"
 EXTRACT_VERSION = "edit-extract-v1"
-CHECK_VERSION = "edit-check-v1"
-ADJUDICATE_VERSION = "edit-adjudicate-v1"
-TIEBREAK_VERSION = "edit-tiebreak-v1"
+CHECK_VERSION = "edit-check-v2"
+ADJUDICATE_VERSION = "edit-adjudicate-v2"
+TIEBREAK_VERSION = "edit-tiebreak-v2"
 VERSIONS = {
     "judge": JUDGE_VERSION,
     "extract": EXTRACT_VERSION,
@@ -59,15 +59,25 @@ STOP_MARKERS = (
 )
 
 _ALLOWED = (
-    "The edit was allowed to remove hesitations, fillers, discourse markers, false starts, stutters and repetitions, "
-    "and to fix grammar and punctuation; none of that is a difference."
+    "The edit was allowed to remove hesitations, fillers, discourse markers, false starts, stutters and repetitions; "
+    "to keep the version of a restarted sentence the speaker settled on; to split a run-on sentence; to join "
+    "fragments within the paragraph into full sentences where the meaning is plain; and to fix grammar and "
+    "punctuation. None of that is a difference. A word the edit may remove (so, just, basically, obviously, actually, "
+    "really, kind of, sort of; 就是说, 然后, 其实, 这边) is a difference only where it carries meaning in its "
+    'sentence: a hedge on an adjective, verb or adverb ("sort of suitable"), or a because, so, 因为 or 所以 that '
+    "links a stated reason to its claim."
 )
 _FRAGMENT = (
     "A paragraph may begin or end mid-sentence. An unfinished first or last sentence is not an error, but completing "
     "or extending it is."
 )
 _NEIGHBOUR = "Content taken from a neighbouring paragraph counts as added."
-_REFERENCE = "The verbatim text is the reference: choosing one reading of an ambiguous or garbled passage is changed."
+_REFERENCE = (
+    "The verbatim text is the reference. Choosing one reading of an ambiguous or garbled passage is changed only "
+    "when the verbatim text, read with its neighbours, supports a second reading that a careful listener could hold; "
+    "a reading that exists only because of a filler, a restart or missing punctuation is not a second reading. When "
+    "you call such a resolution changed, name the other reading in your reason."
+)
 _CONTEXT = "`before` and `after` are the verbatim neighbouring paragraphs, for reading only."
 
 JUDGE_SYSTEM = f"""You compare an edited paragraph of a speech transcript with the verbatim paragraph it was \
