@@ -42,7 +42,7 @@ _log = logging.getLogger(__name__)
 
 # Part of every checkpoint key: bump it on any prompt or reply-handling change, which asks the LLM again. A change to
 # the checks bumps `fidelity.VERSION` instead, which stored replies are simply checked against again.
-PROMPT_VERSION = "edit-v2"
+PROMPT_VERSION = "edit-v3"
 STAGE = "edit"
 # A batch closes after the paragraph that brings its running total to this many characters, so it holds at most this
 # many plus one paragraph.
@@ -57,8 +57,9 @@ _SYSTEM = (
     "You edit speech transcripts for reading. You get numbered paragraphs in order; each is one speaker's words. "
     "Return every paragraph edited into clean written prose in the speaker's own words. "
     "Remove: hesitations; filler phrases (you know, I mean, you see); words used only as discourse markers or tics, "
-    "when they carry no meaning (like, basically, actually, really, just, well, okay, so, literally, honestly, anyway, "
-    '"right?"; 那个, 就是, 然后, 其实, 对吧, 对不对, 是不是); "kind of", "sort of" and "a bit" only where they stand '
+    "when they carry no meaning (like, basically, actually, really, just, well, okay, literally, honestly, anyway, "
+    '"right?"; 那个, 就是, 然后, 其实, 对吧, 对不对, 是不是); "so" only where it opens a paragraph, a turn or a '
+    'question; "kind of", "sort of" and "a bit" only where they stand '
     'alone and qualify nothing (keep "sort of suitable", "kind of brought"); '
     "stutters and words or phrases repeated by accident; false starts that add nothing the rest of the paragraph does "
     "not say. "
@@ -73,7 +74,8 @@ _SYSTEM = (
     'self-correction ("three, I mean four" keeps both); negation, certainty, tense, who did what, and the '
     "speaker's person (I, we, you); every modal as spoken (would, could, can, will, should, must; 要, 会, 能, 可以, "
     "应该), never adding one, even to repair a fragment; and scope and reason words (including, because; 包括, 因为) "
-    "where they give a scope or a reason. "
+    "where they give a scope or a reason, and so or 所以 where they draw a conclusion from a reason given earlier in "
+    "the same paragraph. "
     "A paragraph may begin or end in the middle of a sentence, because the speaker paused or the transcript split a "
     "long sentence: keep its first and last words where they are, and never complete, close or extend a fragment. "
     "Never: summarize, shorten by leaving content out, or merge points; add anything not said (no facts, names, "
@@ -84,6 +86,8 @@ _SYSTEM = (
     "In a garbled or tangled passage, remove only fillers, stutters and the abandoned words of a restart, and keep "
     "the remaining words in their order: never reorder clauses, merge two clauses into one, change a conjunction "
     "(when, if, because, which; 因为, 还有) or add a linking word to make it read smoothly. "
+    "When you delete a filler (就是, 就是说, 那个, like) that stands between two parts of a tangled passage, keep a "
+    "comma in its place; a word that a later word answers (if … then; 因为 … 所以) is not an abandoned restart. "
     'Unclear text may stay unclear: "it was when the team, um, it\'s the cost that they the deadline moved" becomes '
     '"It was when the team, it\'s the cost that they the deadline moved.", never "The team moved the deadline '
     'because of the cost."; "这个嗯预算的话就是他们时间也是" becomes "这个预算的话他们时间也是", never '
