@@ -33,7 +33,7 @@ from anyverbatim.render import units
 from anyverbatim.text import fidelity
 from evals import edit_fidelity as ef
 from evals import edit_fidelity_plant as plant_mod
-from evals.edit_fidelity_items import Finding, Span, collapse, locate, merge, occurrences
+from evals.edit_fidelity_items import Finding, Span, collapse, finding, locate, merge, occurrences
 from evals.edit_fidelity_readers import (
     ADJUDICATE_SYSTEM,
     CHECK_SYSTEM,
@@ -594,6 +594,46 @@ def test_a_dropped_and_a_changed_view_of_one_span_make_one_item_and_both_familie
     assert item.kinds == {"C", "D"}
     (settled,) = merge([finding_at("J1", "changed", (4, 9), None), finding_at("J2", "attribution", (6, 9), None)])
     assert settled.settled == "C"
+
+
+SO_TEXTS = ("So we can add the cache later.", "We can add the cache later.")
+
+
+def test_a_finding_quoting_the_unchanged_clause_joins_the_item_of_the_dropped_word() -> None:
+    dropped = finding("J1", "en-01#0", "dropped", "drops the conclusion's So", ("So", ""), SO_TEXTS)
+    echo = finding(
+        "CP_O",
+        "en-01#0",
+        "dropped",
+        "drops So",
+        ("we can add the cache later", "We can add  the cache later"),
+        SO_TEXTS,
+    )
+    elsewhere = finding("J2", "en-02#0", "added", "adds later", ("", "later"), SO_TEXTS)
+    assert echo.unchanged
+    assert not dropped.unchanged
+
+    so, other = merge([echo, dropped, elsewhere])
+    assert so.findings == (dropped, echo)
+    assert so.spans == (dropped.verbatim,)
+    assert so.judged, "no item is raised by the claim pass alone"
+    assert other.findings == (elsewhere,)
+    assert not echo.touches(Span(side="edited", start=0, end=2))
+
+
+def test_a_finding_quoting_unchanged_words_on_a_pair_with_no_other_item_is_dropped() -> None:
+    echo = finding("CP_S", "en-01#0", "changed", "softens", ("the cache", "the cache"), SO_TEXTS)
+    assert merge([echo]) == []
+
+
+def test_an_unchanged_finding_joins_the_nearest_item() -> None:
+    texts = ("first part here, and a middle bit, then the end part", "first part here and a middle bit then end part")
+    near_start = finding("J1", "en-01#0", "dropped", "drops the comma", ("here,", ""), texts)
+    near_end = finding("J2", "en-01#0", "dropped", "drops the", ("the end", ""), texts)
+    echo = finding("CP_O", "en-01#0", "dropped", "drops then's the", ("then", "then"), texts)
+    first, last = merge([near_start, near_end, echo])
+    assert first.findings == (near_start,)
+    assert last.findings == (near_end, echo)
 
 
 # --- freeze ---------------------------------------------------------------------------------------------------

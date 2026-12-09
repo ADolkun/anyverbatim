@@ -3,8 +3,13 @@
 A quote is located by character offset in its own side's text after whitespace is collapsed in both; one found nowhere
 or more than once is an output error, so no finding is ever attached to a guessed place. Findings on one pair whose
 spans overlap on the same side are one item, whatever kinds they name: the adjudicators assign the kind.
+
+A finding whose two quotes are the same words marks no difference at its own span: a reader named a dropped word but
+quoted the clause around it, which both sides share. It joins the nearest item on its pair, so its reader still counts
+there, and is dropped when its pair has no other item.
 """
 
+import sys
 from collections import Counter
 from collections.abc import Iterable
 from typing import Literal
@@ -75,13 +80,14 @@ class Finding(_Frozen):
     why: str
     verbatim: Span | None
     edited: Span | None
+    unchanged: bool = False
 
     @property
     def spans(self) -> tuple[Span, ...]:
         return tuple(span for span in (self.verbatim, self.edited) if span is not None)
 
     def touches(self, span: Span) -> bool:
-        return any(own.overlaps(span) for own in self.spans)
+        return not self.unchanged and any(own.overlaps(span) for own in self.spans)
 
 
 def finding(
@@ -92,7 +98,12 @@ def finding(
     edited = locate(quotes[1], texts[1], "edited") if quotes[1].strip() else None
     if verbatim is None and edited is None:
         raise LLMOutputError("a difference quotes neither side")
-    return Finding(reader=reader, pair=pair, kind=kind, why=why, verbatim=verbatim, edited=edited)
+    unchanged = verbatim is not None and edited is not None and _words(quotes[0]) == _words(quotes[1])
+    return Finding(reader=reader, pair=pair, kind=kind, why=why, verbatim=verbatim, edited=edited, unchanged=unchanged)
+
+
+def _words(quote: str) -> str:
+    return collapse(quote).casefold()
 
 
 class Item(_Frozen):
@@ -110,7 +121,7 @@ class Item(_Frozen):
 
     @property
     def spans(self) -> tuple[Span, ...]:
-        return tuple(dict.fromkeys(span for f in self.findings for span in f.spans))
+        return tuple(dict.fromkeys(span for f in self.findings if not f.unchanged for span in f.spans))
 
     @property
     def settled(self) -> Kind | None:
@@ -134,13 +145,16 @@ class Item(_Frozen):
 
 
 def merge(findings: Iterable[Finding]) -> list[Item]:
-    """Group each pair's findings by overlapping spans on one side (transitively), across kinds and readers."""
+    """Group each pair's findings by overlapping spans on one side (transitively), across kinds and readers.
+
+    An unchanged finding takes no part in the grouping: it joins the group nearest its spans afterwards.
+    """
     by_pair: dict[str, list[Finding]] = {}
     for f in findings:
         by_pair.setdefault(f.pair, []).append(f)
     groups: list[tuple[str, list[Finding]]] = []
     for pair in sorted(by_pair):
-        members = sorted(by_pair[pair], key=_order)
+        members = sorted((f for f in by_pair[pair] if not f.unchanged), key=_order)
         parent = list(range(len(members)))
         for i, first in enumerate(members):
             for j in range(i + 1, len(members)):
@@ -149,11 +163,29 @@ def merge(findings: Iterable[Finding]) -> list[Item]:
         clusters: dict[int, list[Finding]] = {}
         for i, member in enumerate(members):
             clusters.setdefault(_root(parent, i), []).append(member)
-        groups.extend((pair, cluster) for cluster in clusters.values())
+        ordered = list(clusters.values())
+        for echo in sorted((f for f in by_pair[pair] if f.unchanged), key=_order):
+            if ordered:
+                min(ordered, key=lambda cluster: _gap(echo, cluster)).append(echo)
+        groups.extend((pair, sorted(cluster, key=_order)) for cluster in ordered)
     return [
         Item(id=f"i{number:04d}", pair=pair, findings=tuple(cluster))
         for number, (pair, cluster) in enumerate(groups, start=1)
     ]
+
+
+def _gap(echo: Finding, cluster: list[Finding]) -> int:
+    """Characters between `echo` and the nearest span of `cluster` on the same side; 0 when they overlap."""
+    return min(
+        (
+            max(0, max(a.start, b.start) - min(a.end, b.end))
+            for a in echo.spans
+            for f in cluster
+            for b in f.spans
+            if a.side == b.side
+        ),
+        default=sys.maxsize,
+    )
 
 
 def _root(parent: list[int], i: int) -> int:
