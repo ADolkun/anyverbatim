@@ -166,6 +166,14 @@ def test_fillers_default_to_remove_and_keep_is_honored(tmp_path: Path) -> None:
     assert load_options(_write(tmp_path, "")).text.fillers == "remove"
 
 
+def test_languages_default_to_mandarin_and_english_and_an_empty_list_allows_any(tmp_path: Path) -> None:
+    assert Options().asr.languages == ("zh", "en")
+    assert load_options(_write(tmp_path, "")).asr.languages == ("zh", "en")
+    assert load_options(_write(tmp_path, "[asr]\nlanguages = []\n")).asr.languages == ()
+    assert load_options(_write(tmp_path, '[asr]\nlanguages = ["es"]\n')).asr.languages == ("es",)
+    assert load_options(_write(tmp_path, ""), {"asr": {"languages": ()}}).asr.languages == ()
+
+
 @pytest.mark.parametrize("body", ['"chinese"', "true", '"Digits"'])
 def test_numerals_rejects_anything_but_digits_or_keep(tmp_path: Path, body: str) -> None:
     with pytest.raises(ConfigError, match=r"text\.numerals must be one of: digits, keep"):

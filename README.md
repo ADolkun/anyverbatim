@@ -30,9 +30,9 @@ There is no PyPI release yet, so the install comes from the repository. That ins
 
 | You want | Extras |
 |---|---|
-| YouTube and recordings with the default options: the default engine (`w-prod`, mlx-whisper large-v3) plus speaker diarization, which labels who speaks when | `whisper` and `asr` |
-| The default engine with diarization off (`--no-diarize` or `[diarize] mode = "off"`) | `whisper` |
-| The chunked Whisper engines `w-vad`, `w-vad-lid` and `w-runs-lid` (the default for recordings once `[asr] languages` is set) | `whisper` and `asr` |
+| YouTube and recordings with the default options: the default engines (mlx-whisper large-v3 as `w-prod` when the language is known, `w-runs-lid` when it is not) plus speaker diarization, which labels who speaks when | `whisper` and `asr` |
+| Diarization off (`--no-diarize` or `[diarize] mode = "off"`) together with a forced language (`--language`), `[asr] languages = []` or `--engine w-prod` | `whisper` |
+| The chunked Whisper engines `w-vad`, `w-vad-lid` and `w-runs-lid` (the default when the language is unknown) | `whisper` and `asr` |
 | The other engines (`q-base`, `q-ctx`, `f-aed`, `m-4bit`) | `asr` |
 
 To work on anyverbatim itself, use a checkout and run it through uv:
@@ -160,7 +160,7 @@ The stages run in this order:
 
 Every stage is stored under `.stages/` in the source's folder (the numerals stage only when it runs), keyed by what it read. A rerun with other options recomputes only the stages those options reach, an interrupted run resumes, and a source whose `context.json` is current is skipped. `--force` discards the stored stages and recomputes every one, including the paid LLM calls. The 16 kHz WAV is deleted once the transcript and the speaker turns are stored; the compressed audio of a video stays, and a rerun that needs the WAV again converts it locally, with no request to YouTube. That is how a video transcribed before YouTube was diarized by default gets its speakers on its next run; [docs/library.md](docs/library.md#breaking-changes) says what that rerun costs.
 
-**Engines and memory.** The default engine, `w-prod`, is mlx-whisper large-v3. ASR and diarization run in separate worker processes under a memory watch, so a runaway model cannot take down the Mac. The worker is killed if its physical footprint passes `memory_cap_gib` (default: half of physical memory) or if the system's available memory falls below 10%. The batch then stops with a fix for whichever one fired, and the next run resumes from the chunks already finished. On an 8 GiB Mac the default cap of 4 GiB may be too tight for `w-prod`; raise it (at most 90% of physical memory) in `~/.config/anyverbatim/config.toml`:
+**Engines and memory.** The default engines, `w-prod` when the language is known and `w-runs-lid` when it is not, run mlx-whisper large-v3. ASR and diarization run in separate worker processes under a memory watch, so a runaway model cannot take down the Mac. The worker is killed if its physical footprint passes `memory_cap_gib` (default: half of physical memory) or if the system's available memory falls below 10%. The batch then stops with a fix for whichever one fired, and the next run resumes from the chunks already finished. On an 8 GiB Mac the default cap of 4 GiB may be too tight for Whisper large-v3; raise it (at most 90% of physical memory) in `~/.config/anyverbatim/config.toml`:
 
 ```toml
 [asr]
@@ -185,9 +185,9 @@ Nothing is transcribed again and names are never sent to an LLM. Re-diarizing dr
 
 ## Languages
 
-`--language CODE` forces one spoken language for any source (`zh`, `en`, …). `[asr] languages = ["zh", "en"]` limits the languages a language-detecting engine may choose from, for recordings only.
+`--language CODE` forces one spoken language for any source (`zh`, `en`, …). `[asr] languages` limits the languages a language-detecting engine may choose from, for a source whose language is unknown; it defaults to `["zh", "en"]`.
 
-A recording whose languages you name gets per-stretch languages: with `[asr] languages` set (for mixed Mandarin and English, `languages = ["zh", "en"]`), the default engine for recordings is `w-runs-lid`, which detects each stretch's language among those and decodes it with that language. Each stretch is then normalized, punctuated and given digit numerals by its own language's rules. Without `[asr] languages` the default is `w-prod`, which decodes the whole file and detects one language for it, from the start of the file. YouTube always defaults to `w-prod`. `--engine ID` picks the engine for every source; the ids and the evidence are in [docs/recordings.md](docs/recordings.md#languages).
+One rule picks the engine: a source whose language is known, because you forced it or the YouTube video declares one, is decoded whole by `w-prod` in that language; a source whose language is unknown, which is every recording and a video that declares none, gets `w-runs-lid`, which detects each stretch's language among `[asr] languages` and decodes it with that language. Each stretch is then normalized, punctuated and given digit numerals by its own language's rules. A video declares no language when yt-dlp reports none for it. **A recording, or a video that declares no language, in another language needs `--language CODE` or `[asr] languages`** (for Spanish and English, `languages = ["es", "en"]`); otherwise it is decoded as Mandarin or English, and Whisper may translate it instead of transcribing it. `languages = []` allows any language and brings back `w-prod` for such a source, which decodes the whole file and detects one language for it, from the start of the file. `--engine ID` picks the engine for every source; the ids and the evidence are in [docs/recordings.md](docs/recordings.md#languages).
 
 ## Glossary
 
@@ -307,7 +307,7 @@ The stable surface is every name in `anyverbatim.__all__`, plus the modules `any
 
 `process` takes a YouTube video or a local audio or video file and returns a `Result`: the `document`, the exact `context.json` bytes (`json_bytes`), its `directory`, the `markdown_path` and `transcript_path`, the `video_path` when the video track was requested, and what was `reused`. It takes any object that satisfies `anyverbatim.LLMClient` as `llm=`. Without one it uses the configured LLM, ChatGPT by default, and raises `ConfigError` until `anyverbatim login` has run once; `process(url, Options(llm=LLMOptions(provider="none")))` runs without an LLM. The library never opens a browser unless you pass `interactive=True`.
 
-The default engine, `w-prod`, needs `anyverbatim[whisper]`, and the other engines and the diarizer need `anyverbatim[asr]`, so the default options, which diarize YouTube videos and recordings alike, need `anyverbatim[whisper,asr]`; `DiarizeOptions(mode="off")` needs only `anyverbatim[whisper]`. `anyverbatim.check_dependencies(options, source="youtube")` (or `"recording"`) raises `DependencyError` naming the missing extra, and `process` runs the same check before any request.
+`w-prod`, the default engine for a source whose language is known, needs `anyverbatim[whisper]`, and the other engines (`w-runs-lid`, the default when the language is unknown, among them) and the diarizer need `anyverbatim[asr]` as well, so the default options need `anyverbatim[whisper,asr]`. With `DiarizeOptions(mode="off")`, `anyverbatim[whisper]` is enough when a language is forced, `AsrOptions(languages=())` is set, or the engine is `w-prod`. `anyverbatim.check_dependencies(options, source="youtube")` (or `"recording"`) raises `DependencyError` naming the missing extra, and `process` runs the same check before any request.
 
 Also in the library, all described in [docs/library.md](docs/library.md): `expand` for playlist and channel ids, the opt-in `video.mp4` track, `quantity_tokens`, and the errors, each with a `fix` and a `stage`.
 

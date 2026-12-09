@@ -70,6 +70,16 @@ def test_orig_key_matching_the_language_wins() -> None:
     assert metadata.trim_info(info).auto_caption_lang == "zh-orig"
 
 
+@pytest.mark.parametrize("declared", [{}, {"language": None}, {"language": ""}])
+def test_a_video_that_declares_no_language_has_none(declared: dict[str, object]) -> None:
+    info = {key: value for key, value in info_dict(**declared).items() if declared or key != "language"}
+    assert metadata.trim_info(info).language is None
+
+
+def test_a_declared_language_is_kept_as_given() -> None:
+    assert metadata.trim_info(info_dict(language="en-US")).language == "en-US"
+
+
 def test_missing_fields_become_empty_values() -> None:
     meta = metadata.trim_info({"id": VIDEO_ID, "chapters": None, "subtitles": None, "automatic_captions": None})
     assert (meta.title, meta.channel, meta.description) == ("", "", "")

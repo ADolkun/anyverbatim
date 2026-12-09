@@ -111,7 +111,7 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 
 ### Dependencies
 
-`check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer unless `DiarizeOptions.mode` is `"off"` and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, the default, and `asr` for the other engines and the diarizer. So the default options need both extras, `anyverbatim[whisper,asr]`, for YouTube and recordings alike, and `DiarizeOptions(mode="off")` with the default engine needs only `anyverbatim[whisper]`. YouTube in captions mode needs the diarizer's extra too, since a video without a manual track falls back to ASR. A recording with `AsrOptions.languages` set defaults to `w-runs-lid`, which needs both extras. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
+`check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer unless `DiarizeOptions.mode` is `"off"` and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, and `asr` for the other engines (`w-runs-lid` needs both) and the diarizer. A source whose language is known (`AsrOptions.language`, or a YouTube video's declared language) defaults to `w-prod`, and one whose language is unknown to `w-runs-lid` unless `AsrOptions.languages` is empty. A recording's language is known only when forced, and a video's declaration is known only once its metadata is fetched, so for YouTube both engines are checked unless a language is forced. So the default options need both extras, `anyverbatim[whisper,asr]`, for YouTube and recordings alike, and `DiarizeOptions(mode="off")` needs only `anyverbatim[whisper]` together with a forced language, `AsrOptions(languages=())` or `AsrOptions(engine="w-prod")`. YouTube in captions mode needs the diarizer's extra too, since a video without a manual track falls back to ASR. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
 
 ### Diarization
 
@@ -125,6 +125,43 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 - The contract version is independent of the package version: it is 2.0 now, and later optional fields become 2.x. See the README's [contract section](../README.md#contract-20).
 
 ## Breaking changes
+
+### Next release: Mandarin and English by default when a source's language is unknown
+
+`AsrOptions.languages` now defaults to `("zh", "en")`, not `()`, and one rule picks the engine for every source when `AsrOptions.engine` is `None`:
+
+1. A source whose language is known uses `w-prod` in that language. It is known when `AsrOptions.language` (`--language`) forces it, or when a YouTube video declares one.
+2. A source whose language is unknown, which is every recording and a YouTube video that declares none, uses `w-runs-lid`. It detects each stretch's language within `AsrOptions.languages` and decodes it with that language, and the text stages read each stretch by its own language.
+3. With `AsrOptions.languages` empty, such a source uses `w-prod` instead, with one detection among all languages from its first 30 seconds, as before.
+
+Before, every source used `w-prod` unless a recording had `languages` set. With that single detection, a source could come out in a language nobody spoke, and a Mandarin and English conversation was decoded wholly in the language of its opening. In the [default-language evaluation](../evals/results/language-2026-12-09.md), `w-prod` put 2 of 18 public meetings and conversations in the wrong language (an English meeting as Norwegian Nynorsk, a mostly Mandarin conversation as English) and `w-runs-lid` none. `w-runs-lid` was better on English meetings and mixed conversations, and within 0.3 points of `w-prod` on Mandarin meetings and 0.1 points on YouTube videos that declare no language.
+
+- **YouTube.** A video declares no language when yt-dlp reports none (`VideoMetadata.language is None`): the video has no audio-track language and no original-language automatic captions. Such a video now runs `w-runs-lid` within `AsrOptions.languages`; `source.language` stays `None`, and `transcript.languages` lists the languages decoded. A video that declares a language, and any video run with a forced language, keeps `w-prod` and every key it had. A manual caption track is still used as before, and the ASR fallback of captions mode follows the rule. A document is reused by the language the video declared when it was made, so a language yt-dlp reports later does not redo it; it only steers the next decode.
+- **Recordings with a forced language.** A recording run with `AsrOptions.language` while `AsrOptions.languages` was set used `w-runs-lid`, one run over the speech. It now uses `w-prod`, the whole file in that language, the path YouTube already took for a known language.
+- **Other languages.** A recording, or a video that declares no language, in a language other than Mandarin or English needs `AsrOptions(language=...)` (`--language CODE`) or its languages in `AsrOptions.languages` (`[asr] languages`). Otherwise each stretch is decoded as Mandarin or English, and Whisper may translate the speech instead of transcribing it. Nothing warns about it.
+- **Validation.** YouTube used to ignore `AsrOptions.languages`. It is now checked for YouTube too, so a code the engine does not know, such as `("xx",)`, raises `ConfigError` before any request.
+- **Dependencies.** `w-runs-lid` needs the `asr` extra. A recording with diarization off now needs `anyverbatim[whisper,asr]`, and so does YouTube with diarization off, since any video may declare no language and `check_dependencies` runs before its metadata is fetched. A forced language, `AsrOptions(languages=())` or `AsrOptions(engine="w-prod")` needs only `anyverbatim[whisper]` with diarization off. `check_dependencies` and `process` raise `DependencyError` before any work or request.
+- **Speed.** `w-runs-lid` took about 1.2 times `w-prod`'s decode time on the evaluation meetings, plus voice-activity detection, and about 1.27 times on the YouTube evaluation videos.
+- **The way back.** `AsrOptions(languages=())`, `[asr] languages = []` or `load_options(overrides={"asr": {"languages": ()}})` gives `w-prod` again for a source whose language is unknown, with the run key and ASR key it had before, for recordings and YouTube alike. An explicit engine (`AsrOptions(engine=...)`, `[asr] engine`, `--engine`) still wins for every source.
+
+An existing document whose engine or allowed set changed is not current any more, since both are part of the settings a finished document depends on. Its next `run` or `process` does this:
+
+| Existing document | Next `run` or `process` that selects it |
+|---|---|
+| Recording made with neither `languages` nor `engine` set and no forced language | Decoded again with `w-runs-lid`, which needs the source file passed again, or the memo selected with `memos:ID` or `memos:all`. The diarization is reused. Normalization runs again, and punctuation, correction and number verification ask the LLM again for the batches whose text changed, which after a new decode is most of them. Speaker names are dropped with a warning, since the words changed. |
+| Recording made with a forced language while `languages` was set | Decoded again with `w-prod` in that language; otherwise as above. |
+| Recording made with a forced language and no `languages` | Unchanged. |
+| YouTube video that declares no language, made with no `engine` | Decoded again with `w-runs-lid`. The WAV is remade from the kept audio with no request to YouTube, or the audio is downloaded again if it was deleted. The diarization is reused. The text stages run again, now per stretch, and speaker names are dropped with a warning. During a YouTube cooldown it is refused, as after the fillers change; pass `--ignore-cooldown` to `run`. |
+| YouTube video that declares no language, made in captions mode from a manual track | Rebuilt from its stored stages, since its run key now names `w-runs-lid` and the allowed set, the engine its ASR fallback would use. No decode, no LLM call and no request; `created_at` changes. During a YouTube cooldown it is refused like the row above. |
+| YouTube video that declares a language, or made with a forced language | Unchanged. |
+| Recording made with a detecting engine set (`w-vad-lid`, `w-runs-lid`), `languages` set and no forced language | Unchanged. |
+| Recording made with a detecting engine set and no `languages`, or a YouTube video that declares no language made with a detecting engine set | Decoded again, with detection now limited to `AsrOptions.languages`. |
+| Recording made with a detecting engine set, a forced language and `languages` set | Decoded again, since a forced language no longer sends the allowed set to the engine. The forced language already decided every chunk, so the text should come out the same. |
+| Recording made with `languages` set and no forced language | Unchanged. |
+| Any source made with a non-detecting engine set (`w-prod`, `w-vad`, `q-*`, `f-aed`, `m-4bit`) | Unchanged. |
+| YouTube video that declares a language, made in captions mode from a manual track | Unchanged. |
+
+`memos:new` never selects a finished memo, so a scheduled job leaves these documents alone. If a document's `transcript.languages` in `context.json` (also shown in the `context.md` header of a recording) names a language nobody spoke, it was decoded in the wrong language: run it again. With `languages = []` set, every one of these documents stays current and nothing is redone.
 
 ### Next release: YouTube videos are diarized by default
 

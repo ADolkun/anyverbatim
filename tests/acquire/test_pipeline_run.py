@@ -56,6 +56,7 @@ from anyverbatim.store import input_hash
 from anyverbatim.ytdlp.types import Signal, YtDlpRunner
 
 PUBLIC = "pubVideo001"
+UNDECLARED = "undVideo001"
 MEMBERS = "memVideo001"
 NOW = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -113,8 +114,10 @@ def whole_file_rows(request: WorkerRequest) -> list[ChunkHypothesis]:
     ]
 
 
-def chunked_rows(request: WorkerRequest) -> list[ChunkHypothesis]:
-    texts = ("Markets rose today.", "Then they fell sharply.")
+ENGLISH_CHUNKS = (("Markets rose today.", "en"), ("Then they fell sharply.", "en"))
+
+
+def chunked_rows(request: WorkerRequest, chunks: Sequence[tuple[str, str]]) -> list[ChunkHypothesis]:
     return [
         ChunkHypothesis(
             hypothesis=request.engine.spec.id,
@@ -123,9 +126,9 @@ def chunked_rows(request: WorkerRequest) -> list[ChunkHypothesis]:
             start=5.0 + 55.0 * index,
             end=9.0 + 55.0 * index,
             text=text,
-            language="en",
+            language=language,
         )
-        for index, text in enumerate(texts)
+        for index, (text, language) in enumerate(chunks)
     ]
 
 
@@ -141,6 +144,8 @@ class FakeWorker:
     fail_from_call: int = 1
     # A line appended to the hypotheses of the named file, to stand in for a corrupt row.
     garbage: dict[str, str] = field(default_factory=dict[str, str])
+    # The text and language of each row a chunked engine decodes.
+    chunks: Sequence[tuple[str, str]] = ENGLISH_CHUNKS
 
     def __call__(self, request: WorkerRequest, *, python: str | None = None) -> WorkerResult:
         self.calls.append(request)
@@ -150,7 +155,8 @@ class FakeWorker:
         if self.error is not None and len(self.calls) >= self.fail_from_call:
             raise self.error
         out.mkdir(parents=True, exist_ok=True)
-        rows = whole_file_rows(request) if request.engine.spec.max_chunk_s is None else chunked_rows(request)
+        chunked = request.engine.spec.max_chunk_s is not None
+        rows = chunked_rows(request, self.chunks) if chunked else whole_file_rows(request)
         lines = [row.model_dump_json() for row in rows]
         if request.files[0].id in self.garbage:
             lines.append(self.garbage[request.files[0].id])
@@ -266,6 +272,97 @@ def test_end_to_end_writes_a_valid_document_and_markdown(session_kit: SessionKit
     assert results[0].document == doc
     assert results[0].markdown == vdir / "context.md"
     assert len(yt.labels("metadata")) == 1
+
+
+def undeclared_yt(kit: SessionKit) -> FakeYtDlp:
+    yt = kit.yt()
+    yt.language[UNDECLARED] = None
+    return yt
+
+
+def test_a_video_that_declares_no_language_is_decoded_per_stretch_within_zh_and_en(
+    session_kit: SessionKit, worker: FakeWorker
+) -> None:
+    worker.chunks = (("Markets rose today.", "en"), ("我們開會了 三個人都在", "zh"))
+    yt = undeclared_yt(session_kit)
+    report, results, _ = run(session_kit, yt, [UNDECLARED, PUBLIC])
+
+    assert report.exit_code == 0
+    undeclared, declared = worker.calls
+    assert undeclared.engine.spec.id == "w-runs-lid"
+    assert (undeclared.files[0].language, undeclared.files[0].languages) == (None, ("zh", "en"))
+    assert declared.engine.spec.id == "w-prod"
+    assert (declared.files[0].language, declared.files[0].languages) == ("en", ())
+
+    doc = load_document(session_kit.out / UNDECLARED / "context.json")
+    assert youtube(doc).language is None, "the video declared none"
+    assert doc.transcript.runs[0].engine == "w-runs-lid"
+    assert set(doc.transcript.languages) == {"en", "zh"}
+    assert [s.text for s in doc.segments][1] == "我们开会了 3个人都在", "the Mandarin stretch gets Mandarin rules"
+    assert results[0].document == doc
+
+
+def test_a_video_without_a_declared_language_made_with_any_language_is_decoded_again_from_its_kept_audio(
+    session_kit: SessionKit, worker: FakeWorker
+) -> None:
+    yt = undeclared_yt(session_kit)
+    any_language = config.load_options(overrides={"asr": {"languages": ()}})
+    run(session_kit, yt, [UNDECLARED], options=any_language)
+    _, _, events = run(session_kit, yt, [UNDECLARED], options=any_language)
+    assert [e.stage for e in events] == ["skip"]
+    assert [call.engine.spec.id for call in worker.calls] == ["w-prod"]
+    assert worker.calls[0].files[0].language is None
+
+    audio_calls = len(yt.labels("audio"))
+    report, _, events = run(session_kit, yt, [UNDECLARED])
+    assert report.exit_code == 0
+    assert "asr" in [e.stage for e in events]
+    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "w-runs-lid"]
+    assert worker.seen_wav[-1], "the WAV is remade from the kept audio"
+    assert len(yt.labels("audio")) == audio_calls, "no audio download"
+
+
+def declare_later(kit: SessionKit, yt: FakeYtDlp, language: str) -> None:
+    """Stand in for a re-extraction (as `--video` makes) after which yt-dlp reports a language it did not before."""
+    yt.language[UNDECLARED] = language
+    path = info_path(kit.out / UNDECLARED)
+    info = json.loads(path.read_text(encoding="utf-8"))
+    info["language"] = language
+    path.write_text(json.dumps(info), encoding="utf-8")
+
+
+def test_a_language_yt_dlp_reports_later_does_not_redo_a_document_made_under_the_same_settings(
+    session_kit: SessionKit, worker: FakeWorker
+) -> None:
+    yt = undeclared_yt(session_kit)
+    _, first, _ = run(session_kit, yt, [UNDECLARED])
+    declare_later(session_kit, yt, "zh")
+    calls = len(yt.calls)
+
+    _, again, events = run(session_kit, yt, [UNDECLARED])
+    assert [e.stage for e in events] == ["skip"]
+    assert again[0].document == first[0].document
+    assert [call.engine.spec.id for call in worker.calls] == ["w-runs-lid"]
+    assert len(yt.calls) == calls
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ({}, {"language": "zh"}),
+        ({"language": "zh"}, {}),
+        ({}, {"languages": ("es",)}),
+        ({"languages": ()}, {}),
+    ],
+)
+def test_a_changed_language_setting_redoes_a_video_that_declares_no_language(
+    session_kit: SessionKit, worker: FakeWorker, before: dict[str, object], after: dict[str, object]
+) -> None:
+    yt = undeclared_yt(session_kit)
+    run(session_kit, yt, [UNDECLARED], options=config.load_options(overrides={"asr": before}))
+    _, _, events = run(session_kit, yt, [UNDECLARED], options=config.load_options(overrides={"asr": after}))
+    assert "skip" not in [e.stage for e in events]
+    assert len(worker.calls) == 2, "the engine or its allowed set changed, so the audio is decoded again"
 
 
 def test_process_returns_the_document(session_kit: SessionKit, worker: FakeWorker) -> None:
@@ -604,15 +701,15 @@ def test_the_undiarized_run_key_is_the_one_made_before_the_creator_note_existed(
             "versions": dict[str, JsonValue](versions),
             "source": default.source,
             "captions": True,
-            "engine": pipeline._engine_key(default.definition),
+            "engine": pipeline._engine_key(default.known),
             "second_opinion": None,
             "text": pipeline._plain({k: v for k, v in asdict(default.text).items() if k != "glossary"}),
             "llm": None,
         },
     )
-    assert default.run_key() == before
-    assert settings_for(session_kit, note_options(on=False)).run_key() == before
-    assert settings_for(session_kit, note_options(on=True)).run_key() != before
+    assert default.run_key("en") == before
+    assert settings_for(session_kit, note_options(on=False)).run_key("en") == before
+    assert settings_for(session_kit, note_options(on=True)).run_key("en") != before
 
 
 def video_options(*, on: bool) -> config.Options:
@@ -792,11 +889,13 @@ def test_a_cooldown_still_refuses_a_current_document_whose_video_is_missing(
     assert len(yt.calls) == calls
 
 
-def test_the_video_option_is_not_part_of_the_run_key(session_kit: SessionKit, worker: FakeWorker) -> None:
-    assert (
-        settings_for(session_kit, video_options(on=True)).run_key()
-        == settings_for(session_kit, config.load_options()).run_key()
-    )
+@pytest.mark.parametrize("language", ["en", None])
+def test_the_video_option_is_not_part_of_the_run_key(
+    session_kit: SessionKit, worker: FakeWorker, language: str | None
+) -> None:
+    assert settings_for(session_kit, video_options(on=True)).run_key(language) == settings_for(
+        session_kit, config.load_options()
+    ).run_key(language)
 
 
 def test_a_held_lock_raises_busy_without_touching_the_network(session_kit: SessionKit, worker: FakeWorker) -> None:
@@ -974,13 +1073,22 @@ def test_process_returns_a_finished_document_despite_a_stop_on_a_successful_call
     assert cooldown.signal is Signal.BOT_CHECK
 
 
+def test_an_unknown_allowed_language_fails_before_any_request(session_kit: SessionKit, worker: FakeWorker) -> None:
+    yt = session_kit.yt()
+    with pytest.raises(ConfigError, match=r"asr\.languages = \['xx'\]"):
+        run(session_kit, yt, options=config.load_options(overrides={"asr": {"languages": ("xx",)}}))
+    assert (yt.calls, worker.calls) == ([], [])
+
+
 def test_a_missing_engine_extra_fails_before_any_request(
     session_kit: SessionKit, worker: FakeWorker, monkeypatch: pytest.MonkeyPatch, engine_installed: list[str]
 ) -> None:
     monkeypatch.setattr(registry, "find_spec", not_installed)
     yt = session_kit.yt()
-    with pytest.raises(DependencyError, match=r"anyverbatim\[whisper\]"):
+    with pytest.raises(DependencyError, match=r"anyverbatim\[whisper,asr\]"):
         run(session_kit, yt)
+    with pytest.raises(DependencyError, match=r"anyverbatim\[whisper\]"):
+        run(session_kit, yt, options=config.load_options(overrides={"asr": {"languages": ()}}))
     with pytest.raises(DependencyError, match=r"anyverbatim\[asr\]"):
         run(session_kit, yt, options=engine_options("q-base"))
     with pytest.raises(DependencyError, match=r"anyverbatim\[whisper,asr\]"):
@@ -993,7 +1101,7 @@ def test_the_dependency_check_asks_for_the_adapter_modules(
     session_kit: SessionKit, worker: FakeWorker, engine_installed: list[str]
 ) -> None:
     run(session_kit, session_kit.yt())
-    assert engine_installed == ["mlx_whisper"]
+    assert engine_installed == ["mlx_whisper", "mlx_audio", "mlx_whisper"], "w-runs-lid and w-prod, for any video"
 
 
 def test_a_context_from_another_engine_is_transcribed_again(session_kit: SessionKit, worker: FakeWorker) -> None:
