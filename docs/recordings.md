@@ -259,13 +259,14 @@ The default engine follows one rule for every source:
 
 A YouTube video declares no language when yt-dlp reports none for it: the video has no audio-track language and no original-language automatic captions. Nothing else, such as the title, the channel or the caption tracks, is consulted. `source.language` in `context.json` stays empty for it.
 
-**Sources transcribed before this default.** These are not current any more, and the next `run` that selects one decodes it again:
+**Sources transcribed before this default.** These are not current any more, and the next `run` that selects one makes it again:
 
 - a recording transcribed with neither `[asr] languages` nor `[asr] engine` set, again with `w-runs-lid`;
 - a recording transcribed with `--language` while `[asr] languages` was set, again with `w-prod` in that language;
-- a YouTube video that declares no language, transcribed with no `[asr] engine` set, again with `w-runs-lid`.
+- a YouTube video that declares no language, transcribed with no `[asr] engine` set, again with `w-runs-lid`;
+- a YouTube video that declares no language, made in captions mode from a manual track, which is rebuilt from its stored stages with no decode and no LLM call, because its key names the engine its ASR fallback would use.
 
-Pass the recording's file again, or select the memo with `memos:ID` or `memos:all` (`memos:new` never selects it). A video's WAV is remade from its kept audio with no request to YouTube, or the audio is downloaded again if it was deleted. The diarization is kept, the LLM is asked again for the batches whose text changed, which after a new decode is most of them, and speaker names are dropped with a warning, since the words changed. A video that declares a language, and any source made with `--language` and no `[asr] languages`, stays current. If a document's `transcript.languages`, shown in the `context.md` header, names a language nobody spoke, it was decoded in the wrong language: run it again. `[asr] languages = []` keeps every one of these documents current with no work.
+Pass the recording's file again, or select the memo with `memos:ID` or `memos:all` (`memos:new` never selects it). A video's WAV is remade from its kept audio with no request to YouTube, or the audio is downloaded again if it was deleted. The diarization is kept, the LLM is asked again for the batches whose text changed, which after a new decode is most of them, and speaker names are dropped with a warning, since the words changed. A video that declares a language, and any source made with `--language` and no `[asr] languages`, stays current, and a language yt-dlp reports for a video later does not redo its document. If a document's `transcript.languages` in `context.json` (also shown in the `context.md` header of a recording) names a language nobody spoke, it was decoded in the wrong language: run it again. `[asr] languages = []` keeps every one of these documents current with no work.
 
 | Engine | What it is | Needs |
 |---|---|---|
