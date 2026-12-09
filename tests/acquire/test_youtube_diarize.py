@@ -341,3 +341,18 @@ def test_a_missing_diarizer_library_fails_before_any_request_and_names_the_way_o
     assert yt.calls == []
     run(session_kit, yt, options(diarize={"mode": "off"}))
     assert len(worker.calls) == 1
+
+
+def test_a_video_without_a_declared_language_is_decoded_again_under_the_default_and_keeps_its_diarization(
+    session_kit: SessionKit, worker: Worker, diarizer: Diarizer
+) -> None:
+    yt = session_kit.yt()
+    yt.language[VIDEO] = None
+    run(session_kit, yt, options(asr={"languages": ()}))
+    assert [call.engine.spec.id for call in worker.calls] == ["w-prod"]
+
+    report, _, events = run(session_kit, yt)
+    assert report.exit_code == 0
+    assert "asr" in [event.stage for event in events]
+    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "w-runs-lid"]
+    assert len(diarizer.calls) == 1, "diarization is keyed by the diarizer and the source alone"

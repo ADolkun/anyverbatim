@@ -50,7 +50,8 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
   # The one required check, so jobs can be added or renamed without touching the branch ruleset. A skipped job
-  # (dependency review on a push) passes; a failed or cancelled one does not.
+  # (dependency review on a push) passes; any other result fails, including `abandoned`, which a job gets when no
+  # runner ever picks it up.
   gate:
     name: CI gate
     if: ${{ !cancelled() }}
@@ -63,4 +64,6 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
+          for result in $RESULTS; do
+            case "$result" in success | skipped) ;; *) exit 1 ;; esac
+          done

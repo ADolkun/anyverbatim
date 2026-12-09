@@ -681,8 +681,8 @@ def _reads(text: str) -> bool:
 def _speakers(segments: Sequence[Segment], names: Mapping[str, str]) -> tuple[Speaker, ...]:
     """List the final segments' speakers in id order; one whose text a later stage removed simply drops out.
 
-    Ids number the ASR words' voices by first appearance, but the segments can hear them in another order: a voice
-    whose first word is a lone punctuation mark joins the previous speaker's sentence, and a text stage can empty one.
+    Ids number the ASR words' voices by first appearance, but the segments can hear a voice later: its first word may
+    be a lone punctuation mark that joins the previous speaker's sentence, or a text stage may empty its first stretch.
     """
     talk = attribution.speech_seconds((s.start, s.end, s.speaker) for s in segments)
     found = (Speaker(id=speaker, name=names.get(speaker), speech_s=seconds) for speaker, seconds in talk.items())

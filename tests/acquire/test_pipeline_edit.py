@@ -199,7 +199,10 @@ def run_cli(kit: SessionKit, yt: FakeYtDlp, monkeypatch: pytest.MonkeyPatch, *ar
     return CliRunner().invoke(main, command)
 
 
-def test_the_option_never_reaches_the_run_key_or_the_stage_versions(session_kit: SessionKit) -> None:
+@pytest.mark.parametrize("language", [None, "en"])
+def test_the_option_never_reaches_the_run_key_or_the_stage_versions(
+    session_kit: SessionKit, language: str | None
+) -> None:
     def key(*, on: bool) -> str:
         settings = pipeline._settings(
             options(edited_on=on),
@@ -211,7 +214,7 @@ def test_the_option_never_reaches_the_run_key_or_the_stage_versions(session_kit:
             emit=lambda _e: None,
             clock=lambda: NOW,
         )
-        return settings.run_key()
+        return settings.run_key(language)
 
     assert key(on=True) == key(on=False)
     assert "edit" not in pipeline.stage_versions()

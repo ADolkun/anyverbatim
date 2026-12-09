@@ -29,6 +29,9 @@ _UNAUTHORIZED = 401
 _RATE_LIMITED = 429
 _SERVER_ERROR = 500
 _TRANSIENT_CODES = frozenset({"server_is_overloaded", "server_error"})
+# A plan limit can arrive mid-stream or as a failed response, not only as HTTP 429, under codes such as
+# `usage_limit_reached` and `subscription_sharing_usage_limit_exceeded`.
+_USAGE_LIMIT = "usage_limit"
 
 
 class ChatGPTClient:
@@ -200,7 +203,7 @@ class ChatGPTClient:
                 details = as_object(event.get("error"))
                 code = safe_code(event.get("code")) or safe_code(details.get("code")) or safe_code(details.get("type"))
                 raise LLMUnavailableError(
-                    f"{self.id}: the stream reported an error ({code or 'no code'}); usage unknown",
+                    f"{self.id}: {_stream_problem(code, 'the stream reported an error')}; usage unknown",
                     code=code,
                     transient=code in _TRANSIENT_CODES,
                 )
@@ -290,7 +293,7 @@ class ChatGPTClient:
         code = safe_code(as_object(body.get("error")).get("code"))
         usage = _usage(body)
         return LLMUnavailableError(
-            f"{self.id}: the response failed ({code or 'no code'})",
+            f"{self.id}: {_stream_problem(code, 'the response failed')}",
             responded=usage is not None,
             usage=usage,
             code=code,
@@ -343,3 +346,9 @@ def _http_request(body: bytes, token: str) -> urllib.request.Request:
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "text/event-stream"},
         method="POST",
     )
+
+
+def _stream_problem(code: str | None, problem: str) -> str:
+    if code is not None and _USAGE_LIMIT in code:
+        return f"plan usage limit reached ({code}); wait, then retry"
+    return f"{problem} ({code or 'no code'})"
