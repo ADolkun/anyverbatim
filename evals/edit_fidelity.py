@@ -59,6 +59,7 @@ from evals.edit_fidelity_report import (
     CLAIM_READER,
     INSTRUMENTS,
     JUDGE_MODEL,
+    OWNER_CAP,
     Compare,
     DevChecks,
     Extras,
@@ -69,6 +70,7 @@ from evals.edit_fidelity_report import (
     Read,
     Stop,
     answer_of,
+    apply_owner_cap,
     bounds,
     cache_path,
     case,
@@ -81,6 +83,7 @@ from evals.edit_fidelity_report import (
     load_claims,
     load_picture,
     load_plants,
+    past_cap,
     render,
     require_decidable,
     rule_inputs,
@@ -495,7 +498,7 @@ def _labels(store: Layout, effort: str, seed: int) -> list[Label]:
 @_seed
 @click.option("--read", "read_only", is_flag=True, help="The owner's read, which comes first.")
 def label_command(effort: str, seed: int, *, read_only: bool) -> None:
-    """Run the owner's step on test: the read, then tie-broken items while they can still change the decision."""
+    """Run the owner's step on test: the read, then at most five tie-broken items that can change the decision."""
     store = layout()
     index = load_index(store)
     if read_only:
@@ -514,6 +517,13 @@ def label_command(effort: str, seed: int, *, read_only: bool) -> None:
         high, low = bounds(picture, read=read.hand_over)
         if high.outcome == low.outcome:
             click.echo("the remaining tie-broken items cannot change the decision; labelling is done")
+            return
+        counted = past_cap(picture, read=read.hand_over)
+        if counted:
+            click.echo(
+                f"{OWNER_CAP} items answered, the cap; the other {len(counted)} that could still change the decision "
+                "count as errors, as unsure does; labelling is done"
+            )
             return
         verdict = label_order(picture, read=read.hand_over)[0]
         answers = [
@@ -628,6 +638,9 @@ def decide_command(split: Split, effort: str, seed: int, compare: str | None, da
     read = Read.model_validate_json(store.read(effort).read_text(encoding="utf-8"))
     picture = load_picture(store, index, "test", effort, seed)
     require_decidable(picture, read=read.hand_over)
+    capped = apply_owner_cap(picture, read=read.hand_over)
+    if capped:
+        click.echo(f"{capped} tie-broken items past the owner cap count as errors", err=True)
     evaluation = evaluate(rule_inputs(picture, read=read.hand_over))
     rounds: list[tuple[int, Evaluation]] = []
     for folder in sorted(store.split_dir("test", effort).glob("round-*")):

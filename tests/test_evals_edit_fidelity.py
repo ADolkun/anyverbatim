@@ -5,7 +5,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -33,13 +33,15 @@ from anyverbatim.render import units
 from anyverbatim.text import fidelity
 from evals import edit_fidelity as ef
 from evals import edit_fidelity_plant as plant_mod
-from evals.edit_fidelity_items import Finding, Span, collapse, finding, locate, merge, occurrences
+from evals import edit_fidelity_report as report_mod
+from evals.edit_fidelity_items import Finding, Item, Span, collapse, finding, locate, merge, occurrences
 from evals.edit_fidelity_readers import (
     ADJUDICATE_SYSTEM,
     CHECK_SYSTEM,
     EXTRACT_SYSTEM,
     JUDGE_SYSTEM,
     TIEBREAK_SYSTEM,
+    Answer,
     ProviderStopError,
     batches,
     with_retries,
@@ -48,11 +50,14 @@ from evals.edit_fidelity_report import (
     Compare,
     Label,
     Picture,
+    Verdict,
+    apply_owner_cap,
     client_id,
     confusion,
     hours,
     is_real,
     load_picture,
+    past_cap,
     recall_table,
     rule_inputs,
     usage,
@@ -1564,6 +1569,70 @@ def test_unsure_counts_as_an_error(store: Layout, models: Models) -> None:
     ok("label", "--read", input_text="y\n0\n")
     ok("label", input_text="u\n")
     assert json.loads(ok("decide", "--split", "test").stdout)["outcome"] == "opt-in"
+
+
+def _tiebroken(shown: Picture, count: int, labelled: int, owner: str = "not_error") -> list[Verdict]:
+    """Add `count` real items the adjudicators split on and T dismissed, the owner answering the first `labelled`."""
+    key = shown.real[0].key
+    split = (Answer(verdict="not_error", reason="r"), Answer(verdict="error", kind="C", reason="r"))
+    added: list[Verdict] = []
+    for n in range(count):
+        found = finding_at("J2", "changed", (n, n + 1), None).model_copy(update={"pair": key})
+        item = Item(id=f"i9{n:03d}", pair=key, findings=(found,))
+        label = Label.model_validate({"item": item.id, "answer": owner, "kind": "C"}) if n < labelled else None
+        final: Kind | None = "C" if label is not None and label.answer == "error" else None
+        added.append(Verdict(item, "tiebroken", final, split, Answer(verdict="not_error", reason="r"), label))
+    shown.items = [*(shown.items or ()), *(v.item for v in added)]
+    shown.verdicts |= {v.item.id: v for v in added}
+    return added
+
+
+def _all_dismissed(models: Models) -> None:
+    models.opus.adjudicate = answer("not_error")
+    models.sol_max.adjudicate = answer("not_error")
+
+
+def test_past_the_owner_cap_every_open_item_counts_as_an_error(store: Layout, models: Models) -> None:
+    _all_dismissed(models)
+    through_adjudication()
+    shown = picture()
+    assert evaluate(rule_inputs(shown, read=True)).outcome == "inconclusive"
+    added = _tiebroken(shown, 7, labelled=4)
+    assert past_cap(shown, read=True) == [], "below the cap the owner is still asked"
+
+    fifth = replace(added[4], label=Label(item=added[4].item.id, answer="not_error"))
+    shown.verdicts[fifth.item.id] = fifth
+    assert [v.item.id for v in past_cap(shown, read=True)] == [v.item.id for v in added[5:]]
+    assert apply_owner_cap(shown, read=True) == 2
+    assert evaluate(rule_inputs(shown, read=True)).outcome == "opt-in"
+    assert past_cap(shown, read=True) == [], "counted items are no longer open"
+
+
+def test_the_owner_is_asked_about_none_when_the_decision_is_clear(store: Layout, models: Models) -> None:
+    _all_dismissed(models)
+    through_adjudication()
+    ok("label", "--read", input_text="y\n0\n")
+    assert "cannot change the decision" in ok("label").output
+    assert not (store.round("test", "medium", SEED) / "label-item.md").exists()
+    shown = picture()
+    _tiebroken(shown, 7, labelled=5, owner="error")
+    assert evaluate(rule_inputs(shown, read=True)).outcome == "opt-in", "the five errors decide it"
+    assert past_cap(shown, read=True) == []
+
+
+def test_decide_counts_the_items_past_the_cap_and_says_how_many(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(report_mod, "OWNER_CAP", 0)
+    through_adjudication()
+    ok("label", "--read", input_text="y\n0\n")
+    labelled = ok("label")
+    assert "count as errors, as unsure does" in labelled.output
+    assert not (store.round("test", "medium", SEED) / "label-item.md").exists()
+    assert json.loads(ok("decide", "--split", "test", "--date", "2030-01-02").stdout)["outcome"] == "opt-in"
+    text = (ef.RESULTS_DIR / "edit-2030-01-02.md").read_text(encoding="utf-8")
+    assert "- tie-broken items counted as errors past the cap of 0 owner items: 1" in text
+    assert "- tie-broken items that kept T's answer: 0" in text
 
 
 def test_after_a_no_on_the_read_no_item_is_asked(store: Layout, models: Models) -> None:

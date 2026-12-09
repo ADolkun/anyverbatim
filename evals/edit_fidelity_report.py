@@ -11,7 +11,7 @@ import random
 import statistics
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -89,6 +89,8 @@ CLAIM_READER: dict[Family, Reader] = {"opus": "CP_O", "sol": "CP_S"}
 ADJUDICATOR: dict[Family, Instrument] = {"opus": "A_O", "sol": "A_S"}
 DIRECT_REASON = "the edited paragraph does not say what the verbatim paragraph says here"
 NOT_LISTED = "read the same pair and did not list it."
+# The most tie-broken items the owner is asked about (PLAN §3.2, 9, amended 2026-12-09).
+OWNER_CAP = 5
 
 
 def client_id(family: Family, effort: str, sol: str) -> str:
@@ -143,6 +145,8 @@ class Verdict:
     answers: tuple[Answer | None, Answer | None] = (None, None)
     tiebreak: Answer | None = None
     label: Label | None = None
+    # Counted as an error because the owner cap was reached while the decision could still change.
+    capped: bool = False
 
     @property
     def split(self) -> bool:
@@ -458,10 +462,32 @@ def rule_inputs(
     )
 
 
+def _owner_items(picture: Picture) -> list[Verdict]:
+    return [v for v in picture.verdicts.values() if v.status == "tiebroken" and is_real(v.item.pair)]
+
+
 def unlabelled_tiebroken(picture: Picture) -> list[Verdict]:
-    return [
-        v for v in picture.verdicts.values() if v.status == "tiebroken" and v.label is None and is_real(v.item.pair)
-    ]
+    return [v for v in _owner_items(picture) if v.label is None and not v.capped]
+
+
+def past_cap(picture: Picture, *, read: bool | None) -> list[Verdict]:
+    """Return the tie-broken items to count as errors: the owner has answered `OWNER_CAP` and the decision is open.
+
+    Counting every one of them, as unsure counts, makes the edit pass only with every unresolved disagreement
+    against it, so a close result stays opt-in and the owner's time stays within budget (PLAN §3.2, 9).
+    """
+    if sum(v.label is not None for v in _owner_items(picture)) < OWNER_CAP:
+        return []
+    high, low = bounds(picture, read=read)
+    return [] if high.outcome == low.outcome else unlabelled_tiebroken(picture)
+
+
+def apply_owner_cap(picture: Picture, *, read: bool | None) -> int:
+    """Count the items `past_cap` returns as errors in `picture`, and return how many there were."""
+    counted = past_cap(picture, read=read)
+    for verdict in counted:
+        picture.verdicts[verdict.item.id] = replace(verdict, final=verdict.fallback_kind, capped=True)
+    return len(counted)
 
 
 def bounds(picture: Picture, *, read: bool | None) -> tuple[Evaluation, Evaluation]:
@@ -499,7 +525,7 @@ def require_decidable(picture: Picture, *, read: bool | None) -> None:
     pending = sum(v.status == "pending" for v in picture.verdicts.values())
     if pending:
         raise ConfigError(f"{pending} item(s) lack an adjudication or a tie-break; finish `adjudicate` first")
-    if picture.split == "test":
+    if picture.split == "test" and not past_cap(picture, read=read):
         high, low = bounds(picture, read=read)
         if high.outcome != low.outcome:
             raise ConfigError("a tie-broken item that could still change the decision has no label; run `label`")
@@ -746,7 +772,8 @@ def _adjudication(picture: Picture, dev: DevChecks) -> list[str]:
 
 def _owner(picture: Picture, extras: Extras) -> list[str]:
     answers = Counter(label.answer for label in extras.labels)
-    tiebroken = sum(v.status == "tiebroken" and is_real(v.item.pair) for v in picture.verdicts.values())
+    owner_items = _owner_items(picture)
+    capped = sum(v.capped for v in owner_items)
     return [
         "## Owner",
         "",
@@ -755,7 +782,8 @@ def _owner(picture: Picture, extras: Extras) -> list[str]:
             f"- items labelled: {len(extras.labels)} (error {answers['error']}, not an error {answers['not_error']}, "
             f"unsure {answers['unsure']})"
         ),
-        f"- tie-broken items that kept T's answer: {tiebroken - len(extras.labels)}",
+        f"- tie-broken items counted as errors past the cap of {OWNER_CAP} owner items: {capped}",
+        f"- tie-broken items that kept T's answer: {len(owner_items) - len(extras.labels) - capped}",
     ]
 
 
