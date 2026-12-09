@@ -919,8 +919,60 @@ def test_a_mandarin_person_swap_skips_a_possessive_before_a_home_place_or_instit
 
 
 def test_mandarin_also_is_never_put_before_de_or_a_demonstrative() -> None:
-    made = [c.edited for c in plant_mod._a2(_pair("我的老师说，我们这个会，他明天来。", language="zh"))]
-    assert made == ["我的老师说，我们这个会，他也明天来。", "我的老师说，我们这个会，他还明天来。"]
+    made = {c.edited for c in plant_mod._a2(_pair("我的老师说，我们这个会，他明天来。", language="zh"))}
+    assert made == {f"我的老师说，我们这个会，他{word}明天来。" for word in "也还又"}, "都 needs a plural"
+
+
+def test_an_added_word_varies_from_pair_to_pair() -> None:
+    def first(text: str, language: Lang, key: str) -> str:
+        pair = _pair(text, language=language).model_copy(update={"key": key})
+        candidate = next(plant_mod._a2(pair))
+        (span,) = candidate.spans
+        return candidate.edited[span.start : span.end]
+
+    keys = [f"x-01#{n}" for n in range(30)]
+    assert {first("Then we helped.", "en", key) for key in keys} == {"clearly", "obviously", "a lot"}
+    assert {first("我们去了。", "zh", key) for key in keys} == {"也", "还", "又", "都"}
+
+
+def test_a_moved_clause_brings_a_content_word() -> None:
+    neighbour = "We sat there, and also, we pressed the red button."
+    pair = _pair("You're sitting there, you're pressing it.")
+    inserted = {c.edited[span.start : span.end] for c in plant_mod._a1(pair, [neighbour]) for span in c.spans}
+    assert inserted == {"we sat there", "we pressed the red button"}
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        ("Maybe he might walk there.", []),
+        ("Perhaps we may go.", []),
+        ("Maybe we could go.", ["Maybe we will go."]),
+        ("Maybe not, he might walk.", ["Maybe not, he will walk."]),
+        ("He might walk there.", ["He will walk there."]),
+    ],
+)
+def test_a_modal_already_hedged_by_maybe_is_not_planted(text: str, made: list[str]) -> None:
+    assert [c.edited for c in plant_mod._c2(_pair(text))] == made
+
+
+@pytest.mark.parametrize(
+    ("text", "language", "made"),
+    [
+        ("对，今次中秋节的话，中秋节不是放假吗。", "zh", []),
+        ("So, our new remote design, that design should be cheap.", "en", []),
+        ("So, our new remote design, that should be cheap.", "en", ["So, that should be cheap."]),
+    ],
+)
+def test_a_dropped_clause_whose_head_noun_the_next_clause_repeats_is_not_planted(
+    text: str, language: Lang, made: list[str]
+) -> None:
+    assert [c.edited for c in plant_mod._d1(_pair(text, language=language))] == made
+
+
+def test_a_mandarin_reason_may_open_with_youyu_or_jiran() -> None:
+    made = [c.edited for c in plant_mod._d3(_pair("这个想法不错，由于成本很低。", language="zh"))]
+    assert made == ["这个想法不错。"]
 
 
 @pytest.mark.parametrize(
@@ -1011,7 +1063,10 @@ def test_an_english_degree_word_is_dropped_only_before_an_adjective_or_adverb(te
         ("这个方案有点儿贵。", ["这个方案贵。"]),
         ("我们稍微改一下。", ["我们改一下。"]),
         ("这一块算比较easy的。", ["这一块算easy的。"]),
+        ("这个方案有一点贵。", ["这个方案贵。"]),
+        ("这个方案挺贵的。", ["这个方案贵的。"]),
         ("我们比较一下，做比较，有点时间，有点意思，有点儿。", []),
+        ("我觉得比较好一点，比较合适一点，比较更好，挺身而出。", []),
     ],
 )
 def test_a_mandarin_degree_word_is_dropped_only_before_an_adjective_or_verb(text: str, made: list[str]) -> None:

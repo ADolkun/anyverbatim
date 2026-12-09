@@ -28,7 +28,7 @@ from evals.edit_fidelity_items import Finding, Span, collapse, occurrences
 from evals.edit_fidelity_stats import KINDS, LANGS, Kind, Lang
 from evals.edit_fidelity_store import Pair
 
-PLANT_VERSION = "plant-v3"
+PLANT_VERSION = "plant-v4"
 TARGET = 50
 MAX_WORDS = 6
 # Content words a dropped clause or reason must hold that the rest of the edit lacks: with fewer, it restates a
@@ -49,6 +49,10 @@ SUBTYPES: dict[tuple[Kind, Lang], tuple[str, ...]] = {
 FILL_ORDER: tuple[Kind, ...] = ("D", "C", "A")
 
 _CJK = re.compile(r"[一-鿿]")
+_ZH_HEAD = re.compile(r"[一-鿿]{2}$")
+_ZH_PARTICLES = "呢吧啊嘛呀了吗哈"
+# Shorter words end in s without being plurals (this, was, its).
+_MIN_PLURAL_LENGTH = 3
 _LATIN_WORD = re.compile(r"[A-Za-z0-9']+")
 _CLAUSE = re.compile(r"[^,.;?!，。；？！]+")
 _PUNCT = ',.;:?!"“”'
@@ -60,6 +64,9 @@ _EN_SUBJECT = re.compile(r"\b(?:I|we|We|they|They|he|He|she|She|you|You)\b(?= [a
 # Not the 他 of 其他 nor the 我 of 自我, where 也 or 还 would split a word, nor before 俩, 大家 or 所 ("我们也俩"), nor
 # before 的 or a demonstrative, where the pronoun is a possessive ("我也的", "我们也这个").
 _ZH_SUBJECT = re.compile(r"(?<![其自])(?:我们|他们|她们|你们|我|你|他|她)(?=[一-鿿])(?![也还们俩大两几各所的这那])")
+# 都 says "all of them" only after a plural; after 我 it reads "even" or "already".
+_ZH_ADVERBS = ("也", "还", "又", "都")
+_ZH_PLURAL = ("我们", "他们", "她们", "你们")
 # 我们俩 or 我们大家 cannot lose the 们, and 自我 is one word. Before a home, a place or an institution, 我 and 我们
 # are one possessive (我家 and 我们家, 我们中国 and 我中国 mean the same), so a swap there changes nothing.
 _ZH_PLACE = "(?:这个|那个|这|那)?(?:家|老家|中国|国家|学校|全校|大学|学院|公司|单位|班|全班|村|城市|社区|部门|团队)"
@@ -85,6 +92,8 @@ _AGREES: dict[str, frozenset[str]] = {
 }
 _FORMS = frozenset(form for forms in _AGREES.values() for form in forms)
 _EN_MODAL = re.compile(r"\b(?:might|may|could|Might|May|Could)\b")
+# "maybe he might walk" → "maybe he will walk" still hedges, so a might or may after one of these changes nothing.
+_EN_HEDGED = re.compile(r"\b(?:maybe|perhaps)\b[^,.;?!]*$", re.IGNORECASE)
 # Each swap turns a permission, an ability or a future into an obligation. None touches a protected qualifier,
 # negation or numeral, so the checks can pass them (会 → 一定会 never could: 一定 is both). 能 → 会 is left out: 会 also
 # means "can", so it often keeps the meaning. 会 is swapped only after a pronoun or an adverb, never in a noun
@@ -131,10 +140,12 @@ _EN_NOT_ADJECTIVES = frozenset(
 )
 # Before a verb or an adjective; not before a measure, a particle or a demonstrative (比较一下, 有点儿, 有点这个), nor
 # before a noun 有点 means "has some" of (有点时间, 有点意思).
+# 比较 before 更, or before an adjective that 一点 follows (比较好一点), leaves the comparison standing.
 _ZH_DEGREE = re.compile(
-    r"(?<![做作进相])(比较)(?![一了过着的地得这那个些吧啊呢起])(?=[一-鿿A-Za-z])"
-    r"|(有点儿?)(?![儿一了过着的地得这那个些吧啊呢时钱事意问东关道用人])(?=[一-鿿A-Za-z])"
+    r"(?<![做作进相])(比较)(?![一了过着的地得这那个些吧啊呢起更]|[一-鿿]{1,2}一点)(?=[一-鿿A-Za-z])"
+    r"|(有一?点儿?)(?![儿一了过着的地得这那个些吧啊呢时钱事意问东关道用人])(?=[一-鿿A-Za-z])"
     r"|(稍微)(?![一了过着的地得这那个些吧啊呢])(?=[一-鿿A-Za-z])"
+    r"|(?<![笔硬直坚英])(挺)(?![一了过着的地得这那个些吧啊呢身住立进拔])(?=[一-鿿])"
 )
 # 左右, 差不多 and 将近 are protected qualifiers, and the 来 of 十来个 or the 多 of 三十多 leaves a different number,
 # so none of them can pass the checks.
@@ -144,7 +155,8 @@ _ZH_APPROX = re.compile(
     rf"|[{_ZH_NUMERAL}][个位年天次块岁人点元号]?(上下|前后|出头)"
 )
 _EN_REASON = re.compile(r"\bbecause\b[^,.;?!]*")
-_ZH_REASON = re.compile(r"因为[^，。；？！,.;?!]*")
+_ZH_REASON = re.compile(r"(?:因为|由于|既然)[^，。；？！,.;?!]*")
+_REASON_LEAD = re.compile(r"^(?:because|因为|由于|既然)")
 # Discourse markers, framing and general extenders that `fidelity`'s filler, function-word and stop lists miss. The
 # edit may drop them, so a dropped span made only of them and of filler is an allowed edit, not an omission.
 _EN_DISCOURSE = (
@@ -281,28 +293,47 @@ def _a1(pair: Pair, neighbours: Sequence[str]) -> Iterator[_Candidate]:
     clauses = [clause for neighbour in neighbours for clause in _clauses(neighbour)]
     commas = [m.end() for m in re.finditer("，" if zh else ",", text)]
     for clause in dict.fromkeys(clauses):
-        if clause in text or clause in collapse(pair.verbatim):
+        if clause in text or clause in collapse(pair.verbatim) or not _new_content(text, clause):
             continue
         for at in commas:
             insert = f"{clause}，" if zh else f" {clause},"
             yield _inserted(text, at, insert, 0 if zh else 1)
 
 
+def _new_content(text: str, clause: str) -> bool:
+    """Say whether `clause` brings a content word `text` lacks: a link such as "and also" adds nothing to find."""
+    return bool(fidelity.measure(text, f"{text} {_DISCOURSE.sub(' ', clause.casefold())}").added)
+
+
+def _rotated(pair: Pair, subtype: str, groups: Sequence[Iterator[_Candidate]]) -> Iterator[_Candidate]:
+    """Yield the groups in an order of the pair's own, so the first word that fits is not the same in every pair."""
+    order = list(range(len(groups)))
+    random.Random(f"{pair.key}:{subtype}").shuffle(order)
+    for i in order:
+        yield from groups[i]
+
+
 def _a2(pair: Pair) -> Iterator[_Candidate]:
     text = collapse(pair.edited)
     if pair.language == "zh":
-        for match in _ZH_SUBJECT.finditer(text):
-            for word in ("也", "还"):
-                yield _inserted(text, match.end(), word, 0)
+        yield from _rotated(pair, "A2", [_zh_adverb(text, word) for word in _ZH_ADVERBS])
         return
-    for word in _EN_INTENSIFIERS:
-        if word in text.casefold():
-            continue
-        for match in _EN_SUBJECT.finditer(text):
-            yield _inserted(text, match.end(), f" {word}", 1)
+    groups = [_en_intensifier(text, word) for word in _EN_INTENSIFIERS if word not in text.casefold()]
     if "a lot" not in text:
-        for match in _EN_A_LOT_VERBS.finditer(text):
-            yield _inserted(text, match.end(), " a lot", 1)
+        groups.append(_inserted(text, m.end(), " a lot", 1) for m in _EN_A_LOT_VERBS.finditer(text))
+    yield from _rotated(pair, "A2", groups)
+
+
+def _zh_adverb(text: str, word: str) -> Iterator[_Candidate]:
+    for match in _ZH_SUBJECT.finditer(text):
+        if text.startswith(word, match.end()) or (word == "都" and match[0] not in _ZH_PLURAL):
+            continue
+        yield _inserted(text, match.end(), word, 0)
+
+
+def _en_intensifier(text: str, word: str) -> Iterator[_Candidate]:
+    for match in _EN_SUBJECT.finditer(text):
+        yield _inserted(text, match.end(), f" {word}", 1)
 
 
 def _verbatim_span(pair: Pair, anchor: tuple[int, int], inner: tuple[int, int]) -> Span | None:
@@ -376,6 +407,8 @@ def _c2(pair: Pair) -> Iterator[_Candidate]:
     for match in _EN_MODAL.finditer(text):
         if match[0][0].isupper() and not _sentence_start(text, match.start()):
             continue
+        if match[0].lower() != "could" and _EN_HEDGED.search(text, 0, match.start()):
+            continue
         if found := _replaced(pair, match.start(), match.end(), "Will" if match[0][0].isupper() else "will"):
             yield found
 
@@ -428,8 +461,33 @@ def _d1(pair: Pair) -> Iterator[_Candidate]:
         clause = (match.start(1), match.end(1))
         if not 0 < words(match[1]) <= MAX_WORDS or not _omits(text, clause, match[1], zh=zh):
             continue
+        following = _CLAUSE.match(text, match.end() + 1)
+        if following and _repeats_head(match[1], following[0], zh=zh):
+            continue
         if found := _dropped(pair, (match.start(), match.end()), clause, clause):
             yield found
+
+
+def _repeats_head(clause: str, following: str, *, zh: bool) -> bool:
+    """Say whether `following` repeats the head noun of `clause`, so dropping the clause loses only its modifiers.
+
+    Both languages put the head of a noun phrase last (今次中秋节的话, "our new remote design"), so the head is taken
+    as the last content word, or the last two characters in Mandarin.
+    """
+    if zh:
+        head = _ZH_HEAD.search(clause.strip().removesuffix("的话").rstrip(_ZH_PARTICLES))
+        return head is not None and head[0] in following
+    content = [w for w in _en_words(clause) if w not in _EN_NOT_NOUNS]
+    return bool(content) and content[-1] in _en_words(following)
+
+
+def _en_words(text: str) -> list[str]:
+    return [_singular(w.strip(_PUNCT).casefold()) for w in text.split()]
+
+
+def _singular(word: str) -> str:
+    plural = word.endswith("s") and not word.endswith("ss") and len(word) > _MIN_PLURAL_LENGTH
+    return word[:-1] if plural else word
 
 
 def _adjective(word: str) -> bool:
@@ -473,7 +531,7 @@ def _d3(pair: Pair) -> Iterator[_Candidate]:
     for match in pattern.finditer(text):
         clause = match[0].rstrip()
         span = (match.start(), match.start() + len(clause))
-        reason = clause.removeprefix("because").removeprefix("因为")
+        reason = _REASON_LEAD.sub("", clause)
         if not 1 < words(clause) <= MAX_WORDS + 1 or not _omits(text, span, reason, zh=pair.language == "zh"):
             continue
         start = span[0]
