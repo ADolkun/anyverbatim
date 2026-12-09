@@ -8,8 +8,9 @@ changes, qualifiers outside the lists and a completed fragment that adds few wor
 Protected tokens (numbers, names, negations, buy/sell, market-move, amount and result words, hedges and qualifiers)
 must satisfy ``count(collapse(verbatim)) <= count(edited) <= count(verbatim)``: a stutter may lose its first copy,
 nothing else goes, and nothing appears that was not said. A repeated number is a stutter only across a pause (a comma,
-an ellipsis or a spaced dash); twenty twenty-two, 5-5 and seven seven are said that way on purpose. Content words are
-bounded by how many distinct ones went missing or came in.
+an ellipsis or a spaced dash); twenty twenty-two, 5-5 and seven seven are said that way on purpose. Two exceptions
+loosen one bound each: a CJK 一 of an article or a vague amount (一个, 一些, 一下) may go, and the 不 of an A不A
+question may stay as a plain negation. Content words are bounded by how many distinct ones went missing or came in.
 
 Every bound and word list is a module constant, so they can be tuned in one place.
 """
@@ -17,7 +18,7 @@ Every bound and word list is a module constant, so they can be tuned in one plac
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 
@@ -36,15 +37,20 @@ from anyverbatim.text.guards import (
 from anyverbatim.text.numbers import itn, quantity_tokens
 
 # Part of the key of a stored edit: bump it on any change to what these checks accept.
-VERSION = "fidelity-v2"
+VERSION = "fidelity-v3"
 
 MAX_PROBLEMS = 6
-# A stutter is a back-to-back repeat of up to this many units, a unit being a Latin word or one CJK character.
+# A stutter is a back-to-back repeat of up to this many units, a unit being a Latin word or one CJK character. A CJK
+# word is about two characters, so a repeat made only of CJK characters may be twice as long.
 MAX_REPEAT_UNITS = 4
-# A false start may abandon a word or two, so a short paragraph always has this much room.
+MAX_CJK_REPEAT_UNITS = 8
+# A false start may abandon a word or two, so a short paragraph always has this much room. Content types count CJK
+# characters, about two to a word, so a CJK-dominant paragraph gets twice the room.
 MISSING_TYPES_FLOOR = 2
+CJK_MISSING_TYPES_FLOOR = 4
 MISSING_TYPES_SHARE = 0.08
 ADDED_TYPES_FLOOR = 1
+CJK_ADDED_TYPES_FLOOR = 2
 ADDED_TYPES_SHARE = 0.05
 # Shorter paragraphs (a backchannel) may shrink to a word.
 MIN_LENGTH_RATIO = 0.5
@@ -119,7 +125,25 @@ ENGLISH_FUNCTION_WORDS = frozenset(
     "will would shall should can could may must to of in on at by for with from into as out off over also too "
     "very going get got".split()
 )
-CJK_FILLER_PHRASES = ("就是说", "那个", "这个", "就是", "然后", "其实", "反正", "对吧", "是吧", "你知道")
+CJK_FILLER_PHRASES = (
+    "就是说",
+    "像是说",
+    "那个",
+    "这个",
+    "这样子",
+    "就是",
+    "然后",
+    "其实",
+    "反正",
+    "对吧",
+    "是吧",
+    "你知道",
+    "知道吧",
+)
+# Words whose 非, 别, 未, 负 or 无 negates nothing (非常 is "very").
+CJK_NOT_NEGATIONS = ("非常", "别人", "別人", "别的", "別的", "未来", "未來", "负责", "負責", "无论", "無論")
+# Capitalised words the quantity parser reads as tickers that are everyday words in speech.
+NOT_TICKERS = frozenset({"OK", "TV"})
 CJK_STOP_CHARS = frozenset(
     "嗯啊呃哦唉哎哈吧呢嘛啦呀的地得了着过是在就也都还和跟与把被给让对而又再才这那个些我你他她它们说所以因为但"
 )
@@ -132,6 +156,12 @@ _NUMBER_WORD = re.compile(rf"(?:{NUMBER_WORDS}|{ORDINALS})", re.IGNORECASE)
 _NUMBER_WORD_SPAN = re.compile(rf"\b{_NUMBER_WORD.pattern}\b", re.IGNORECASE)
 # Mandarin A不A and A没A questions ask; they do not negate.
 _TAG_QUESTION = re.compile(r"(?![不没沒无無未非勿别別莫甭否负負])([\u4e00-\u9fff])[不没沒]\1")
+# 一 as an article or in a vague amount (一个, 一些, 一下, 一起) is often filler, so the edit may drop it; it may not
+# add one, which would change what was said.
+_DROPPABLE_ONE = re.compile(r"cjk\|一|1[个個些下种種点點起样樣]\|cjk_quantity")
+# A hyphen after a number word (five-, six-digit) hides it from the quantity parser; twenty-five keeps its hyphen.
+_NUMBER_HYPHEN = re.compile(rf"\b({NUMBER_WORDS})-(?!(?:{NUMBER_WORDS})\b)", re.IGNORECASE)
+_NOT_NEGATION = re.compile("|".join(CJK_NOT_NEGATIONS))
 _LABEL = re.compile(r"[\s*_#>]*(?:S\d+|speaker[ _]?\d+)[*_]*\s*[:：]", re.IGNORECASE)
 _POSSESSIVE = re.compile(r"'s$")
 _PAUSE = re.compile(r"[,，…—]|\.\.\.|\s[-–]\s")
@@ -194,7 +224,7 @@ def _collapse(text: str, *, deliberate_numbers: bool) -> str:
         size = next(
             (
                 n
-                for n in range(1, MAX_REPEAT_UNITS + 1)
+                for n in range(1, MAX_CJK_REPEAT_UNITS + 1)
                 if _stutters(text, units, i, n, deliberate_numbers=deliberate_numbers)
             ),
             None,
@@ -205,7 +235,7 @@ def _collapse(text: str, *, deliberate_numbers: bool) -> str:
         cuts.append((units[i][0], units[i + size][0]))
         del units[i : i + size]
         # The units before the cut may now repeat the ones after it.
-        i = max(0, i - MAX_REPEAT_UNITS)
+        i = max(0, i - MAX_CJK_REPEAT_UNITS)
     kept: list[str] = []
     position = 0
     for start, end in sorted(cuts):
@@ -219,6 +249,8 @@ def _stutters(text: str, units: list[tuple[int, int, str]], i: int, size: int, *
     if i + 2 * size > len(units):
         return False
     copy = [u[2] for u in units[i : i + size]]
+    if size > MAX_REPEAT_UNITS and not all(_CJK.fullmatch(unit) for unit in copy):
+        return False
     if copy != [u[2] for u in units[i + size : i + 2 * size]]:
         return False
     if not deliberate_numbers or not any(_is_number_unit(unit) for unit in copy):
@@ -262,9 +294,13 @@ def problems(verbatim: str, edited: str) -> tuple[str, ...]:
         found.append(f"changed script or translated: its CJK share moved by {fidelity.script_shift:.0%}")
     found.extend(_length_problems(fidelity))
     types = fidelity.content_types
-    if len(fidelity.missing) > max(MISSING_TYPES_FLOOR, MISSING_TYPES_SHARE * types):
+    zh = is_predominantly_cjk(verbatim)
+    missing_floor, added_floor = (
+        (CJK_MISSING_TYPES_FLOOR, CJK_ADDED_TYPES_FLOOR) if zh else (MISSING_TYPES_FLOOR, ADDED_TYPES_FLOOR)
+    )
+    if len(fidelity.missing) > max(missing_floor, MISSING_TYPES_SHARE * types):
         found.append(f"left out content words: {_listed(fidelity.missing)}")
-    if len(fidelity.added) > max(ADDED_TYPES_FLOOR, ADDED_TYPES_SHARE * types):
+    if len(fidelity.added) > max(added_floor, ADDED_TYPES_SHARE * types):
         found.append(f"added content words: {_listed(fidelity.added)}")
     return tuple(found[:MAX_PROBLEMS])
 
@@ -300,8 +336,9 @@ def _structure(verbatim: str, edited: str) -> tuple[str, ...]:
 
 
 def _cjk_share(text: str) -> float:
-    non_space = len(re.sub(r"\s+", "", text))
-    return len(_CJK.findall(text)) / non_space if non_space else 0.0
+    # Over letters only: a short paragraph that loses a filler keeps its punctuation, which would skew the share.
+    letters = sum(char.isalpha() for char in text)
+    return len(_CJK.findall(text)) / letters if letters else 0.0
 
 
 def _normalize(text: str) -> str:
@@ -331,7 +368,13 @@ def _protected(before: str, after: str, names: frozenset[str]) -> tuple[str, ...
     )
     for kind, extract in classes:
         collapsed = _collapse(before, deliberate_numbers=True) if kind == "number" else spoken
-        dropped, added = _differences(extract(before), extract(collapsed), extract(after))
+        dropped, added = _differences(
+            extract(before),
+            extract(collapsed),
+            extract(after),
+            droppable=_DROPPABLE_ONE if kind == "number" else None,
+            optional=_tag_negations(before) if kind == "negation" else (),
+        )
         if kind == "number":
             dropped, added, respelled = _respelled(dropped, added)
             found.extend(respelled)
@@ -340,15 +383,25 @@ def _protected(before: str, after: str, names: frozenset[str]) -> tuple[str, ...
     return tuple(found)
 
 
-def _differences(before: Tokens, collapsed: Tokens, after: Tokens) -> tuple[list[str], list[str]]:
-    """Shown forms of the tokens the edit dropped (below the collapsed count) and added (above the original count)."""
+def _differences(
+    before: Tokens,
+    collapsed: Tokens,
+    after: Tokens,
+    *,
+    droppable: re.Pattern[str] | None = None,
+    optional: Sequence[tuple[str, str]] = (),
+) -> tuple[list[str], list[str]]:
+    """Shown forms of the tokens the edit dropped (below the collapsed count) and added (above the original count).
+
+    Keys that ``droppable`` matches have no lower bound, and ``optional`` tokens raise only the upper bound.
+    """
     low, original, final = (Counter(key for key, _ in tokens) for tokens in (collapsed, before, after))
     # The parser may read a collapsed stutter as a number the verbatim never spells (两两个 → 两个).
-    high = original | low
+    high = (original | low) + Counter(key for key, _ in optional)
     shown: dict[str, str] = {}
     for key, word in (*before, *after):
         shown.setdefault(key, word)
-    dropped = [shown[key] for key in low if final[key] < low[key]]
+    dropped = [shown[key] for key in low if final[key] < low[key] and not (droppable and droppable.fullmatch(key))]
     added = [shown[key] for key in final if final[key] > high[key]]
     return dropped, added
 
@@ -374,7 +427,11 @@ def _outermost(words: list[str]) -> list[str]:
 
 
 def _number_tokens(text: str) -> Tokens:
-    tokens: Tokens = [(f"{token.value_itn}|{token.kind}", token.surface) for token in quantity_tokens(text)]
+    tokens: Tokens = [
+        (f"{token.value_itn}|{token.kind}", token.surface)
+        for token in quantity_tokens(_NUMBER_HYPHEN.sub(r"\1 ", text))
+        if not (token.kind == "ticker" and token.surface in NOT_TICKERS)
+    ]
     tokens.extend((f"digits|{run}", run) for run in DIGIT_RUN.findall(text))
     tokens.extend((f"word|{word}", word) for word in (m[0].casefold() for m in _NUMBER_WORD_SPAN.finditer(text)))
     tokens.extend((f"cjk|{char}", char) for char in CJK_NUMERAL.findall(text))
@@ -400,12 +457,17 @@ def _symbol_tokens(text: str) -> Tokens:
 
 def _negation_tokens(text: str) -> Tokens:
     tokens: Tokens = []
-    asked = _TAG_QUESTION.sub(" ", text)
+    asked = _TAG_QUESTION.sub(" ", _NOT_NEGATION.sub(" ", text))
     for found in negations(asked):
         folded = "not" if found == "cannot" or found.endswith(("n't", "nt")) else found
         tokens.append((folded, folded))
     tokens.extend((re.sub(r"\s+", " ", m[0]),) * 2 for m in _NEGATIVE_WORD.finditer(asked.casefold()))
     return tokens
+
+
+def _tag_negations(text: str) -> Tokens:
+    """Return the 不 or 没 of each A不A question, which an edit may keep alone as a plain negation (就是不是 → 不是)."""
+    return [(m[0][1], m[0][1]) for m in _TAG_QUESTION.finditer(text)]
 
 
 def _direction_tokens(text: str) -> Tokens:
@@ -439,7 +501,8 @@ def _content_types(text: str, names: frozenset[str]) -> dict[str, None]:
     spoken = _FILLER.sub(" ", _TAG_QUESTION.sub(" ", text.casefold()))
     types: dict[str, None] = {}
     for word in latin_words(spoken):
-        for part in word[0].split("-"):
+        # A part with no letter is a number (15-year-old), which the number check covers.
+        for part in (part for part in word[0].split("-") if any(char.isalpha() for char in part)):
             base = _POSSESSIVE.sub("", COLLOQUIAL_FORMS.get(part, part))
             key = _singular(base)
             if not (base in names or _is_common(base) or _is_common(key)):

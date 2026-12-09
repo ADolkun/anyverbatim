@@ -333,3 +333,143 @@ def test_measure_of_an_empty_edit_says_so() -> None:
 
 def test_recall_without_content_words_is_one() -> None:
     assert measure("um yeah", "Yeah.").recall == 1.0
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("还有一个就是我们的预算问题", "还有我们的预算问题", id="dropped-yige"),
+        pytest.param("我们讨论一下相关的一些事项", "我们讨论相关事项", id="dropped-yixia-yixie"),
+        pytest.param("这是一种很好的方法", "这是很好的方法", id="dropped-yizhong"),
+    ],
+)
+def test_a_cjk_one_may_be_dropped(verbatim: str, edited: str) -> None:
+    assert problems(verbatim, edited) == ()
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited", "named"),
+    [
+        pytest.param("我们讨论相关事项", "我们讨论一下相关事项", "added the number 一", id="added-yixia"),
+        pytest.param("我们办晚会", "我们一起办晚会", "added the number 一", id="added-yiqi"),
+        pytest.param("我们有三个问题", "我们有问题", "dropped the number 三个", id="dropped-sange"),
+        pytest.param("来了十一个人", "来了十个人", "dropped the number 十一个", id="dropped-shiyige"),
+        pytest.param("第一个问题是预算", "问题是预算", "dropped the number 第一个", id="dropped-diyige"),
+        pytest.param("我们等了一个月", "我们等了", "dropped the number 一个月", id="dropped-one-month"),
+    ],
+)
+def test_a_cjk_one_may_not_be_added_nor_a_real_number_dropped(verbatim: str, edited: str, named: str) -> None:
+    assert any(named in problem for problem in problems(verbatim, edited)), problems(verbatim, edited)
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("OK, so we watch TV at night", "We watch TV at night.", id="ok-en"),
+        pytest.param("OK，所以我来自福建，我的父母是老师。", "我来自福建，我的父母是老师。", id="ok-zh"),
+        pytest.param("there's a five, six digit number", "there's a five-, six-digit number", id="hyphenated"),
+    ],
+)
+def test_ok_and_tv_are_not_tickers_and_hyphens_keep_number_words(verbatim: str, edited: str) -> None:
+    assert problems(verbatim, edited) == ()
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited", "named"),
+    [
+        pytest.param("a five-, six-digit number", "a six-digit number", "dropped the number five", id="hyphenated"),
+        pytest.param("twenty-five people came", "twenty people came", "twenty-five", id="twenty-five"),
+        pytest.param("buy NYSE: F now", "buy now", "dropped the number NYSE: F", id="real-ticker"),
+    ],
+)
+def test_hyphenated_numbers_and_real_tickers_stay_protected(verbatim: str, edited: str, named: str) -> None:
+    assert any(named in problem for problem in problems(verbatim, edited)), problems(verbatim, edited)
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("这个也非常，对，挺好的。", "这个挺好的。", id="feichang"),
+        pytest.param("还有别的，就是别人的意见", "还有别人的意见", id="biede"),
+        pytest.param("未来呢，就是未来我们会扩大", "未来我们会扩大", id="weilai"),
+        pytest.param("这个是我负责的，对，我负责", "这个是我负责的", id="fuze"),
+        pytest.param("无论，嗯，怎么样都行", "怎么样都行", id="wulun"),
+    ],
+)
+def test_words_whose_negation_character_negates_nothing(verbatim: str, edited: str) -> None:
+    assert problems(verbatim, edited) == ()
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited", "named"),
+    [
+        pytest.param("他不负责这个", "他负责这个", "dropped a negation (不)", id="dropped-bu"),
+        pytest.param("他负责这个", "他不负责这个", "added a negation (不)", id="added-bu"),
+        pytest.param("就是不是单一的问题", "不是不单一的问题", "added a negation (不)", id="two-from-a-tag"),
+    ],
+)
+def test_real_cjk_negations_stay_protected(verbatim: str, edited: str, named: str) -> None:
+    assert any(named in problem for problem in problems(verbatim, edited)), problems(verbatim, edited)
+
+
+def test_a_tag_question_may_leave_its_negation() -> None:
+    assert problems("就是不是单一的问题", "不是单一的问题") == ()
+
+
+def test_the_cjk_share_ignores_punctuation() -> None:
+    assert problems("体，就是", "体，") == ()
+    assert measure("体，就是", "体，").script_shift == 0.0
+
+
+def test_a_number_hyphen_part_is_not_a_content_word() -> None:
+    assert measure("somebody who is 15 year old", "somebody who is 15-year-old").added == ()
+    assert any("dropped the number 15" in p for p in problems("a 15-year-old", "a year-old"))
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited"),
+    [
+        pytest.param("看怎么样，这方面，这边服装的数量", "看服装的数量怎么样", id="missing-four-characters"),
+        pytest.param("我们讨论预算", "我们讨论预算问题", id="added-two-characters"),
+    ],
+)
+def test_cjk_paragraphs_have_word_sized_floors(verbatim: str, edited: str) -> None:
+    assert problems(verbatim, edited) == ()
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited", "named"),
+    [
+        pytest.param("我们讨论了预算和招聘计划的安排", "我们讨论了预算", "left out content words", id="missing-cjk"),
+        pytest.param("我们讨论预算", "我们讨论预算和招聘计划", "added content words", id="added-cjk"),
+        pytest.param(
+            "we reviewed the plan", "we reviewed the new budget plan", "added content words", id="english-floor"
+        ),
+    ],
+)
+def test_floors_still_catch_lost_or_added_content(verbatim: str, edited: str, named: str) -> None:
+    assert any(named in problem for problem in problems(verbatim, edited)), problems(verbatim, edited)
+
+
+@pytest.mark.parametrize("filler", ["知道吧", "这样子", "像是说"])
+def test_more_mandarin_fillers_are_not_content(filler: str) -> None:
+    assert measure(f"我们上线了，{filler}，速度快了", "我们上线了，速度快了").missing == ()
+
+
+def test_a_cjk_repeat_up_to_eight_characters_may_lose_its_first_copy() -> None:
+    verbatim = "我们不想去那边，我们不想去那边了"
+    assert collapse(verbatim) == "我们不想去那边了"
+    assert problems(verbatim, "我们不想去那边了") == ()
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        pytest.param("我们真的不想去那边玩", id="cjk-over-eight"),
+        pytest.param("不 a b 想 c", id="mixed-over-four"),
+    ],
+)
+def test_a_cjk_or_mixed_repeat_over_its_limit_stays(unit: str) -> None:
+    verbatim = f"{unit}，{unit}吧"
+    assert collapse(verbatim) == verbatim
+    assert any("dropped a negation" in p for p in problems(verbatim, f"{unit}吧"))

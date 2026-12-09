@@ -42,7 +42,7 @@ _log = logging.getLogger(__name__)
 
 # Part of every checkpoint key: bump it on any prompt or reply-handling change, which asks the LLM again. A change to
 # the checks bumps `fidelity.VERSION` instead, which stored replies are simply checked against again.
-PROMPT_VERSION = "edit-v1"
+PROMPT_VERSION = "edit-v2"
 STAGE = "edit"
 # A batch closes after the paragraph that brings its running total to this many characters, so it holds at most this
 # many plus one paragraph.
@@ -78,6 +78,7 @@ _SYSTEM = (
     "was spoken; Simplified stays Simplified); move words between paragraphs, split or merge paragraphs, or add line "
     "breaks, labels, headings, brackets, notes or quotation marks. "
     "When unsure whether something is filler or content, keep it. "
+    "A paragraph that is only filler (然后，, 就是, um) comes back as it is, never empty: every paragraph stays. "
     "`before` and `after` are the paragraphs around this batch, for reading only: never include them."
 )
 _CONVERSATION = " Each paragraph carries `speaker`, the id of the person speaking; never write the id in the text."
