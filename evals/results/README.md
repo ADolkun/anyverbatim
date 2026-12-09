@@ -116,6 +116,9 @@ uv run python -m evals.run_recordings_asr score --hyp w-runs-lid
 uv run python -m evals.run_recordings_asr compare --a w-runs-lid --b w-prod
 ```
 
+`language-2026-12-09.md` also has a section on the YouTube eval videos, by label only, from
+`evals.run_asr asr` and `screen --no-judge` run in a scratch copy of `$ANYVERBATIM_EVAL_DIR`.
+
 # Two-token results
 
 `two-token-<date>.md` is the record of one pre-registered comparison, written by hand from the same `score` and
