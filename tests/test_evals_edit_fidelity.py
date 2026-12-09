@@ -1128,8 +1128,9 @@ def test_a_timeout_is_retried_with_backoff_then_stops(
     assert "gave up after 4 attempts" in result.stderr
 
 
-def test_a_chatgpt_usage_limit_stops_at_once_without_a_retry() -> None:
-    message = f"{SOL_X}: the stream reported an error (subscription_sharing_usage_limit_exceeded); usage unknown"
+@pytest.mark.parametrize("code", ["subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded"])
+def test_a_chatgpt_limit_in_the_stream_stops_at_once_without_a_retry(code: str) -> None:
+    message = f"{SOL_X}: the stream reported an error ({code}); usage unknown"
     calls: list[None] = []
     slept: list[float] = []
 
@@ -1137,7 +1138,7 @@ def test_a_chatgpt_usage_limit_stops_at_once_without_a_retry() -> None:
         calls.append(None)
         raise LLMUnavailableError(message)
 
-    with pytest.raises(ProviderStopError, match="subscription_sharing_usage_limit_exceeded"):
+    with pytest.raises(ProviderStopError, match=code):
         with_retries(attempt, sleep=slept.append)
     assert (len(calls), slept) == (1, [])
 

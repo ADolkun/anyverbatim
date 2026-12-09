@@ -49,6 +49,7 @@ BACKOFF_S = (30.0, 60.0, 120.0)
 STOP_MARKERS = (
     "plan usage",
     "rate limit",
+    "rate_limit",
     "usage_limit",
     "usage limit",
     "anyverbatim login",
