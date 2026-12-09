@@ -181,6 +181,15 @@ class Picture:
     def plant_by_key(self) -> dict[str, Plant]:
         return {f"plant:{p.id}": p for p in self.plants.plants}
 
+    def scored(self, item: Item) -> bool:
+        """Say whether an item's verdict reaches a result: a real item, or a plant pair's item touching the plant.
+
+        A plant pair's other items repeat the real edit's own differences, which the real pair's items already count;
+        they feed no error count, recall, confusion or label, so they are never adjudicated.
+        """
+        plant = self.plant_by_key.get(item.pair)
+        return plant is None or any(item.touches(span) for span in plant.spans)
+
     def missing_readers(self) -> list[Reader]:
         return [reader for reader, found in self.readers.items() if found is None]
 
@@ -358,6 +367,8 @@ def adjudicated(layout: Layout, picture: Picture, labels: Mapping[str, Label]) -
         settled = item.settled
         if settled is not None:
             out[item.id] = Verdict(item, "settled", settled)
+            continue
+        if not picture.scored(item):
             continue
         shown = case(picture, item)
         first = answer_of(layout, picture, "A_O", shown)

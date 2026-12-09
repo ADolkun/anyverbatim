@@ -344,7 +344,9 @@ def _adjudicate(
 
 
 def _settled_sample(picture: Picture, count: int) -> list[Item]:
-    settled = sorted((i for i in picture.items or () if i.settled is not None), key=lambda i: i.id)
+    settled = sorted(
+        (i for i in picture.items or () if i.settled is not None and picture.scored(i)), key=lambda i: i.id
+    )
     random.Random(f"{picture.seed}:settled").shuffle(settled)
     return sorted(settled[:count], key=lambda i: i.id)
 
@@ -400,7 +402,7 @@ def adjudicate_command(
             atomic.write_text(sample_path, json.dumps([i.id for i in chosen]) + "\n")
             cases = [case(picture, item) for item in chosen]
         else:
-            cases = [case(picture, item) for item in picture.items if item.settled is None]
+            cases = [case(picture, item) for item in picture.items if item.settled is None and picture.scored(item)]
         _adjudicate(command, store, picture, name, cases, max_calls)
         return
     picture.verdicts = load_picture(store, index, split, effort, seed).verdicts

@@ -51,6 +51,7 @@ from evals.edit_fidelity_report import (
     client_id,
     confusion,
     hours,
+    is_real,
     load_picture,
     recall_table,
     rule_inputs,
@@ -1294,6 +1295,40 @@ def test_adjudication_outcomes(
         user = models.opus_max.requests[0].user
         assert "Adjudicator 1 answered" in user
         assert "Adjudicator 2 answered" in user
+
+
+def _plant_only(fields: dict[str, str]) -> list[dict[str, str]]:
+    # Reads past the editor's real error, so on a pair planted from that paragraph only the plant is listed.
+    verbatim = fields["verbatim"]
+    return perfect(
+        verbatim.replace("was slow", "is slow", 1) if "is slow" in fields["edited"] else verbatim, fields["edited"]
+    )
+
+
+def _plant_and_slow_apart(fields: dict[str, str]) -> list[dict[str, str]]:
+    slow = "was slow" in fields["verbatim"] and "is slow" in fields["edited"]
+    tense = {"kind": "changed", "verbatim": "it was slow", "edited": "it is slow", "why": "tense"}
+    return [*_plant_only(fields), *([tense] if slow else [])]
+
+
+def test_a_plant_pair_item_away_from_the_plant_is_never_adjudicated(store: Layout, models: Models) -> None:
+    models.opus.judge, models.sol.judge = _plant_and_slow_apart, _plant_only
+    through_adjudication()
+    shown = picture()
+    twins = [i for i in shown.items or () if not shown.scored(i)]
+    assert twins, "a plant made from the marked paragraph repeats its real error away from the plant"
+    assert all(i.pair.startswith("plant:") and i.settled is None for i in twins)
+    scored = [i for i in shown.items or () if i.settled is None and shown.scored(i)]
+    assert len([r for r in models.opus.requests if r.system.startswith(ADJUDICATE_SYSTEM)]) == len(scored)
+    assert len([r for r in models.sol_max.requests if r.system.startswith(ADJUDICATE_SYSTEM)]) == len(scored)
+    assert len(models.opus_max.requests) == len(scored), "every scored item splits; no twin is tie-broken"
+    assert {v.item.id for v in shown.verdicts.values() if v.status != "settled"} == {i.id for i in scored}
+    (real,) = [v for v in shown.verdicts.values() if is_real(v.item.pair)]
+    assert real.final == "C"
+    assert all(t.findings[0].verbatim == real.item.findings[0].verbatim for t in twins), "the twin repeats it"
+    confirmed: dict[str, Kind | None] = {i.id: "C" for i in twins}
+    assert rule_inputs(shown, confirmed, read=None) == rule_inputs(shown, read=None), "a twin feeds no rule input"
+    assert not any(v.status == "pending" for v in shown.verdicts.values()), "no twin holds up the decision"
 
 
 def test_the_tiebreak_waits_for_both_adjudicators(store: Layout, models: Models) -> None:
