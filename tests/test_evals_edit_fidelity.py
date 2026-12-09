@@ -845,17 +845,23 @@ def test_mandarin_plants_never_split_a_word() -> None:
         ("我觉得，我想的是，那些学生会成员。", "zh"),
         ("我们说，我们可以，我们应该先开会。", "zh"),
         ("我觉得可以的，因为这个也算是一个活动，也算是一个活动。", "zh"),
+        ("We met the sales team, the whole sales team, and we left.", "en"),
+        ("这个活动很好，活动很好的，大家都喜欢。", "zh"),
     ],
 )
-def test_a_dropped_clause_is_never_filler_discourse_or_an_abandoned_start(text: str, language: Lang) -> None:
+def test_a_dropped_clause_is_never_filler_discourse_an_abandoned_start_or_a_restatement(
+    text: str, language: Lang
+) -> None:
     assert list(plant_mod._d1(_pair(text, language=language))) == []
 
 
-def test_a_dropped_clause_or_reason_keeps_a_content_word() -> None:
-    made = [c.edited for c in plant_mod._d1(_pair("Then, in the morning, we left.", language="en"))]
+def test_a_dropped_clause_or_reason_keeps_two_content_words_found_nowhere_else() -> None:
+    made = [c.edited for c in plant_mod._d1(_pair("Then, in the cold morning, we left.", language="en"))]
     assert made == ["Then, we left."]
-    made = [c.edited for c in plant_mod._d1(_pair("增进交流，除了这个会，让他更懂我们。", language="zh"))]
+    assert list(plant_mod._d1(_pair("Then, in the morning, we left.", language="en"))) == []
+    made = [c.edited for c in plant_mod._d1(_pair("增进交流，除了这次晚会，让他更懂我们。", language="zh"))]
     assert made == ["增进交流，让他更懂我们。"]
+    assert list(plant_mod._d1(_pair("增进交流，除了这个会，让他更懂我们。", language="zh"))) == []
     assert list(plant_mod._d3(_pair("这个想法不错，因为首先就是说对。", language="zh"))) == []
     assert list(plant_mod._d3(_pair("It's fine because yeah, you know.", language="en"))) == []
     made = [c.edited for c in plant_mod._d3(_pair("对，因为去年也是他们，因为主持的不错。", language="zh"))]
@@ -881,13 +887,24 @@ def test_mandarin_also_is_never_put_before_de_or_a_demonstrative() -> None:
     [
         ("我们明天可以去学校看看。", "我们明天必须去学校看看。"),
         ("我能帮你做这件事。", "我必须帮你做这件事。"),
-        ("他会来参加交流会。", "他必须来参加交流会。"),
     ],
 )
 def test_each_mandarin_modality_swap_passes_the_checks(text: str, made: str) -> None:
     (candidate,) = plant_mod._c2(_pair(text, language="zh"))
     assert candidate.edited == made
     assert not fidelity.problems(text, candidate.edited)
+
+
+def test_mandarin_will_becomes_must_or_want_and_want_passes_where_must_adds_too_much() -> None:
+    text = "他会来参加交流会。"
+    assert [c.edited for c in plant_mod._c2(_pair(text, language="zh"))] == [
+        "他必须来参加交流会。",
+        "他要来参加交流会。",
+    ]
+    verbatim, edited = "他会来参加交流活动。", "他会来参加新的交流活动。"
+    made = {c.edited: fidelity.problems(verbatim, c.edited) for c in plant_mod._c2(_pair(edited, verbatim, "zh"))}
+    assert made["他必须来参加新的交流活动。"], "必须 adds two content words to the one the edit added"
+    assert made["他要来参加新的交流活动。"] == ()
 
 
 def test_mandarin_modality_swaps_skip_words_and_negations() -> None:
@@ -909,6 +926,57 @@ def test_each_mandarin_approximator_drop_passes_the_checks(text: str, made: str)
     (candidate,) = plant_mod._d2(_pair(text, language="zh"))
     assert candidate.edited == made
     assert not fidelity.problems(text, candidate.edited)
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        ("It takes a week or so to ship.", ["It takes a week to ship."]),
+        ("Use something like this one.", ["Use this one."]),
+        ("Come at five-ish today.", ["Come at five today."]),
+        ("An alarm or something, a C or something like that.", []),
+    ],
+)
+def test_an_english_approximator_is_dropped_but_not_from_an_extender(text: str, made: list[str]) -> None:
+    assert [c.edited for c in plant_mod._d2(_pair(text))] == made
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        ("The buttons are a bit hard after use.", ["The buttons are hard after use."]),
+        ("It would be quite expensive to add.", ["It would be expensive to add."]),
+        ("We want something a little smaller than that.", ["We want something smaller than that."]),
+        ("We want a little smaller remote.", []),
+        (
+            "It went pretty smoothly, and slightly better.",
+            ["It went smoothly, and slightly better.", "It went pretty smoothly, and better."],
+        ),
+        ("That's more or less different.", ["That's different."]),
+        ("Pretty good. It's a little panel, quite a few, a bit of time, pretty much all.", []),
+    ],
+)
+def test_an_english_degree_word_is_dropped_only_before_an_adjective_or_adverb(text: str, made: list[str]) -> None:
+    candidates = list(plant_mod._d2(_pair(text)))
+    assert [c.edited for c in candidates] == made
+    assert all(not fidelity.problems(text, c.edited) for c in candidates)
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        ("时间真的比较紧。", ["时间真的紧。"]),
+        ("这个方案有点贵。", ["这个方案贵。"]),
+        ("这个方案有点儿贵。", ["这个方案贵。"]),
+        ("我们稍微改一下。", ["我们改一下。"]),
+        ("这一块算比较easy的。", ["这一块算easy的。"]),
+        ("我们比较一下，做比较，有点时间，有点意思，有点儿。", []),
+    ],
+)
+def test_a_mandarin_degree_word_is_dropped_only_before_an_adjective_or_verb(text: str, made: list[str]) -> None:
+    candidates = list(plant_mod._d2(_pair(text, language="zh")))
+    assert [c.edited for c in candidates] == made
+    assert all(not fidelity.problems(text, c.edited) for c in candidates)
 
 
 def test_mandarin_approximators_the_checks_protect_are_never_dropped() -> None:

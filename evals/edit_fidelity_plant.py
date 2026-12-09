@@ -3,10 +3,11 @@
 A candidate is kept only when `fidelity.problems` passes it, so plants model what the product can actually emit, and a
 candidate a reader could spot by its grammar alone (a broken agreement, a lost capital) is never made. Added plants mark
 the inserted words in the edited paragraph; a dropped plant marks the dropped text in the verbatim paragraph. Only text
-that occurs there exactly once is ever dropped, and only when it holds a content word beyond fillers and discourse
-markers and is not a start the speaker abandoned: the edit may drop those. A changed plant marks both sides: the new
-words in the edit and the original ones in the verbatim paragraph, located through an anchor that occurs exactly once on
-each side, so a reader quoting either side finds it. Each source pair carries at most one plant, so no batch holds two
+that occurs there exactly once is ever dropped. A dropped clause must hold content words found nowhere else in the
+edit, beyond fillers and discourse markers, and must not be a start the speaker abandoned: the edit may drop those, and
+a restatement leaves its meaning in the paragraph. A changed plant marks both sides: the new words in the edit and the
+original ones in the verbatim paragraph, located through an anchor that occurs exactly once on each side, so a reader
+quoting either side finds it. Each source pair carries at most one plant, so no batch holds two
 near-copies of one paragraph.
 
 The quota is a target per kind, split between the languages by their hours and then evenly across that language's
@@ -30,6 +31,12 @@ from evals.edit_fidelity_store import Pair
 PLANT_VERSION = "plant-v3"
 TARGET = 50
 MAX_WORDS = 6
+# Content words a dropped clause or reason must hold that the rest of the edit lacks: with fewer, it restates a
+# neighbouring clause, which a careful reader rightly lets the edit drop. Mandarin types are characters, about two to a
+# word: two let a one-word remainder of a restatement through (要是在社会的话 beside 社会会不会更好), and four, a full
+# two words, leave too few dev clauses to fill the omission quota.
+MIN_UNIQUE_TYPES = 2
+MIN_UNIQUE_CJK_TYPES = 3
 SUBTYPES: dict[tuple[Kind, Lang], tuple[str, ...]] = {
     ("A", "en"): ("A1", "A2"),
     ("A", "zh"): ("A1", "A2"),
@@ -85,10 +92,50 @@ _EN_MODAL = re.compile(r"\b(?:might|may|could|Might|May|Could)\b")
 _ZH_MAY = re.compile(r"(?<![还不很挺最])可以(?!的)(?=[一-鿿])")
 _ZH_CAN = re.compile(r"(?<![可功才技智本体性不很最更太])能(?![力够源量耐的])(?=[一-鿿])")
 _ZH_WILL = re.compile(r"(?<=[我你他她它们也都就还才又将])会(?![议计员长场话所馆堂谈费期上的])(?=[一-鿿])")
-_ZH_MODAL_SWAPS = ((_ZH_MAY, "必须"), (_ZH_CAN, "必须"), (_ZH_WILL, "必须"))
+# 会 → 要 adds one content type where 必须 adds two, so it passes where the edit itself already added a word.
+_ZH_MODAL_SWAPS = ((_ZH_MAY, "必须"), (_ZH_CAN, "必须"), (_ZH_WILL, "必须"), (_ZH_WILL, "要"))
 _EN_TENSE = re.compile(r"\b(?:was|is|did|does|had|has)\b")
 _TENSE_FLIP = {"was": "is", "is": "was", "did": "does", "does": "did", "had": "has", "has": "had"}
-_EN_APPROX = (" or so", "something like ", "-ish")
+# Each cuts the whole match and marks its group. Not the "or so" of "or something", nor "something like that", an
+# extender the edit may drop, which would leave "or that".
+_EN_APPROX = (
+    re.compile(r" (or so)(?![A-Za-z'])"),
+    re.compile(r"(?<![A-Za-z'])(something like) (?!that\b)"),
+    re.compile(r"(?<=[A-Za-z])(-ish)(?![A-Za-z])"),
+)
+# Degree words outside the protected lists, dropped only before an adjective or adverb ("a bit hard", "quite
+# expensive"): before a noun or a quantity ("a little panel", "quite a few") they are not a degree.
+_EN_DEGREE = re.compile(
+    r"(?<![A-Za-z'])(a bit|a little|pretty|fairly|quite|slightly|more or less) ([a-z]+)(?![A-Za-z'])(?: ([a-z']+))?"
+)
+# In "a little smaller remote" the a is the noun's article, so "a bit" and "a little" go only where no noun follows.
+_EN_ARTICLED = frozenset({"a bit", "a little"})
+_EN_NOT_NOUNS = (
+    fidelity.ENGLISH_FUNCTION_WORDS
+    | fidelity.ENGLISH_FILLER_WORDS
+    | frozenset({"after", "before", "because", "when", "while", "since", "until", "though", "enough", "now"})
+)
+_EN_ADJECTIVES = frozenset(
+    "bad big busy cheap clean clear close cold cool deep different early easy fast few good hard heavy high hot "  # noqa: SIM905 - running text is easier to read and edit than a list
+    "large late light long loose low mad new nice odd old quick rough safe short simple slow small soft strange "
+    "strong thick thin tight tough warm weak weird wide wrong young better worse more less bulky chunky clunky "
+    "fancy flimsy funny handy happy messy noisy pricey risky scary shiny silly sticky tiny tricky interesting "
+    "confusing boring annoying surprising worrying misleading tiring exciting frustrating disappointing "
+    "overwhelming demanding challenging promising amazing embarrassing convincing appealing daunting limiting".split()
+)
+_EN_ADJECTIVE_SUFFIXES = ("ly", "ive", "ous", "able", "ible", "ful", "less", "ical", "ish", "ent", "ant")
+_EN_NOT_ADJECTIVES = frozenset(
+    "family supply reply assembly ally rally belly jelly bully monopoly anomaly only student client parent event "  # noqa: SIM905 - running text is easier to read and edit than a list
+    "agent assistant restaurant president percent accent talent patient detective executive incentive initiative "
+    "objective perspective".split()
+)
+# Before a verb or an adjective; not before a measure, a particle or a demonstrative (比较一下, 有点儿, 有点这个), nor
+# before a noun 有点 means "has some" of (有点时间, 有点意思).
+_ZH_DEGREE = re.compile(
+    r"(?<![做作进相])(比较)(?![一了过着的地得这那个些吧啊呢起])(?=[一-鿿A-Za-z])"
+    r"|(有点儿?)(?![儿一了过着的地得这那个些吧啊呢时钱事意问东关道用人])(?=[一-鿿A-Za-z])"
+    r"|(稍微)(?![一了过着的地得这那个些吧啊呢])(?=[一-鿿A-Za-z])"
+)
 # 左右, 差不多 and 将近 are protected qualifiers, and the 来 of 十来个 or the 多 of 三十多 leaves a different number,
 # so none of them can pass the checks.
 _ZH_NUMERAL = "〇零一二两三四五六七八九十百千万几\\d"
@@ -354,12 +401,14 @@ def _dropped(pair: Pair, cut: tuple[int, int], anchor: tuple[int, int], dropped:
 def _omits(text: str, span: tuple[int, int], content: str, *, zh: bool) -> bool:
     """Say whether dropping `text[span]` omits something rather than making an allowed edit.
 
-    `content`, the span less any lead word, must hold a content word once fillers, function words and discourse
-    markers are set aside, and the clause after the span must not restart or repeat it ("we could, we should";
-    "因为这个也算是一个活动，也算是一个活动"), which would make the span an abandoned start.
+    `content`, the span less any lead word, must hold `MIN_UNIQUE_TYPES` content words (`MIN_UNIQUE_CJK_TYPES`
+    characters in Mandarin) the rest of the edit lacks once fillers, function words and discourse markers are set
+    aside. The clause after the span must not restart or repeat
+    it ("we could, we should"; "因为这个也算是一个活动，也算是一个活动"), which would make the span an abandoned start.
     """
-    rest = _DISCOURSE.sub(" ", content.casefold())
-    if not fidelity.measure(rest, rest).content_types:
+    words_left = _DISCOURSE.sub(" ", content.casefold())
+    unique = fidelity.measure(words_left, text[: span[0]] + text[span[1] :]).missing
+    if len(unique) < (MIN_UNIQUE_CJK_TYPES if zh else MIN_UNIQUE_TYPES):
         return False
     following = _CLAUSE.match(text, span[1] + 1)
     if not following:
@@ -383,6 +432,16 @@ def _d1(pair: Pair) -> Iterator[_Candidate]:
             yield found
 
 
+def _adjective(word: str) -> bool:
+    if word in _EN_ADJECTIVES:
+        return True
+    # A comparative of a listed adjective: nicer, bigger, easier.
+    stems = (word[:-2], word[:-1], word[:-3], word[:-3] + "y") if word.endswith("er") else ()
+    if any(stem in _EN_ADJECTIVES for stem in stems):
+        return True
+    return word not in _EN_NOT_ADJECTIVES and not word.endswith("ment") and word.endswith(_EN_ADJECTIVE_SUFFIXES)
+
+
 def _d2(pair: Pair) -> Iterator[_Candidate]:
     text = collapse(pair.edited)
     if pair.language == "zh":
@@ -390,14 +449,22 @@ def _d2(pair: Pair) -> Iterator[_Candidate]:
             span = match.span(match.lastindex or 0)
             if found := _dropped(pair, span, _context(text, *span, zh=True), span):
                 yield found
-        return
-    for phrase in _EN_APPROX:
-        for at in occurrences(phrase, text):
-            core = phrase.strip()
-            offset = phrase.index(core)
-            span = (at + offset, at + offset + len(core))
-            if found := _dropped(pair, (at, at + len(phrase)), span, span):
+        for match in _ZH_DEGREE.finditer(text):
+            span = match.span(match.lastindex or 0)
+            if found := _dropped(pair, span, _context(text, *span, zh=True), span):
                 yield found
+        return
+    for pattern in _EN_APPROX:
+        for match in pattern.finditer(text):
+            if found := _dropped(pair, match.span(), match.span(1), match.span(1)):
+                yield found
+    for match in _EN_DEGREE.finditer(text):
+        if _sentence_start(text, match.start()) or not _adjective(match[2]):
+            continue
+        if match[1] in _EN_ARTICLED and match[3] and match[3] not in _EN_NOT_NOUNS:
+            continue
+        if found := _dropped(pair, (match.start(1), match.start(2)), (match.start(1), match.end(2)), match.span(1)):
+            yield found
 
 
 def _d3(pair: Pair) -> Iterator[_Candidate]:
