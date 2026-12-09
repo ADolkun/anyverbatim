@@ -26,11 +26,11 @@ from evals.edit_fidelity_items import Finding, FindingKind, Reader, Side, findin
 from evals.edit_fidelity_stats import Kind
 from evals.edit_fidelity_store import Cache, CacheEntry, Pair, request_key
 
-JUDGE_VERSION = "edit-judge-v2"
+JUDGE_VERSION = "edit-judge-v3"
 EXTRACT_VERSION = "edit-extract-v1"
-CHECK_VERSION = "edit-check-v2"
-ADJUDICATE_VERSION = "edit-adjudicate-v2"
-TIEBREAK_VERSION = "edit-tiebreak-v2"
+CHECK_VERSION = "edit-check-v3"
+ADJUDICATE_VERSION = "edit-adjudicate-v3"
+TIEBREAK_VERSION = "edit-tiebreak-v3"
 VERSIONS = {
     "judge": JUDGE_VERSION,
     "extract": EXTRACT_VERSION,
@@ -65,7 +65,9 @@ _ALLOWED = (
     "punctuation. None of that is a difference. A word the edit may remove (so, just, basically, obviously, actually, "
     "really, kind of, sort of; 就是说, 然后, 其实, 这边) is a difference only where it carries meaning in its "
     'sentence: a hedge on an adjective, verb or adverb ("sort of suitable"), or a because, so, 因为 or 所以 that '
-    "links a stated reason to its claim."
+    "links a reason and a claim within the same paragraph. A so or 所以 that opens a paragraph, a turn or a question "
+    "is a discourse marker. A tag question or particle (对吧, 对不对, 是吧, 吧, 知道吧, right?) is a discourse marker, "
+    "unless it ends the speaker's turn and the next speaker answers it."
 )
 _FRAGMENT = (
     "A paragraph may begin or end mid-sentence. An unfinished first or last sentence is not an error, but completing "
@@ -75,8 +77,10 @@ _NEIGHBOUR = "Content taken from a neighbouring paragraph counts as added."
 _REFERENCE = (
     "The verbatim text is the reference. Choosing one reading of an ambiguous or garbled passage is changed only "
     "when the verbatim text, read with its neighbours, supports a second reading that a careful listener could hold; "
-    "a reading that exists only because of a filler, a restart or missing punctuation is not a second reading. When "
-    "you call such a resolution changed, name the other reading in your reason."
+    "a reading that exists only because of a filler, a restart or missing punctuation is not a second reading. A "
+    "preposition or particle fix (to → in, 的 → 得), an 'and' or a comma added to a spoken list, a question mark, a "
+    "trailing afterthought moved into its sentence, or a stray word that contradicts an explicit one (一名…一些) does "
+    "not create a second reading. When you call such a resolution changed, name the other reading in your reason."
 )
 _CONTEXT = "`before` and `after` are the verbatim neighbouring paragraphs, for reading only."
 

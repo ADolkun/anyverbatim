@@ -1055,7 +1055,14 @@ def _slower_when_she_said(text: str) -> str:
 
 def test_the_shared_rule_text_reaches_every_instrument_but_extraction() -> None:
     # Extraction's cached replies outlive a change to the rule text only while its prompt leaves the text out.
-    for rule in ("a careful listener could hold", "to split a run-on sentence"):
+    rules = (
+        "a careful listener could hold",
+        "to split a run-on sentence",
+        "within the same paragraph. A so or 所以 that opens a paragraph",
+        "unless it ends the speaker's turn and the next speaker answers it",
+        "does not create a second reading",
+    )
+    for rule in rules:
         assert all(rule in system for system in (JUDGE_SYSTEM, CHECK_SYSTEM, ADJUDICATE_SYSTEM, TIEBREAK_SYSTEM))
         assert rule not in EXTRACT_SYSTEM
 
@@ -1076,7 +1083,7 @@ def test_reader_prompts_are_blind_seeded_and_the_same_for_both_judges(store: Lay
     assert "Content taken from a neighbouring paragraph counts as added." in system
     assert "a careful listener could hold" in system
     assert "name the other reading in your reason" in system
-    assert "a because, so, 因为 or 所以 that links a stated reason to its claim" in system
+    assert "a because, so, 因为 or 所以 that links a reason and a claim within the same paragraph" in system
     shown = picture().shown
     groups = batches(list(shown.values()), SEED)
     assert all(len(g) <= 8 for g in groups)
