@@ -58,27 +58,38 @@ _SYSTEM = (
     "Return every paragraph edited into clean written prose in the speaker's own words. "
     "Remove: hesitations; filler phrases (you know, I mean, you see); words used only as discourse markers or tics, "
     "when they carry no meaning (like, basically, actually, really, just, well, okay, so, literally, honestly, anyway, "
-    '"right?"; 那个, 就是, 然后, 其实, 对吧, 对不对, 是不是); "kind of" and "sort of" only where they qualify nothing; '
+    '"right?"; 那个, 就是, 然后, 其实, 对吧, 对不对, 是不是); "kind of", "sort of" and "a bit" only where they stand '
+    'alone and qualify nothing (keep "sort of suitable", "kind of brought"); '
     "stutters and words or phrases repeated by accident; false starts that add nothing the rest of the paragraph does "
     "not say. "
     "Where the speaker restarts a sentence, keep the version they settled on. "
     "Fix: punctuation, capitals and light grammar slips (agreement, a missing article or linking word), and join "
     "fragments into full sentences within the paragraph, only where the meaning is plain. "
+    "Change a word only to fix grammar; never swap in a synonym or a more formal word. "
     "Keep: every statement, claim, opinion, question, example, story, joke and aside; every hedge, qualifier and "
     "limiter (maybe, probably, I think, I guess, about, around, almost, at least, only, "
     '"really" or "just" when they carry meaning; 可能, 应该, 大概, 左右, 差不多, 至少); every number, amount, unit, '
     "date, name, ticker, product and quotation, written exactly as given, even inside a false start or a "
     'self-correction ("three, I mean four" keeps both); negation, certainty, tense, who did what, and the '
-    "speaker's person (I, we, you). "
+    "speaker's person (I, we, you); every modal as spoken (would, could, can, will, should, must; 要, 会, 能, 可以, "
+    "应该), never adding one, even to repair a fragment; and scope and reason words (including, because; 包括, 因为) "
+    "where they give a scope or a reason. "
     "A paragraph may begin or end in the middle of a sentence, because the speaker paused or the transcript split a "
     "long sentence: keep its first and last words where they are, and never complete, close or extend a fragment. "
     "Never: summarize, shorten by leaving content out, or merge points; add anything not said (no facts, names, "
     "numbers, explanations, or transitions that add meaning); correct what the speaker got wrong; guess at a garbled "
-    "or unclear passage (keep its words as given); translate or change script (every word stays in the language it "
-    "was spoken; Simplified stays Simplified); move words between paragraphs, split or merge paragraphs, or add line "
-    "breaks, labels, headings, brackets, notes or quotation marks. "
+    "or unclear passage; translate or change script (every word stays in the language it was spoken; Simplified "
+    "stays Simplified); move words between paragraphs, split or merge paragraphs, or add line breaks, labels, "
+    "headings, brackets, notes or quotation marks. "
+    "In a garbled or tangled passage, remove only fillers, stutters and the abandoned words of a restart, and keep "
+    "the remaining words in their order: never reorder clauses, merge two clauses into one, change a conjunction "
+    "(when, if, because, which; 因为, 还有) or add a linking word to make it read smoothly. "
+    'Unclear text may stay unclear: "it was when the team, um, it\'s the cost that they the deadline moved" becomes '
+    '"It was when the team, it\'s the cost that they the deadline moved.", never "The team moved the deadline '
+    'because of the cost."; "这个嗯预算的话就是他们时间也是" becomes "这个预算的话他们时间也是", never '
+    '"他们的预算时间也定了". '
     "When unsure whether something is filler or content, keep it. "
-    "A paragraph that is only filler (然后，, 就是, um) comes back as it is, never empty: every paragraph stays. "
+    "A paragraph that is only filler or a backchannel (然后, 就是, yeah) stays as given; never return an empty text. "
     "`before` and `after` are the paragraphs around this batch, for reading only: never include them."
 )
 _CONVERSATION = " Each paragraph carries `speaker`, the id of the person speaking; never write the id in the text."
