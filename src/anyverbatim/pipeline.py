@@ -389,28 +389,39 @@ def _finished(result: VideoResult, kind: SourceKind, out: Path | None) -> Result
     )
 
 
-def _engine_id(source: SourceKind, asr: config.AsrOptions) -> str:
+def _engine_id(asr: config.AsrOptions, *, known: bool) -> str:
+    """Return the engine for a source whose language is `known` (forced, or declared by YouTube) or not."""
     if asr.engine:
         return asr.engine
-    # E2 measured `w-runs-lid` only with detection limited to two languages; unrestricted detection labelled 12% of an
-    # English meeting Welsh, so the run policy is the default only once the user names the languages.
-    return "w-runs-lid" if source == "recording" and asr.languages else "w-prod"
+    # A known language is decoded whole in it, the path the engine evaluation chose. Per-chunk detection among all
+    # languages labelled 12% of an English meeting Welsh (E2), so with no allowed set an unknown language falls back to
+    # w-prod's single whole-file detection.
+    return "w-runs-lid" if not known and asr.languages else "w-prod"
 
 
 def check_dependencies(options: config.Options | None = None, *, source: SourceKind = "youtube") -> None:
     """Raise `DependencyError` naming the extra to install when an engine a run of this source needs is missing.
 
-    Checks the ASR engine `options` select for `source` (`[asr] engine`, else `w-runs-lid` for a recording when
-    `[asr] languages` is set, else `w-prod`), the diarizer unless `[diarize] mode` is `off` (YouTube in captions mode
-    too, since a video without a manual track falls back to ASR), and the numeric second-opinion engine when one is
-    on; each names the extra its library comes from (`whisper` or `asr`), so YouTube with the default options needs
-    both. Nothing is imported or downloaded. An unknown engine is a `ConfigError`, an unknown `source` a `ValueError`.
-    `process` runs the same check before any request.
+    Checks every ASR engine `options` can select for `source`: `[asr] engine` when set; else `w-prod` for a source
+    whose language is known (`[asr] language`, or the language a YouTube video declares) and `w-runs-lid` for one whose
+    language is not, unless `[asr] languages` is empty. A recording's language is known only when forced, while a
+    video's declared language is known only after its metadata is fetched, so YouTube is checked for both. It also
+    checks the diarizer unless `[diarize] mode` is `off` (YouTube in captions mode too, since a video without a manual
+    track falls back to ASR), and the numeric second-opinion engine when one is on. Each names the extra its library
+    comes from (`whisper` or `asr`), so the default options need both. Nothing is imported or downloaded. An unknown
+    engine is a `ConfigError`, an unknown `source` a `ValueError`. `process` runs the same check before any request.
     """
     if source not in _SOURCES:
         raise ValueError(f"source must be one of {', '.join(_SOURCES)}, not {source!r}")
     options = options or config.load_options()
-    registry.check_dependencies(registry.get(_engine_id(source, options.asr)))
+    if options.asr.language is not None:
+        known: tuple[bool, ...] = (True,)
+    elif source == "recording":
+        known = (False,)
+    else:
+        known = (False, True)
+    for each in known:
+        registry.check_dependencies(registry.get(_engine_id(options.asr, known=each)))
     diarizer = _diarizer(options.diarize)
     if diarizer is not None:
         diarize_registry.check_dependencies(diarizer)
@@ -576,7 +587,15 @@ def _run_file(
         # Caller-given metadata changes (a renamed memo) must reach the document; a plain file keeps the first run's.
         return provenance is None or _same_record(document.source, recording.source(settings.language))
 
-    result = _run_source(recording.id, sdir, settings, reuse=adapter.reuse, run=adapter.run, current=current)
+    result = _run_source(
+        recording.id,
+        sdir,
+        settings,
+        reusable=lambda: _reusable(sdir, settings, settings.language),
+        reuse=adapter.reuse,
+        run=adapter.run,
+        current=current,
+    )
     if isinstance(result.error, BusyError):
         outcome = VideoOutcome(recording.id, VideoStatus.OK, reused=(BUSY,), detail="being transcribed by another run")
         return VideoResult(outcome, name=recording.file_name)
@@ -598,12 +617,14 @@ def _no_progress(_event: ProgressEvent) -> None:
 
 @dataclass(frozen=True)
 class _Settings:
-    """One batch's settings; a batch runs one kind of source, and every source default is resolved for it."""
+    """One batch's settings; a batch runs one kind of source, and each source's engine follows its known language."""
 
     kind: SourceKind
     text: config.TextOptions
     source: Literal["asr", "captions"]
-    definition: EngineDef
+    # The engine for a source whose language is known (forced, or declared by YouTube), and for one whose is not.
+    known: EngineDef
+    unknown: EngineDef
     second_opinion: EngineDef | None
     llm: LLMClient | None
     memory_cap_bytes: int | None
@@ -616,7 +637,7 @@ class _Settings:
     clock: Callable[[], datetime]
     # The language forced on every source, else None.
     language: str | None = None
-    # The allowed set handed to a detecting engine; empty unless the batch's sources and engine use it.
+    # The allowed set handed to `unknown`; empty when it does not detect languages.
     languages: tuple[str, ...] = ()
     # The diarizer every ASR transcript of the batch is attributed with, else None.
     diarizer: DiarizerDef | None = None
@@ -625,12 +646,22 @@ class _Settings:
     def llm_id(self) -> str | None:
         return self.llm.id if self.llm is not None else None
 
-    def run_key(self) -> str:
-        """Everything a finished document depends on besides the source itself; a change means a rerun."""
+    def engine(self, language: str | None) -> tuple[EngineDef, tuple[str, ...]]:
+        """Return the engine and allowed set for a source whose known language is `language`, None when unknown."""
+        if language is not None:
+            return self.known, ()
+        return self.unknown, self.languages
+
+    def run_key(self, language: str | None) -> str:
+        """Everything a finished document depends on besides the source itself; a change means a rerun.
+
+        `language` is the source's known language, which picks its engine and whether the allowed set applies.
+        """
+        definition, languages = self.engine(language)
         versions = stage_versions()
         inputs: dict[str, JsonValue] = {
             "versions": dict[str, JsonValue](versions),
-            "engine": _engine_key(self.definition),
+            "engine": _engine_key(definition),
             "second_opinion": _engine_key(self.second_opinion) if self.second_opinion else None,
             "text": _text_key_options(self.text),
             "llm": self.llm_id,
@@ -642,8 +673,8 @@ class _Settings:
             inputs["creator_note"] = True
         if self.language is not None:
             inputs["language"] = self.language
-        if self.languages:
-            inputs["languages"] = list(self.languages)
+        if languages:
+            inputs["languages"] = list(languages)
         if self.diarizer is not None:
             # The attribution rules ride along, so a rule change rebuilds a finished document from its stored stages.
             inputs["diarizer"] = stages.diarization_run(self.diarizer).model_dump(mode="json")
@@ -663,8 +694,9 @@ def _settings(
     interactive: bool = False,
 ) -> _Settings:
     check_dependencies(options, source=kind)
-    definition = registry.get(_engine_id(kind, options.asr))
-    languages = _allowed_languages(options.asr.languages, definition) if kind == "recording" else ()
+    known = registry.get(_engine_id(options.asr, known=True))
+    unknown = registry.get(_engine_id(options.asr, known=False))
+    languages = _allowed_languages(options.asr.languages, unknown)
     second: EngineDef | None = None
     if options.text.numeric_second_opinion != "off":
         second = registry.get(options.text.numeric_second_opinion)
@@ -696,7 +728,8 @@ def _settings(
         kind=kind,
         text=text,
         source=options.asr.source,
-        definition=definition,
+        known=known,
+        unknown=unknown,
         second_opinion=second,
         llm=llm,
         memory_cap_bytes=memory_cap,
@@ -707,7 +740,7 @@ def _settings(
         video=youtube and options.ytdlp.video,
         emit=emit,
         clock=clock,
-        language=_forced_language(options.asr.language, definition),
+        language=_forced_language(options.asr.language, known),
         languages=languages,
         diarizer=_diarizer(options.diarize),
     )
@@ -784,7 +817,7 @@ class _RunHook:
     def done(self, video_id: str) -> bool:
         try:
             vdir = paths.video_dir(video_id, self.settings.out)
-            if _reusable(vdir, self.settings) is None:
+            if _reusable_video(vdir, self.settings) is None:
                 return False
             return not self.settings.video or ready_video(vdir) is not None
         except OSError, AnyverbatimError:
@@ -798,12 +831,15 @@ class _RunHook:
         return result.outcome
 
 
-def _reusable(vdir: Path, settings: _Settings) -> ContextDocument | None:
-    """Return the finished document, unless `--force` is set or it was made with other settings."""
+def _reusable(vdir: Path, settings: _Settings, language: str | None) -> ContextDocument | None:
+    """Return the finished document, unless `--force` is set or it was made with other settings.
+
+    `language` is the source's known language, which its run key depends on.
+    """
     context = vdir / CONTEXT_JSON
     if settings.force or not context.is_file():
         return None
-    mark = StageStore(vdir).load("context", stage_versions()["context"], settings.run_key(), _ContextMark)
+    mark = StageStore(vdir).load("context", stage_versions()["context"], settings.run_key(language), _ContextMark)
     if mark is None or mark.names != speakers.digest(vdir):
         return None
     data = context.read_bytes()
@@ -816,26 +852,46 @@ def _reusable(vdir: Path, settings: _Settings) -> ContextDocument | None:
         return None
 
 
+def _reusable_video(vdir: Path, settings: _Settings) -> ContextDocument | None:
+    """`_reusable` for a video, whose known language is the forced one or the one its saved metadata declares."""
+    if settings.force or not (vdir / CONTEXT_JSON).is_file():
+        return None
+    if settings.language is not None:
+        return _reusable(vdir, settings, settings.language)
+    metadata = _saved_metadata(vdir)
+    if metadata is None:
+        return None
+    return _reusable(vdir, settings, metadata.language)
+
+
+def _saved_metadata(vdir: Path) -> VideoMetadata | None:
+    try:
+        return load_metadata(vdir)
+    except OSError, ValueError, YtDlpError:
+        return None
+
+
 def _run_source(
     source_id: str,
     sdir: Path,
     settings: _Settings,
     *,
+    reusable: Callable[[], ContextDocument | None],
     reuse: Callable[[ContextDocument], VideoResult],
     run: Callable[[_Trace], VideoResult],
     current: Callable[[ContextDocument], bool] | None = None,
 ) -> VideoResult:
     """Run one source of any kind under its directory lock, and record its own failure as its outcome.
 
-    A current document is reused, its Markdown renderings written again when missing, and handed to `reuse`;
-    otherwise `run` makes it, from a cleared stage store under `--force`. `current` can reject a reusable document
-    whose source record is out of date: `run` then rebuilds it from the stored stages. Only what ends the batch is
-    raised.
+    A current document (`reusable`) is reused, its Markdown renderings written again when missing, and handed to
+    `reuse`; otherwise `run` makes it, from a cleared stage store under `--force`. `current` can reject a reusable
+    document whose source record is out of date: `run` then rebuilds it from the stored stages. Only what ends the
+    batch is raised.
     """
     trace = _Trace(source_id, settings.emit)
     try:
         with video_lock(sdir):
-            document = _reusable(sdir, settings)
+            document = reusable()
             if document is not None and current is not None and not current(document):
                 document = None
             if document is not None:
@@ -898,7 +954,9 @@ def _run_video(session: FetchSession, planned: PlannedVideo, settings: _Settings
     def run(trace: _Trace) -> VideoResult:
         return _YouTubeRun(session, planned, vdir, settings, trace).run()
 
-    return _run_source(planned.video_id, vdir, settings, reuse=reuse, run=run)
+    return _run_source(
+        planned.video_id, vdir, settings, reusable=lambda: _reusable_video(vdir, settings), reuse=reuse, run=run
+    )
 
 
 def _reused_video(
@@ -1063,15 +1121,16 @@ class _Decoding:
         return placed
 
     def asr_request(self) -> WorkerRequest:
+        definition, languages = self.settings.engine(self.language)
         request = WorkerRequest(
-            engine=self.settings.definition,
+            engine=definition,
             out_dir=str(self.store.work_dir("asr")),
             files=(
                 FileJob(
                     id=self.source_id,
                     wav=str(self.dir / WAV_NAME),
                     language=self.language,
-                    languages=self.settings.languages,
+                    languages=languages,
                 ),
             ),
             memory_cap_bytes=self.settings.memory_cap_bytes,
@@ -1110,8 +1169,14 @@ class _Decoding:
 
     @property
     def stretch_languages(self) -> bool:
-        """Whether stretches keep the language their row was decoded in; YouTube reads by the document's language."""
-        return self.settings.kind == "recording"
+        """Whether stretches keep the language their row was decoded in.
+
+        A recording always does. A video does when its language is unknown and its engine detects one per stretch;
+        otherwise it reads by the document's language, and keeps the keys it had before videos were read per stretch.
+        """
+        if self.settings.kind == "recording":
+            return True
+        return self.language is None and self.settings.engine(None)[0].language_policy() == "detect"
 
     def transcribed(self, hypotheses: Path, diarize: DiarizeRequest | None) -> Transcribed:
         rows = _read_rows(hypotheses, self.source_id)
@@ -1121,7 +1186,11 @@ class _Decoding:
             stored = diarize_protocol.load(Path(diarize.out_dir), _DIARIZE_FILE, definition.spec.id)
             diarized = stages.Diarized(definition, stored)
         return stages.from_asr_rows(
-            rows, self.settings.definition, self.language, diarized, stretch_languages=self.stretch_languages
+            rows,
+            self.settings.engine(self.language)[0],
+            self.language,
+            diarized,
+            stretch_languages=self.stretch_languages,
         )
 
     def needs_audio(self) -> bool:
@@ -1256,10 +1325,7 @@ class _YouTubeRun:
         return outcome
 
     def _local_metadata(self) -> VideoMetadata | None:
-        try:
-            return load_metadata(self.vdir)
-        except OSError, ValueError, YtDlpError:
-            return None
+        return _saved_metadata(self.vdir)
 
 
 @dataclass(frozen=True)
@@ -1375,7 +1441,8 @@ class _Transcription:
             llm_usage=(*punctuated.usage, *corrected.usage, *verified.usage),
             speaker_names=names.names,
         )
-        _write_context(prepared.dir, document, stage_versions()["context"], settings.run_key(), source.assignment)
+        run_key = settings.run_key(prepared.language)
+        _write_context(prepared.dir, document, stage_versions()["context"], run_key, source.assignment)
         self.trace.timings.append(StageTiming("write", time.monotonic() - began, reused=False))
         return document
 

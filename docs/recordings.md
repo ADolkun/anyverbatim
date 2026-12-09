@@ -245,43 +245,46 @@ Speaker names are never sent to an LLM. The text stages only see `S1`, `S2`, …
 ## Languages
 
 - **`--language CODE`** forces one spoken language for any source, a recording or a YouTube video: `zh`, `en` and the other Whisper language codes. A region suffix such as `zh-CN` is read as `zh`. An unknown code is an error. Force a language only when the whole file is in it: Whisper is known to translate speech in another language into the forced one, instead of transcribing it.
-- **`[asr] languages`** is the set of languages an engine that detects languages may choose from, for recordings only. `languages = ["zh", "en"]` limits detection to those two. Setting it also changes the default engine of recordings, as described below. The default, an empty list, allows any.
+- **`[asr] languages`** is the set of languages an engine that detects languages may choose from, for a source whose language is unknown: every recording, and a YouTube video that declares no language. The default is `["zh", "en"]`, so each stretch of such a source is decoded as Mandarin or English. An empty list, `languages = []`, allows any language and makes `w-prod` the default for such a source, as described below.
 - **`--engine ID`** (or `[asr] engine`) picks the engine for every source. The ids are listed below.
 
-The default engine depends on the source and on `[asr] languages`:
+**A recording, or a video that declares no language, in another language needs `--language` or `[asr] languages`.** With the default, every stretch is decoded as Mandarin or English, and Whisper may translate speech in any other language into one of them instead of transcribing it. Nothing warns you when that happens. Pass `--language CODE` for one source, or set `[asr] languages` for the languages you work in, as shown in [Other languages](#other-languages).
 
-- A recording with `[asr] languages` set uses `w-runs-lid`.
-- A recording without it uses `w-prod`, the same Whisper large-v3 as for YouTube. It decodes the whole file at once and detects one language for it, from the start of the file. So a recording has one language, and a Mandarin and English conversation is transcribed as if it were all in the language of its opening.
-- YouTube always uses `w-prod`, whatever `[asr] languages` says.
-- An engine you set (`--engine`, `[asr] engine`) wins for every source.
+The default engine follows one rule for every source:
+
+1. An engine you set (`--engine`, `[asr] engine`) wins.
+2. A source whose language is known uses `w-prod` in that language. The language is known when you force it with `--language`, or when a YouTube video declares one.
+3. A source whose language is unknown, which is every recording and a YouTube video that declares none, uses `w-runs-lid`. It detects each stretch's language among `[asr] languages` and decodes it with that language.
+4. With `languages = []`, such a source uses `w-prod` instead. It decodes the whole file at once and detects one language for it, among all languages, from the start of the file. So the source has one language, a Mandarin and English conversation is transcribed as if it were all in the language of its opening, and the detected language can be one nobody spoke: in the language evaluation, `w-prod` decoded an English meeting as Norwegian Nynorsk.
+
+A YouTube video declares no language when yt-dlp reports none for it: the video has no audio-track language and no original-language automatic captions. Nothing else, such as the title, the channel or the caption tracks, is consulted. `source.language` in `context.json` stays empty for it.
+
+**Sources transcribed before this default.** These are not current any more, and the next `run` that selects one decodes it again:
+
+- a recording transcribed with neither `[asr] languages` nor `[asr] engine` set, again with `w-runs-lid`;
+- a recording transcribed with `--language` while `[asr] languages` was set, again with `w-prod` in that language;
+- a YouTube video that declares no language, transcribed with no `[asr] engine` set, again with `w-runs-lid`.
+
+Pass the recording's file again, or select the memo with `memos:ID` or `memos:all` (`memos:new` never selects it). A video's WAV is remade from its kept audio with no request to YouTube, or the audio is downloaded again if it was deleted. The diarization is kept, the LLM is asked again for the batches whose text changed, which after a new decode is most of them, and speaker names are dropped with a warning, since the words changed. A video that declares a language, and any source made with `--language` and no `[asr] languages`, stays current. If a document's `transcript.languages`, shown in the `context.md` header, names a language nobody spoke, it was decoded in the wrong language: run it again. `[asr] languages = []` keeps every one of these documents current with no work.
 
 | Engine | What it is | Needs |
 |---|---|---|
-| `w-prod` | Whisper large-v3, the whole file at once. The default for YouTube, and for recordings without `[asr] languages`. | `whisper` |
+| `w-prod` | Whisper large-v3, the whole file at once. The default when the language is known, and when it is not with `languages = []`. | `whisper` |
 | `w-vad` | Whisper large-v3 in 30-second chunks; Whisper detects each chunk's language unless you force one. | `whisper`, `asr` |
 | `w-vad-lid` | Whisper large-v3 in chunks, each decoded with its own detected language. | `whisper`, `asr` |
-| `w-runs-lid` | Whisper large-v3, neighbouring same-language chunks decoded together. The default for recordings with `[asr] languages`. | `whisper`, `asr` |
+| `w-runs-lid` | Whisper large-v3, neighbouring same-language chunks decoded together. The default when the language is unknown. | `whisper`, `asr` |
 | `q-base`, `q-ctx` | Qwen3-ASR 1.7B (8-bit), without and with context. | `asr` |
 | `f-aed` | FireRedASR2 (AED). | `asr` |
 | `m-4bit` | MiMo-V2.5-ASR (4-bit). | `asr` |
 
-The [engine evaluation](../evals/results/asr-2026-11-13.md) compared `w-prod`, `w-vad`, `q-base`, `q-ctx`, `f-aed` and `m-4bit` on YouTube videos and kept `w-prod` as the default for them. The [language evaluation](../evals/results/language-2026-11-15.md) compared `w-prod`, `w-vad`, `w-vad-lid` and `w-runs-lid` on public meetings and code-switched conversations. On mixed Mandarin and English conversations `w-runs-lid` cut the mixed error rate from 43.0% to 35.2%, and it was no worse than `w-prod` on English or Mandarin meetings. Restricting detection mattered: detection among all languages labelled 12% of an English meeting corpus as Welsh and cost 10.8 points of word error rate against the same chunks restricted to two languages. That is why the run policy is the default only when you name the languages. Whisper can still translate speech it decodes under the other language, such as a short English remark inside a mostly Mandarin run: in that evaluation, 2.7% of the utterances decoded one by one came out in the wrong script, and 11% of the lines of the long conversations. Decoding each run with both language tokens reduced these translations, but not significantly, and did not lower the mixed error rate, so it was not adopted ([two-token evaluation](../evals/results/two-token-2026-11-16.md)). `[asr] languages` applies only to `w-vad-lid` and `w-runs-lid`. Diarizing needs `asr` as well, so a diarized recording needs both extras whatever the engine.
-
-Per-stretch languages need an engine that detects the language of each stretch. For a recording in more than one language, name them; for Mandarin and English:
-
-```toml
-[asr]
-languages = ["zh", "en"]
-```
-
-That selects `w-runs-lid`. Use your own languages if they are others. Without `languages`, a recording is decoded as one language, detected from the start of the file. `engine = "w-vad-lid"` selects the chunk-by-chunk variant instead.
+The [engine evaluation](../evals/results/asr-2026-11-13.md) compared `w-prod`, `w-vad`, `q-base`, `q-ctx`, `f-aed` and `m-4bit` on YouTube videos and kept `w-prod` as the default for them. The [language evaluation](../evals/results/language-2026-11-15.md) compared `w-prod`, `w-vad`, `w-vad-lid` and `w-runs-lid` on public meetings and code-switched conversations. On mixed Mandarin and English conversations `w-runs-lid` cut the mixed error rate from 43.0% to 35.2%, and it was no worse than `w-prod` on English or Mandarin meetings. Restricting detection mattered: detection among all languages labelled 12% of an English meeting corpus as Welsh and cost 10.8 points of word error rate against the same chunks restricted to two languages. That is why a source whose language is unknown defaults to `w-runs-lid` with detection restricted to Mandarin and English, and why an empty `languages` falls back to `w-prod` rather than letting each chunk pick among all languages. Whisper can still translate speech it decodes under the other language, such as a short English remark inside a mostly Mandarin run: in that evaluation, 2.7% of the utterances decoded one by one came out in the wrong script, and 11% of the lines of the long conversations. Decoding each run with both language tokens reduced these translations, but not significantly, and did not lower the mixed error rate, so it was not adopted ([two-token evaluation](../evals/results/two-token-2026-11-16.md)). `[asr] languages` applies only to `w-vad-lid` and `w-runs-lid`. Diarizing needs `asr` as well, so a diarized recording needs both extras whatever the engine.
 
 - `w-runs-lid` detects the language of each chunk, merges neighbouring chunks of the same language into runs, and decodes each run whole with its own language.
-- `w-vad-lid` decodes each chunk with its own detected language.
+- `w-vad-lid` decodes each chunk with its own detected language; `engine = "w-vad-lid"` selects it.
 
 Both need `anyverbatim[whisper,asr]`.
 
-When a recording has stretches in more than one language, each stretch is treated by its own language:
+When a recording, or a video that declares no language, has stretches in more than one language, each stretch is treated by its own language:
 
 - Chinese fillers are removed only from the Chinese stretches.
 - Simplified-Chinese conversion and full-width punctuation next to Chinese characters work on the characters, so they apply in every stretch whatever its language: Chinese inside an English stretch is converted too, and text without Chinese characters never changes.
@@ -289,7 +292,23 @@ When a recording has stretches in more than one language, each stretch is treate
 - [Chinese numerals as digits](../README.md#numerals) apply to the Chinese stretches.
 - The correction and number-check prompts say the transcript mixes languages and that every word stays in the language it was spoken in.
 
-`transcript.languages` in `context.json` lists the languages the transcript was decoded in: the document's own first, then the others by how much speech they cover. For recordings the markdown header shows them too. YouTube videos read their text by the document's language alone.
+`transcript.languages` in `context.json` lists the languages the transcript was decoded in: the document's own first, then the others by how much speech they cover. For recordings the markdown header shows them too. A YouTube video that declares no language is read per stretch, like a recording; one whose language is known, declared or forced, is read by the document's language alone.
+
+### Other languages
+
+| You need | Set | What runs |
+|---|---|---|
+| One source, in one other language | `--language es` (or `[asr] language = "es"`) | `w-prod`, decoding the whole file in Spanish. |
+| Other languages, as a rule | `[asr] languages = ["es"]`, or `["es", "en"]` for Spanish and English | `w-runs-lid`, detecting each stretch's language within that set, for every source whose language is unknown. |
+| Any language, detected once per file | `[asr] languages = []` | `w-prod`, detecting one language for the whole file among all languages, from the start of the file, with every key as before this default. |
+| A specific engine | `--engine ID` or `[asr] engine` | That engine, for every source. |
+
+```toml
+[asr]
+languages = ["es", "en"]
+```
+
+Force a language only when the whole file is in it, and list every language spoken: speech in a language outside the set may come out translated.
 
 ## Glossary
 
@@ -409,9 +428,9 @@ Set these in `~/.config/anyverbatim/config.toml`. A command-line option wins for
 | Key | Default | What it does |
 |---|---|---|
 | `[diarize] mode` | `"auto"` | `auto` and `on` diarize every source transcribed with ASR, `off` none. `--diarize/--no-diarize`. |
-| `[asr] engine` | none | The engine for every source. Without it, `w-runs-lid` for a recording when `[asr] languages` is set, else `w-prod`. `--engine`. |
+| `[asr] engine` | none | The engine for every source. Without it, `w-prod` when the language is known (forced, or declared by a YouTube video), else `w-runs-lid` unless `[asr] languages` is empty. `--engine`. |
 | `[asr] language` | none | Force one language for every source. `--language`. |
-| `[asr] languages` | `[]` | The languages a detecting engine may choose from, for recordings. Set, it makes `w-runs-lid` the recordings default. |
+| `[asr] languages` | `["zh", "en"]` | The languages a detecting engine may choose from, for a source whose language is unknown. `[]` allows any language and makes `w-prod` the default for it. |
 | `[asr] memory_cap_gib` | half of physical memory | The workers are stopped above this footprint. |
 | `[text] glossary` | `[]` | Terms for correction to prefer, at most 20. `--glossary`. |
 | `[text] numeric_second_opinion` | `"off"` | An engine id whose reading of the numbers is checked against the first. It must decode chunk by chunk and re-decode single spans, such as `w-vad`; `w-prod` and `w-runs-lid` are refused. |
@@ -433,6 +452,7 @@ Set these in `~/.config/anyverbatim/config.toml`. A command-line option wins for
 | `has no audio stream` | The file has no sound track. Nothing to transcribe. |
 | `ffmpeg cannot decode any audio stream` | Convert the file to `m4a` or `wav` with ffmpeg and pass that. |
 | `install anyverbatim[…]` | Install the extra it names. Recordings need `whisper` and `asr`. |
+| A recording, or a video that declares no language, came out in English or Chinese although it is in another language | Whisper translated it, because a source whose language is unknown is decoded as Mandarin or English by default. Run it again with `--language CODE`, or set `[asr] languages` to the languages you work in. See [Languages](#languages). |
 | `numbers not cross-checked: recordings have no captions` | Expected for recordings. Check the flagged numbers in the footnotes yourself. |
 | `gave up after 5 attempts` with `server_is_overloaded` | The LLM's server stayed overloaded through every retry. Run the same command again later; batches already done are reused. |
 | Speaker names disappeared | You re-diarized, or something changed how words were attributed. Set them again with `anyverbatim speakers`. |

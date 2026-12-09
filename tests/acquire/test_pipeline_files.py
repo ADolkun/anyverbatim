@@ -277,8 +277,8 @@ def test_a_recording_end_to_end_gives_a_2_0_document_markdown_and_index(
     assert path.read_text(encoding="utf-8") == "alpha\n.m4a\n", "the source file is never modified"
 
     (request,) = worker.calls
-    assert request.engine.spec.id == "w-prod"
-    assert request.files[0] == FileJob(id=rec_id(), wav=str(rdir / "audio.wav"), language=None)
+    assert request.engine.spec.id == "w-runs-lid"
+    assert request.files[0] == FileJob(id=rec_id(), wav=str(rdir / "audio.wav"), language=None, languages=("zh", "en"))
     assert [e.stage for e in events] == [
         "fetch",
         "asr",
@@ -426,81 +426,137 @@ def settings(kit: SessionKit, kind: pipeline.SourceKind, **asr: object) -> pipel
 
 
 @pytest.mark.parametrize("kind", ["youtube", "recording"])
-def test_an_explicit_engine_wins_for_every_source(session_kit: SessionKit, kind: pipeline.SourceKind) -> None:
-    assert settings(session_kit, kind).definition.spec.id == "w-prod"
-    assert settings(session_kit, kind, engine="w-vad").definition.spec.id == "w-vad"
+def test_the_default_engine_follows_whether_the_language_is_known_and_an_explicit_one_wins(
+    session_kit: SessionKit, kind: pipeline.SourceKind
+) -> None:
+    chosen = settings(session_kit, kind)
+    assert chosen.engine("en")[0].spec.id == "w-prod"
+    assert chosen.engine(None)[0].spec.id == "w-runs-lid"
+    explicit = settings(session_kit, kind, engine="w-vad")
+    assert {explicit.engine("en")[0].spec.id, explicit.engine(None)[0].spec.id} == {"w-vad"}
 
 
-def asr_keys(kit: SessionKit, kind: pipeline.SourceKind, **asr: object) -> tuple[str, str]:
-    decoding = pipeline._Decoding(settings(kit, kind, **asr), "src", kit.out / "src", None)
+def asr_keys(kit: SessionKit, kind: pipeline.SourceKind, known: str | None = None, **asr: object) -> tuple[str, str]:
+    decoding = pipeline._Decoding(settings(kit, kind, **asr), "src", kit.out / "src", known)
     request = decoding.asr_request()
     return decoding.asr_key(request, None), pipeline._key("asr", {"request": without_wav(request.fingerprint())})
 
 
-@pytest.mark.parametrize(
-    "asr", [{}, {"language": "zh"}, {"languages": ("zh", "en")}, {"language": "en", "languages": ("zh",)}]
-)
-def test_youtube_defaults_to_w_prod_whatever_the_languages_say(session_kit: SessionKit, asr: dict[str, object]) -> None:
+@pytest.mark.parametrize("asr", [{}, {"languages": ("zh", "en")}, {"languages": ("es",)}, {"languages": ()}])
+def test_a_youtube_video_with_a_declared_language_keeps_w_prod_and_its_keys(
+    session_kit: SessionKit, asr: dict[str, object]
+) -> None:
     youtube = settings(session_kit, "youtube", **asr)
-    assert youtube.definition.spec.id == "w-prod"
-    assert youtube.languages == ()
-    key, plain = asr_keys(session_kit, "youtube", **asr)
+    assert youtube.engine("en") == (registry.get("w-prod"), ())
+    key, plain = asr_keys(session_kit, "youtube", "en", **asr)
     assert key == plain
-    assert (
-        youtube.run_key()
-        == settings(session_kit, "youtube", **{k: v for k, v in asr.items() if k == "language"}).run_key()
+    assert key == asr_keys(session_kit, "youtube", "en", languages=())[0]
+    assert youtube.run_key("en") == settings(session_kit, "youtube", languages=()).run_key("en")
+
+
+@pytest.mark.parametrize("kind", ["youtube", "recording"])
+def test_a_forced_language_keeps_w_prod_and_the_keys_it_had_without_languages(
+    session_kit: SessionKit, kind: pipeline.SourceKind
+) -> None:
+    forced = settings(session_kit, kind, language="zh")
+    before = settings(session_kit, kind, language="zh", languages=())
+    assert forced.engine(forced.language) == (registry.get("w-prod"), ())
+    assert forced.run_key("zh") == before.run_key("zh")
+    assert asr_keys(session_kit, kind, "zh", language="zh") == asr_keys(
+        session_kit, kind, "zh", language="zh", languages=()
     )
 
 
-def test_a_recording_with_languages_defaults_to_w_runs_lid_and_sends_them_to_the_worker(
+def test_a_youtube_video_without_a_declared_language_gets_w_runs_lid_with_zh_and_en(session_kit: SessionKit) -> None:
+    youtube = settings(session_kit, "youtube")
+    assert youtube.engine(None) == (registry.get("w-runs-lid"), ("zh", "en"))
+    key, plain = asr_keys(session_kit, "youtube")
+    assert key != plain, "its stretches keep their languages, which is part of its key"
+    any_language = settings(session_kit, "youtube", languages=())
+    assert any_language.engine(None) == (registry.get("w-prod"), ())
+    key, plain = asr_keys(session_kit, "youtube", languages=())
+    assert key == plain, "read by the document's language, as before"
+
+
+def test_a_recording_defaults_to_w_runs_lid_with_zh_and_en_and_sends_them_to_the_worker(
     session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path
 ) -> None:
-    chosen = settings(session_kit, "recording", languages=("zh", "en"))
-    assert chosen.definition.spec.id == "w-runs-lid"
-    assert chosen.languages == ("zh", "en")
-    key, plain = asr_keys(session_kit, "recording", languages=("zh", "en"))
+    chosen = settings(session_kit, "recording")
+    assert chosen.engine(None) == (registry.get("w-runs-lid"), ("zh", "en"))
+    key, plain = asr_keys(session_kit, "recording")
     assert key != plain, "the stretch languages are part of its key"
 
-    options = config.load_options(overrides={"asr": {"languages": ("zh", "en")}})
-    run_files(session_kit, [media.add(tmp_path / "meeting.m4a")], options)
+    run_files(session_kit, [media.add(tmp_path / "meeting.m4a")])
     (request,) = worker.calls
     assert request.engine.spec.id == "w-runs-lid"
     assert request.files[0].languages == ("zh", "en")
     assert request.files[0].language is None
 
 
-def test_a_recording_without_languages_defaults_to_w_prod_with_unchanged_keys(session_kit: SessionKit) -> None:
-    plain = settings(session_kit, "recording")
-    assert plain.definition.spec.id == "w-prod"
-    assert plain.languages == ()
-    key, unkeyed = asr_keys(session_kit, "recording")
+def test_other_languages_replace_the_default_set(session_kit: SessionKit) -> None:
+    assert settings(session_kit, "recording", languages=("es",)).engine(None) == (registry.get("w-runs-lid"), ("es",))
+
+
+@pytest.mark.parametrize("kind", ["youtube", "recording"])
+def test_empty_languages_give_w_prod_with_the_keys_from_before_zh_and_en_were_the_default(
+    session_kit: SessionKit, kind: pipeline.SourceKind
+) -> None:
+    plain = settings(session_kit, kind, languages=())
+    assert plain.engine(None) == (registry.get("w-prod"), ())
+    key, unkeyed = asr_keys(session_kit, kind, languages=())
     assert key == unkeyed
+    # An explicit w-prod drops the allowed set, so it builds the old default's settings whatever `languages` says.
+    assert key == asr_keys(session_kit, kind, engine="w-prod")[0]
+    assert plain.run_key(None) == settings(session_kit, kind, engine="w-prod").run_key(None)
+
+
+def test_a_recording_made_with_any_language_is_decoded_again_under_the_default_and_keeps_its_diarization(
+    session_kit: SessionKit, media: Media, worker: Worker, diarizer: Diarizer, tmp_path: Path
+) -> None:
+    path = media.add(tmp_path / "meeting.m4a")
+    any_language = config.load_options(overrides={"asr": {"languages": ()}})
+    run_files(session_kit, [path], any_language)
+    _, _, events = run_files(session_kit, [path], any_language)
+    assert [e.stage for e in events] == ["skip"]
+    assert [r.engine.spec.id for r in worker.calls] == ["w-prod"]
+
+    report, _, events = run_files(session_kit, [path])
+    assert report.exit_code == 0
+    assert "asr" in [e.stage for e in events]
+    assert [r.engine.spec.id for r in worker.calls] == ["w-prod", "w-runs-lid"]
+    assert len(diarizer.calls) == 1, "diarization is keyed by the source alone"
 
 
 @pytest.mark.parametrize(
-    ("kind", "asr", "engine", "languages"),
+    ("asr", "engine", "languages"),
     [
-        ("recording", {"engine": "w-vad-lid", "languages": ("zh", "en")}, "w-vad-lid", ("zh", "en")),
-        ("recording", {"engine": "w-prod", "languages": ("zh", "en")}, "w-prod", ()),
-        ("youtube", {"engine": "w-runs-lid", "languages": ("zh", "en")}, "w-runs-lid", ()),
+        ({"engine": "w-vad-lid", "languages": ("zh", "en")}, "w-vad-lid", ("zh", "en")),
+        ({"engine": "w-vad-lid"}, "w-vad-lid", ("zh", "en")),
+        ({"engine": "w-prod", "languages": ("zh", "en")}, "w-prod", ()),
+        ({"engine": "w-prod"}, "w-prod", ()),
     ],
 )
+@pytest.mark.parametrize("kind", ["youtube", "recording"])
 def test_an_explicit_engine_beats_the_languages_default(
-    session_kit: SessionKit, kind: pipeline.SourceKind, asr: dict[str, object], engine: str, languages: tuple[str, ...]
+    session_kit: SessionKit,
+    kind: pipeline.SourceKind,
+    asr: dict[str, object],
+    engine: str,
+    languages: tuple[str, ...],
 ) -> None:
     chosen = settings(session_kit, kind, **asr)
-    assert chosen.definition.spec.id == engine
-    assert chosen.languages == languages
+    assert chosen.engine(None) == (registry.get(engine), languages)
+    assert chosen.engine("en") == (registry.get(engine), ())
 
 
-def test_a_forced_language_still_reaches_the_decode_of_a_recording_with_languages(
+def test_a_forced_language_decodes_a_recording_whole_with_w_prod(
     session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path
 ) -> None:
     options = config.load_options(overrides={"asr": {"languages": ("zh", "en"), "language": "zh"}})
     run_files(session_kit, [media.add(tmp_path / "meeting.m4a")], options)
     (request,) = worker.calls
-    assert request.engine.spec.id == "w-runs-lid"
-    assert (request.files[0].language, request.files[0].languages) == ("zh", ("zh", "en"))
+    assert request.engine.spec.id == "w-prod"
+    assert (request.files[0].language, request.files[0].languages) == ("zh", ())
 
 
 def test_an_explicit_engine_reaches_a_recordings_worker(
@@ -513,7 +569,7 @@ def test_an_explicit_engine_reaches_a_recordings_worker(
 
 def test_youtube_requests_keep_their_fingerprint(session_kit: SessionKit) -> None:
     youtube = settings(session_kit, "youtube", engine="w-runs-lid", languages=("zh", "en"))
-    assert youtube.languages == (), "the allowed set is for recordings only"
+    assert youtube.engine("en") == (registry.get("w-runs-lid"), ()), "a declared language needs no allowed set"
     request = pipeline._Decoding(youtube, "pubVideo001", session_kit.out / "pubVideo001", "en").asr_request()
     files = request.fingerprint()["files"]
     assert isinstance(files, list)
@@ -525,8 +581,6 @@ def test_youtube_requests_keep_their_fingerprint(session_kit: SessionKit) -> Non
         "context": None,
         "chunks": None,
     }
-    plain = settings(session_kit, "youtube")
-    assert plain.run_key() == settings(session_kit, "youtube", languages=("zh", "en")).run_key()
 
     recording_settings = settings(session_kit, "recording", engine="w-runs-lid", languages=("zh-Hans", "en"))
     assert recording_settings.languages == ("zh", "en")
@@ -547,11 +601,15 @@ def test_a_forced_language_reaches_the_request_the_document_and_the_run_key(
     assert recording(results[0]).language == "zh"
 
 
-def test_youtube_documents_are_unaffected_by_recording_only_settings(session_kit: SessionKit) -> None:
+def test_a_declared_videos_run_key_ignores_the_allowed_set_and_an_undeclared_ones_does_not(
+    session_kit: SessionKit,
+) -> None:
     youtube = settings(session_kit, "youtube")
-    keyed = youtube.run_key()
-    assert settings(session_kit, "youtube", languages=("zh",)).run_key() == keyed
-    assert settings(session_kit, "youtube", language="zh").run_key() != keyed, "a forced language is a choice"
+    other = settings(session_kit, "youtube", languages=("es",))
+    assert other.run_key("en") == youtube.run_key("en")
+    assert other.run_key(None) != youtube.run_key(None)
+    forced = settings(session_kit, "youtube", language="zh")
+    assert forced.run_key("zh") != youtube.run_key("zh"), "a forced language is a choice"
 
 
 def cli(kit: SessionKit, *args: str) -> CliResult:
@@ -805,8 +863,8 @@ def test_youtube_with_auto_is_diarized_like_on(session_kit: SessionKit) -> None:
     youtube = settings(session_kit, "youtube")
     assert youtube.diarizer is not None
     assert youtube.diarizer.spec.id == "d-nemotron-8bit"
-    assert youtube.run_key() == youtube_settings(session_kit, "on").run_key()
-    assert youtube.run_key() != youtube_settings(session_kit, "off").run_key()
+    assert youtube.run_key("en") == youtube_settings(session_kit, "on").run_key("en")
+    assert youtube.run_key("en") != youtube_settings(session_kit, "off").run_key("en")
     decoding = pipeline._Decoding(youtube, "pubVideo001", session_kit.out / "pubVideo001", "en")
     assert decoding.diarize_request() is not None
     assert settings(session_kit, "recording").diarizer is not None
@@ -1430,19 +1488,19 @@ def test_an_english_stretch_in_a_mandarin_recording_keeps_english_text_rules(
     assert "Use ASCII punctuation" in punctuation_system(llm, "I think so")
 
 
-def test_stretch_languages_change_only_the_asr_key_of_a_recording_with_a_chunked_engine(
-    session_kit: SessionKit,
-) -> None:
-    cases: list[tuple[pipeline.SourceKind, str]] = [
-        ("youtube", "w-runs-lid"),
-        ("youtube", "w-prod"),
-        ("recording", "w-prod"),
+def test_stretch_languages_change_only_the_asr_key_of_a_chunked_detecting_decode(session_kit: SessionKit) -> None:
+    cases: list[tuple[pipeline.SourceKind, str | None, str]] = [
+        ("youtube", "en", "w-runs-lid"),
+        ("youtube", None, "w-prod"),
+        ("youtube", None, "w-vad"),
+        ("recording", None, "w-prod"),
     ]
-    for kind, engine in cases:
-        key, plain = asr_keys(session_kit, kind, engine=engine)
-        assert key == plain, (kind, engine)
-    key, plain = asr_keys(session_kit, "recording", engine="w-runs-lid")
-    assert key != plain
+    for kind, language, engine in cases:
+        key, plain = asr_keys(session_kit, kind, language, engine=engine)
+        assert key == plain, (kind, language, engine)
+    for kind in ("youtube", "recording"):
+        key, plain = asr_keys(session_kit, kind, engine="w-runs-lid")
+        assert key != plain, kind
 
 
 def test_an_empty_glossary_keeps_the_youtube_run_key_and_a_glossary_changes_it(session_kit: SessionKit) -> None:
@@ -1457,7 +1515,7 @@ def test_an_empty_glossary_keeps_the_youtube_run_key_and_a_glossary_changes_it(s
             captions=True,
             emit=lambda _e: None,
             clock=lambda: NOW,
-        ).run_key()
+        ).run_key("en")
 
     # An empty glossary adds nothing to the key; the pin moves with each stage version bump (selection-v2 last).
     # It is the key of an undiarized document made when fillers were kept by default, which the new defaults no longer

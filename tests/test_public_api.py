@@ -177,7 +177,7 @@ DATACLASSES: dict[str, list[str]] = {
         "engine: str | None = None",
         "source: Literal['asr', 'captions'] = 'asr'",
         "language: str | None = None",
-        "languages: tuple[str, ...] = ()",
+        "languages: tuple[str, ...] = ('zh', 'en')",
         "memory_cap_gib: float | None = None",
     ],
     "TextOptions": [
@@ -330,43 +330,73 @@ def test_check_dependencies_names_the_extra_the_default_engine_needs(libraries: 
 def test_a_recording_needs_the_asr_extra_for_its_diarizer_or_its_engine(libraries: set[str]) -> None:
     libraries.discard("mlx_audio")
     with pytest.raises(DependencyError, match=r"d-nemotron-8bit diarizer .* install anyverbatim\[asr\]"):
-        anyverbatim.check_dependencies(source="recording")
+        anyverbatim.check_dependencies(config.load_options(overrides={"asr": {"languages": ()}}), source="recording")
     undiarized = config.load_options(overrides={"diarize": {"mode": "off"}})
-    anyverbatim.check_dependencies(undiarized, source="recording")
+    with pytest.raises(DependencyError, match=r"w-runs-lid .* install anyverbatim\[asr\]"):
+        anyverbatim.check_dependencies(undiarized, source="recording")
+    any_language = config.load_options(overrides={"asr": {"languages": ()}, "diarize": {"mode": "off"}})
+    anyverbatim.check_dependencies(any_language, source="recording")
     chosen = config.load_options(overrides={"asr": {"engine": "w-vad"}, "diarize": {"mode": "off"}})
     with pytest.raises(DependencyError, match=r"install anyverbatim\[asr\]"):
         anyverbatim.check_dependencies(chosen, source="recording")
 
 
-def test_a_recording_with_languages_defaults_to_an_engine_that_needs_the_asr_extra(libraries: set[str]) -> None:
+def test_a_recording_needs_the_asr_extra_for_its_default_engine_unless_languages_is_empty(libraries: set[str]) -> None:
     libraries.discard("mlx_audio")
-    named = config.load_options(overrides={"asr": {"languages": ("zh", "en")}, "diarize": {"mode": "off"}})
-    with pytest.raises(DependencyError, match=r"w-runs-lid .* install anyverbatim\[asr\]"):
-        anyverbatim.check_dependencies(named, source="recording")
-    anyverbatim.check_dependencies(named, source="youtube")
-    anyverbatim.check_dependencies(config.load_options(overrides={"diarize": {"mode": "off"}}), source="recording")
-    explicit = config.load_options(
-        overrides={"asr": {"languages": ("zh", "en"), "engine": "w-prod"}, "diarize": {"mode": "off"}}
-    )
+    named = config.load_options(overrides={"asr": {"languages": ("es",)}, "diarize": {"mode": "off"}})
+    for source in typing.get_args(SourceKind):
+        with pytest.raises(DependencyError, match=r"w-runs-lid .* install anyverbatim\[asr\]"):
+            anyverbatim.check_dependencies(named, source=source)
+    any_language = config.load_options(overrides={"asr": {"languages": ()}, "diarize": {"mode": "off"}})
+    anyverbatim.check_dependencies(any_language, source="recording")
+    explicit = config.load_options(overrides={"asr": {"engine": "w-prod"}, "diarize": {"mode": "off"}})
     anyverbatim.check_dependencies(explicit, source="recording")
 
 
 @pytest.mark.parametrize("asr_source", ["asr", "captions"])
-def test_youtube_needs_the_asr_extra_unless_diarization_is_off(libraries: set[str], asr_source: str) -> None:
+def test_youtube_needs_the_asr_extra_for_its_diarizer_unless_diarization_is_off(
+    libraries: set[str], asr_source: str
+) -> None:
     libraries.discard("mlx_audio")
     for mode in ("auto", "on"):
-        options = config.load_options(overrides={"asr": {"source": asr_source}, "diarize": {"mode": mode}})
+        options = config.load_options(
+            overrides={"asr": {"source": asr_source, "languages": ()}, "diarize": {"mode": mode}}
+        )
         with pytest.raises(
             DependencyError, match=r"install anyverbatim\[asr\].* or turn diarization off with .*DiarizeOptions"
         ):
             anyverbatim.check_dependencies(options, source="youtube")
-    off = config.load_options(overrides={"asr": {"source": asr_source}, "diarize": {"mode": "off"}})
+    off = config.load_options(overrides={"asr": {"source": asr_source, "languages": ()}, "diarize": {"mode": "off"}})
     anyverbatim.check_dependencies(off, source="youtube")
+
+
+@pytest.mark.parametrize("asr_source", ["asr", "captions"])
+def test_undiarized_youtube_needs_the_asr_extra_for_a_video_that_declares_no_language(
+    libraries: set[str], asr_source: str
+) -> None:
+    libraries.discard("mlx_audio")
+    off = config.load_options(overrides={"asr": {"source": asr_source}, "diarize": {"mode": "off"}})
+    with pytest.raises(DependencyError, match=r"w-runs-lid .* install anyverbatim\[asr\]"):
+        anyverbatim.check_dependencies(off, source="youtube")
+    for asr in ({"language": "zh"}, {"languages": ()}, {"engine": "w-prod"}):
+        options = config.load_options(overrides={"asr": {"source": asr_source, **asr}, "diarize": {"mode": "off"}})
+        anyverbatim.check_dependencies(options, source="youtube")
+
+
+@pytest.mark.parametrize("source", ["youtube", "recording"])
+def test_a_forced_language_with_diarization_off_needs_only_the_whisper_extra(
+    libraries: set[str], source: SourceKind
+) -> None:
+    libraries.discard("mlx_audio")
+    forced = config.load_options(overrides={"asr": {"language": "en"}, "diarize": {"mode": "off"}})
+    anyverbatim.check_dependencies(forced, source=source)
 
 
 def test_check_dependencies_checks_the_second_opinion_engine(libraries: set[str]) -> None:
     libraries.discard("mlx_audio")
-    second = config.load_options(overrides={"text": {"numeric_second_opinion": "w-vad"}, "diarize": {"mode": "off"}})
+    second = config.load_options(
+        overrides={"asr": {"languages": ()}, "text": {"numeric_second_opinion": "w-vad"}, "diarize": {"mode": "off"}}
+    )
     with pytest.raises(DependencyError, match=r"anyverbatim\[asr\]"):
         anyverbatim.check_dependencies(second)
 
