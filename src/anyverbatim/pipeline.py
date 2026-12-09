@@ -587,15 +587,7 @@ def _run_file(
         # Caller-given metadata changes (a renamed memo) must reach the document; a plain file keeps the first run's.
         return provenance is None or _same_record(document.source, recording.source(settings.language))
 
-    result = _run_source(
-        recording.id,
-        sdir,
-        settings,
-        reusable=lambda: _reusable(sdir, settings, settings.language),
-        reuse=adapter.reuse,
-        run=adapter.run,
-        current=current,
-    )
+    result = _run_source(recording.id, sdir, settings, reuse=adapter.reuse, run=adapter.run, current=current)
     if isinstance(result.error, BusyError):
         outcome = VideoOutcome(recording.id, VideoStatus.OK, reused=(BUSY,), detail="being transcribed by another run")
         return VideoResult(outcome, name=recording.file_name)
@@ -817,7 +809,7 @@ class _RunHook:
     def done(self, video_id: str) -> bool:
         try:
             vdir = paths.video_dir(video_id, self.settings.out)
-            if _reusable_video(vdir, self.settings) is None:
+            if _reusable(vdir, self.settings) is None:
                 return False
             return not self.settings.video or ready_video(vdir) is not None
         except OSError, AnyverbatimError:
@@ -831,44 +823,35 @@ class _RunHook:
         return result.outcome
 
 
-def _reusable(vdir: Path, settings: _Settings, language: str | None) -> ContextDocument | None:
-    """Return the finished document, unless `--force` is set or it was made with other settings.
-
-    `language` is the source's known language, which its run key depends on.
-    """
+def _reusable(vdir: Path, settings: _Settings) -> ContextDocument | None:
+    """Return the finished document, unless `--force` is set or it was made with other settings."""
     context = vdir / CONTEXT_JSON
     if settings.force or not context.is_file():
         return None
-    mark = StageStore(vdir).load("context", stage_versions()["context"], settings.run_key(language), _ContextMark)
-    if mark is None or mark.names != speakers.digest(vdir):
+    record = StageStore(vdir).record("context", _ContextMark)
+    if record is None or record.version != stage_versions()["context"] or record.output.names != speakers.digest(vdir):
         return None
     data = context.read_bytes()
-    if hashlib.sha256(data).hexdigest() != mark.sha256:
+    if hashlib.sha256(data).hexdigest() != record.output.sha256:
         return None
     try:
-        return load_document(data.decode("utf-8"))
+        document = load_document(data.decode("utf-8"))
     except ContractError:
         # A document this reader can no longer load (a contract change) is rebuilt from the stored stages.
         return None
+    return document if record.key == settings.run_key(_built_language(settings, document)) else None
 
 
-def _reusable_video(vdir: Path, settings: _Settings) -> ContextDocument | None:
-    """`_reusable` for a video, whose known language is the forced one or the one its saved metadata declares."""
-    if settings.force or not (vdir / CONTEXT_JSON).is_file():
-        return None
+def _built_language(settings: _Settings, document: ContextDocument) -> str | None:
+    """Return the known language a finished document's run key was computed with.
+
+    A forced language comes from the settings, which the key also holds. A video's declared language comes from the
+    document, not from the saved metadata: yt-dlp may report a language later (a re-extraction for `--video`), and a
+    document must be redone only when its settings change.
+    """
     if settings.language is not None:
-        return _reusable(vdir, settings, settings.language)
-    metadata = _saved_metadata(vdir)
-    if metadata is None:
-        return None
-    return _reusable(vdir, settings, metadata.language)
-
-
-def _saved_metadata(vdir: Path) -> VideoMetadata | None:
-    try:
-        return load_metadata(vdir)
-    except OSError, ValueError, YtDlpError:
-        return None
+        return settings.language
+    return document.source.language if isinstance(document.source, YouTubeSource) else None
 
 
 def _run_source(
@@ -876,22 +859,21 @@ def _run_source(
     sdir: Path,
     settings: _Settings,
     *,
-    reusable: Callable[[], ContextDocument | None],
     reuse: Callable[[ContextDocument], VideoResult],
     run: Callable[[_Trace], VideoResult],
     current: Callable[[ContextDocument], bool] | None = None,
 ) -> VideoResult:
     """Run one source of any kind under its directory lock, and record its own failure as its outcome.
 
-    A current document (`reusable`) is reused, its Markdown renderings written again when missing, and handed to
-    `reuse`; otherwise `run` makes it, from a cleared stage store under `--force`. `current` can reject a reusable
-    document whose source record is out of date: `run` then rebuilds it from the stored stages. Only what ends the
-    batch is raised.
+    A current document is reused, its Markdown renderings written again when missing, and handed to `reuse`;
+    otherwise `run` makes it, from a cleared stage store under `--force`. `current` can reject a reusable document
+    whose source record is out of date: `run` then rebuilds it from the stored stages. Only what ends the batch is
+    raised.
     """
     trace = _Trace(source_id, settings.emit)
     try:
         with video_lock(sdir):
-            document = reusable()
+            document = _reusable(sdir, settings)
             if document is not None and current is not None and not current(document):
                 document = None
             if document is not None:
@@ -954,9 +936,7 @@ def _run_video(session: FetchSession, planned: PlannedVideo, settings: _Settings
     def run(trace: _Trace) -> VideoResult:
         return _YouTubeRun(session, planned, vdir, settings, trace).run()
 
-    return _run_source(
-        planned.video_id, vdir, settings, reusable=lambda: _reusable_video(vdir, settings), reuse=reuse, run=run
-    )
+    return _run_source(planned.video_id, vdir, settings, reuse=reuse, run=run)
 
 
 def _reused_video(
@@ -1325,7 +1305,10 @@ class _YouTubeRun:
         return outcome
 
     def _local_metadata(self) -> VideoMetadata | None:
-        return _saved_metadata(self.vdir)
+        try:
+            return load_metadata(self.vdir)
+        except OSError, ValueError, YtDlpError:
+            return None
 
 
 @dataclass(frozen=True)

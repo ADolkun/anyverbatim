@@ -497,6 +497,73 @@ def test_other_languages_replace_the_default_set(session_kit: SessionKit) -> Non
     assert settings(session_kit, "recording", languages=("es",)).engine(None) == (registry.get("w-runs-lid"), ("es",))
 
 
+# Computed with the same helpers on 8bf7b93, the commit before Mandarin and English became the default; they move with
+# each stage version bump. YouTube's run key never held its declared language, so one value serves both cases.
+BEFORE_DEFAULT = {
+    "recording_forced_zh": (
+        "d081ac2bbe795d7b6f1c4c30ba0b751dd0c6a17ffdd13b7a2eff6eb9583ff2ca",
+        "e7b0e89ff3f494bd7c089dd7cd9dc8a5b96d7c5b692fb59c95f9bbc43b4a595e",
+    ),
+    "recording_any": (
+        "aa7bdf63ce5d4757d99beec9f44384fd9124347e7cebb746b4b6279dd7e5b853",
+        "3e9cf3c4ff243b74c482b4b1d96b0853b89db87ae2718487c4d2439b2ff393cf",
+    ),
+    "recording_zh_en": (
+        "817baf3a770ff7e89a442258229dd4f0619681b26c9e935a391e23b54e8180a0",
+        "a35d47f0d2c378cde8b75987c115174124ef3e563858a0859c8805216d9f773d",
+    ),
+    "youtube_undeclared": (
+        "f244e69dbe149354bd9ad5406478261fedb88dd5d7d18e7da5d815966ea782c1",
+        "3e9cf3c4ff243b74c482b4b1d96b0853b89db87ae2718487c4d2439b2ff393cf",
+    ),
+    "youtube_declared_en": (
+        "f244e69dbe149354bd9ad5406478261fedb88dd5d7d18e7da5d815966ea782c1",
+        "662dc11ae87ec8c9861b6675dd237f8e04efd9c5009ea99a44c9139e0a035e0d",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("pin", "kind", "known", "asr"),
+    [
+        ("recording_forced_zh", "recording", "zh", {"language": "zh"}),
+        ("recording_any", "recording", None, {"languages": ()}),
+        ("recording_zh_en", "recording", None, {"languages": ("zh", "en")}),
+        ("recording_zh_en", "recording", None, {}),
+        ("youtube_undeclared", "youtube", None, {"languages": ()}),
+        ("youtube_declared_en", "youtube", "en", {}),
+        ("youtube_declared_en", "youtube", "en", {"languages": ()}),
+    ],
+)
+def test_keys_that_must_not_move_equal_the_values_from_before_the_default_changed(
+    session_kit: SessionKit, pin: str, kind: pipeline.SourceKind, known: str | None, asr: dict[str, object]
+) -> None:
+    run_key = settings(session_kit, kind, **asr).run_key(known)
+    assert (run_key, asr_keys(session_kit, kind, known, **asr)[0]) == BEFORE_DEFAULT[pin]
+
+
+def test_an_undeclared_video_with_any_language_keeps_the_run_key_of_a_declared_one(session_kit: SessionKit) -> None:
+    any_language = settings(session_kit, "youtube", languages=()).run_key(None)
+    assert any_language == settings(session_kit, "youtube").run_key("en") == BEFORE_DEFAULT["youtube_undeclared"][0]
+
+
+@pytest.mark.parametrize("kind", ["youtube", "recording"])
+def test_an_unknown_allowed_language_is_refused_for_every_source(
+    session_kit: SessionKit, kind: pipeline.SourceKind
+) -> None:
+    with pytest.raises(ConfigError, match=r"asr\.languages = \['xx'\] cannot run with w-runs-lid"):
+        settings(session_kit, kind, languages=("xx",))
+
+
+def test_an_unknown_allowed_language_stops_a_recording_before_its_audio_is_read(
+    session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path
+) -> None:
+    path = media.add(tmp_path / "meeting.m4a")
+    with pytest.raises(ConfigError):
+        run_files(session_kit, [path], config.load_options(overrides={"asr": {"languages": ("xx",)}}))
+    assert (media.converted, worker.calls) == ([], [])
+
+
 @pytest.mark.parametrize("kind", ["youtube", "recording"])
 def test_empty_languages_give_w_prod_with_the_keys_from_before_zh_and_en_were_the_default(
     session_kit: SessionKit, kind: pipeline.SourceKind

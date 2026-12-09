@@ -322,6 +322,49 @@ def test_a_video_without_a_declared_language_made_with_any_language_is_decoded_a
     assert len(yt.labels("audio")) == audio_calls, "no audio download"
 
 
+def declare_later(kit: SessionKit, yt: FakeYtDlp, language: str) -> None:
+    """Stand in for a re-extraction (as `--video` makes) after which yt-dlp reports a language it did not before."""
+    yt.language[UNDECLARED] = language
+    path = info_path(kit.out / UNDECLARED)
+    info = json.loads(path.read_text(encoding="utf-8"))
+    info["language"] = language
+    path.write_text(json.dumps(info), encoding="utf-8")
+
+
+def test_a_language_yt_dlp_reports_later_does_not_redo_a_document_made_under_the_same_settings(
+    session_kit: SessionKit, worker: FakeWorker
+) -> None:
+    yt = undeclared_yt(session_kit)
+    _, first, _ = run(session_kit, yt, [UNDECLARED])
+    declare_later(session_kit, yt, "zh")
+    calls = len(yt.calls)
+
+    _, again, events = run(session_kit, yt, [UNDECLARED])
+    assert [e.stage for e in events] == ["skip"]
+    assert again[0].document == first[0].document
+    assert [call.engine.spec.id for call in worker.calls] == ["w-runs-lid"]
+    assert len(yt.calls) == calls
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ({}, {"language": "zh"}),
+        ({"language": "zh"}, {}),
+        ({}, {"languages": ("es",)}),
+        ({"languages": ()}, {}),
+    ],
+)
+def test_a_changed_language_setting_redoes_a_video_that_declares_no_language(
+    session_kit: SessionKit, worker: FakeWorker, before: dict[str, object], after: dict[str, object]
+) -> None:
+    yt = undeclared_yt(session_kit)
+    run(session_kit, yt, [UNDECLARED], options=config.load_options(overrides={"asr": before}))
+    _, _, events = run(session_kit, yt, [UNDECLARED], options=config.load_options(overrides={"asr": after}))
+    assert "skip" not in [e.stage for e in events]
+    assert len(worker.calls) == 2, "the engine or its allowed set changed, so the audio is decoded again"
+
+
 def test_process_returns_the_document(session_kit: SessionKit, worker: FakeWorker) -> None:
     yt = session_kit.yt()
     result = process(PUBLIC, out=session_kit.out, runner_factory=lambda _sleep: yt, progress=lambda _event: None)
@@ -1028,6 +1071,13 @@ def test_process_returns_a_finished_document_despite_a_stop_on_a_successful_call
     cooldown = session.read_cooldown()
     assert cooldown is not None
     assert cooldown.signal is Signal.BOT_CHECK
+
+
+def test_an_unknown_allowed_language_fails_before_any_request(session_kit: SessionKit, worker: FakeWorker) -> None:
+    yt = session_kit.yt()
+    with pytest.raises(ConfigError, match=r"asr\.languages = \['xx'\]"):
+        run(session_kit, yt, options=config.load_options(overrides={"asr": {"languages": ("xx",)}}))
+    assert (yt.calls, worker.calls) == ([], [])
 
 
 def test_a_missing_engine_extra_fails_before_any_request(
