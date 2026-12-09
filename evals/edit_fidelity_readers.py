@@ -45,7 +45,17 @@ CONTEXT_CHARS = 400
 RETRIES = 3
 BACKOFF_S = (30.0, 60.0, 120.0)
 # Matched in the provider's message: these need the owner (a reset, a sign-in), not another attempt.
-STOP_MARKERS = ("plan usage", "rate limit", "anyverbatim login", "login was rejected", "sign-in", "sign in")
+# ChatGPT reports a subscription limit only by its stream error code (subscription_sharing_usage_limit_exceeded).
+STOP_MARKERS = (
+    "plan usage",
+    "rate limit",
+    "usage_limit",
+    "usage limit",
+    "anyverbatim login",
+    "login was rejected",
+    "sign-in",
+    "sign in",
+)
 
 _ALLOWED = (
     "The edit was allowed to remove hesitations, fillers, discourse markers, false starts, stutters and repetitions, "

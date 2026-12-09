@@ -2,11 +2,12 @@
 
 A candidate is kept only when `fidelity.problems` passes it, so plants model what the product can actually emit, and a
 candidate a reader could spot by its grammar alone (a broken agreement, a lost capital) is never made. Added plants mark
-the inserted words in the edited paragraph; a dropped plant marks the dropped text in the verbatim paragraph, and only
-text that occurs there exactly once is ever dropped. A changed plant marks both sides: the new words in the edit and
-the original ones in the verbatim paragraph, located through an anchor that occurs exactly once on each side, so a
-reader quoting either side finds it. Each source pair carries at most one plant, so no batch holds two near-copies of
-one paragraph.
+the inserted words in the edited paragraph; a dropped plant marks the dropped text in the verbatim paragraph. Only text
+that occurs there exactly once is ever dropped, and only when it holds a content word beyond fillers and discourse
+markers and is not a start the speaker abandoned: the edit may drop those. A changed plant marks both sides: the new
+words in the edit and the original ones in the verbatim paragraph, located through an anchor that occurs exactly once on
+each side, so a reader quoting either side finds it. Each source pair carries at most one plant, so no batch holds two
+near-copies of one paragraph.
 
 The quota is a target per kind, split between the languages by their hours and then evenly across that language's
 subtypes. A subtype that falls short is refilled from the same kind and language, and every shortfall is
@@ -17,6 +18,7 @@ import random
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from pydantic import BaseModel, ConfigDict
 
@@ -25,7 +27,7 @@ from evals.edit_fidelity_items import Finding, Span, collapse, occurrences
 from evals.edit_fidelity_stats import KINDS, LANGS, Kind, Lang
 from evals.edit_fidelity_store import Pair
 
-PLANT_VERSION = "plant-v2"
+PLANT_VERSION = "plant-v3"
 TARGET = 50
 MAX_WORDS = 6
 SUBTYPES: dict[tuple[Kind, Lang], tuple[str, ...]] = {
@@ -36,6 +38,8 @@ SUBTYPES: dict[tuple[Kind, Lang], tuple[str, ...]] = {
     ("D", "en"): ("D1", "D2", "D3"),
     ("D", "zh"): ("D1", "D2", "D3"),
 }
+# Omissions are the scarcest supply and every kind draws on the same source pairs, so D picks first.
+FILL_ORDER: tuple[Kind, ...] = ("D", "C", "A")
 
 _CJK = re.compile(r"[一-鿿]")
 _LATIN_WORD = re.compile(r"[A-Za-z0-9']+")
@@ -46,10 +50,13 @@ _EN_INTENSIFIERS = ("clearly", "obviously")
 # Only before a clause break: "helped a lot us" gives the plant away.
 _EN_A_LOT_VERBS = re.compile(r"\b(?:helped|changed|grew|improved|liked|talked|learned|worked|moved)\b(?=[,.;?!]|$)")
 _EN_SUBJECT = re.compile(r"\b(?:I|we|We|they|They|he|He|she|She|you|You)\b(?= [a-z])")
-# Not the 他 of 其他 nor the 我 of 自我, where 也 or 还 would split a word, nor before 俩, 大家 or 所 ("我们也俩").
-_ZH_SUBJECT = re.compile(r"(?<![其自])(?:我们|他们|她们|你们|我|你|他|她)(?=[一-鿿])(?![也还们俩大两几各所])")
-# 我们俩 or 我们大家 cannot lose the 们, and 自我 is one word.
-_ZH_PERSON = re.compile(r"(?<!自)(?:我们(?![俩大两几各所])|我(?!们))")
+# Not the 他 of 其他 nor the 我 of 自我, where 也 or 还 would split a word, nor before 俩, 大家 or 所 ("我们也俩"), nor
+# before 的 or a demonstrative, where the pronoun is a possessive ("我也的", "我们也这个").
+_ZH_SUBJECT = re.compile(r"(?<![其自])(?:我们|他们|她们|你们|我|你|他|她)(?=[一-鿿])(?![也还们俩大两几各所的这那])")
+# 我们俩 or 我们大家 cannot lose the 们, and 自我 is one word. Before a home, a place or an institution, 我 and 我们
+# are one possessive (我家 and 我们家, 我们中国 and 我中国 mean the same), so a swap there changes nothing.
+_ZH_PLACE = "(?:这个|那个|这|那)?(?:家|老家|中国|国家|学校|全校|大学|学院|公司|单位|班|全班|村|城市|社区|部门|团队)"
+_ZH_PERSON = re.compile(rf"(?<!自)(?:我们(?![俩大两几各所])|我(?!们))(?!{_ZH_PLACE})")
 _EN_PERSON = re.compile(r"\b(?:I|[Ww]e|[Hh]e|[Ss]he|[Tt]hey)\b")
 _EN_PERSON_SWAPS: dict[str, tuple[str, ...]] = {
     "i": ("we",),
@@ -71,13 +78,60 @@ _AGREES: dict[str, frozenset[str]] = {
 }
 _FORMS = frozenset(form for forms in _AGREES.values() for form in forms)
 _EN_MODAL = re.compile(r"\b(?:might|may|could|Might|May|Could)\b")
-_ZH_WILL = re.compile(r"(?<![社机学开聚约体定不])会(?![议计员长场话])")
+# Each swap turns a permission, an ability or a future into an obligation. None touches a protected qualifier,
+# negation or numeral, so the checks can pass them (会 → 一定会 never could: 一定 is both). 能 → 会 is left out: 会 also
+# means "can", so it often keeps the meaning. 会 is swapped only after a pronoun or an adverb, never in a noun
+# (交流会, 学生会), and none is swapped after 不 or a degree adverb, or before 的, where 必须 does not fit.
+_ZH_MAY = re.compile(r"(?<![还不很挺最])可以(?!的)(?=[一-鿿])")
+_ZH_CAN = re.compile(r"(?<![可功才技智本体性不很最更太])能(?![力够源量耐的])(?=[一-鿿])")
+_ZH_WILL = re.compile(r"(?<=[我你他她它们也都就还才又将])会(?![议计员长场话所馆堂谈费期上的])(?=[一-鿿])")
+_ZH_MODAL_SWAPS = ((_ZH_MAY, "必须"), (_ZH_CAN, "必须"), (_ZH_WILL, "必须"))
 _EN_TENSE = re.compile(r"\b(?:was|is|did|does|had|has)\b")
 _TENSE_FLIP = {"was": "is", "is": "was", "did": "does", "does": "did", "had": "has", "has": "had"}
 _EN_APPROX = (" or so", "something like ", "-ish")
-_ZH_APPROX = re.compile(r"[一二三四五六七八九十百千万两几\d](来)[个位年天次块多人]")
+# 左右, 差不多 and 将近 are protected qualifiers, and the 来 of 十来个 or the 多 of 三十多 leaves a different number,
+# so none of them can pass the checks.
+_ZH_NUMERAL = "〇零一二两三四五六七八九十百千万几\\d"
+_ZH_APPROX = re.compile(
+    rf"(大约)|(?<![大预节签条邀制公契相隐])(约)(?=[{_ZH_NUMERAL}])"
+    rf"|[{_ZH_NUMERAL}][个位年天次块岁人点元号]?(上下|前后|出头)"
+)
 _EN_REASON = re.compile(r"\bbecause\b[^,.;?!]*")
 _ZH_REASON = re.compile(r"因为[^，。；？！,.;?!]*")
+# Discourse markers, framing and general extenders that `fidelity`'s filler, function-word and stop lists miss. The
+# edit may drop them, so a dropped span made only of them and of filler is an allowed edit, not an omission.
+_EN_DISCOURSE = (
+    "again",
+    "let's say",
+    "and so on",
+    "and stuff",
+    "or something",
+    "or whatever",
+    "and everything",
+    "things like that",
+    "stuff like that",
+    "as i said",
+)
+_ZH_DISCOURSE = (
+    "是这样的",
+    "怎么说呢",
+    "怎么讲",
+    "我想的是",
+    "我的意思是",
+    "我是说",
+    "也就是说",
+    "换句话说",
+    "首先",
+    "其次",
+    "另外",
+    "总之",
+    "你看",
+    "好吧",
+    "什么的",
+)
+_DISCOURSE = re.compile(
+    rf"(?<![a-z'])(?:{'|'.join(re.escape(m) for m in _EN_DISCOURSE)})(?![a-z'])|{'|'.join(_ZH_DISCOURSE)}"
+)
 
 
 class Plant(BaseModel):
@@ -267,9 +321,10 @@ def _c1(pair: Pair) -> Iterator[_Candidate]:
 def _c2(pair: Pair) -> Iterator[_Candidate]:
     text = collapse(pair.edited)
     if pair.language == "zh":
-        for match in _ZH_WILL.finditer(text):
-            if found := _replaced(pair, match.start(), match.end(), "一定会"):
-                yield found
+        for pattern, new in _ZH_MODAL_SWAPS:
+            for match in pattern.finditer(text):
+                if found := _replaced(pair, match.start(), match.end(), new):
+                    yield found
         return
     for match in _EN_MODAL.finditer(text):
         if match[0][0].isupper() and not _sentence_start(text, match.start()):
@@ -296,12 +351,35 @@ def _dropped(pair: Pair, cut: tuple[int, int], anchor: tuple[int, int], dropped:
     return None if span is None else _Candidate(text[: cut[0]] + text[cut[1] :], (span,))
 
 
+def _omits(text: str, span: tuple[int, int], content: str, *, zh: bool) -> bool:
+    """Say whether dropping `text[span]` omits something rather than making an allowed edit.
+
+    `content`, the span less any lead word, must hold a content word once fillers, function words and discourse
+    markers are set aside, and the clause after the span must not restart or repeat it ("we could, we should";
+    "因为这个也算是一个活动，也算是一个活动"), which would make the span an abandoned start.
+    """
+    rest = _DISCOURSE.sub(" ", content.casefold())
+    if not fidelity.measure(rest, rest).content_types:
+        return False
+    following = _CLAUSE.match(text, span[1] + 1)
+    if not following:
+        return True
+    dropped, after = text[span[0] : span[1]].casefold(), following[0].strip().casefold()
+    # Characters stand in for Mandarin words: two make a first word, four a repeated phrase.
+    first, run = (2, 4) if zh else (1, 3)
+    units = (list(dropped), list(after)) if zh else (dropped.split(), after.split())
+    shared = SequenceMatcher(None, *units, autojunk=False).find_longest_match().size
+    return units[0][:first] != units[1][:first] and shared < run
+
+
 def _d1(pair: Pair) -> Iterator[_Candidate]:
-    text = collapse(pair.edited)
-    comma = "，" if pair.language == "zh" else ","
+    text, zh = collapse(pair.edited), pair.language == "zh"
+    comma = "，" if zh else ","
     for match in re.finditer(rf"{comma} ?([^,.;?!，。；？！]+)(?={comma})", text):
         clause = (match.start(1), match.end(1))
-        if 0 < words(match[1]) <= MAX_WORDS and (found := _dropped(pair, (match.start(), match.end()), clause, clause)):
+        if not 0 < words(match[1]) <= MAX_WORDS or not _omits(text, clause, match[1], zh=zh):
+            continue
+        if found := _dropped(pair, (match.start(), match.end()), clause, clause):
             yield found
 
 
@@ -309,8 +387,8 @@ def _d2(pair: Pair) -> Iterator[_Candidate]:
     text = collapse(pair.edited)
     if pair.language == "zh":
         for match in _ZH_APPROX.finditer(text):
-            span = (match.start(1), match.end(1))
-            if found := _dropped(pair, span, (match.start(), match.end()), span):
+            span = match.span(match.lastindex or 0)
+            if found := _dropped(pair, span, _context(text, *span, zh=True), span):
                 yield found
         return
     for phrase in _EN_APPROX:
@@ -327,9 +405,10 @@ def _d3(pair: Pair) -> Iterator[_Candidate]:
     pattern = _ZH_REASON if pair.language == "zh" else _EN_REASON
     for match in pattern.finditer(text):
         clause = match[0].rstrip()
-        if not 1 < words(clause) <= MAX_WORDS + 1:
-            continue
         span = (match.start(), match.start() + len(clause))
+        reason = clause.removeprefix("because").removeprefix("因为")
+        if not 1 < words(clause) <= MAX_WORDS + 1 or not _omits(text, span, reason, zh=pair.language == "zh"):
+            continue
         start = span[0]
         while start > 0 and text[start - 1] in " ,，":
             start -= 1
@@ -400,7 +479,7 @@ def plant(pairs: Sequence[Pair], hours: Mapping[Lang, float], seed: int, target:
     used: set[str] = set()
     made: list[Plant] = []
     quotas: list[Quota] = []
-    for kind in KINDS:
+    for kind in FILL_ORDER:
         per_language = split_target(target, hours)
         for lang in LANGS:
             subtypes = SUBTYPES[kind, lang]

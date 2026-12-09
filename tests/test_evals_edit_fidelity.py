@@ -40,7 +40,9 @@ from evals.edit_fidelity_readers import (
     EXTRACT_SYSTEM,
     JUDGE_SYSTEM,
     TIEBREAK_SYSTEM,
+    ProviderStopError,
     batches,
+    with_retries,
 )
 from evals.edit_fidelity_report import (
     Compare,
@@ -745,8 +747,11 @@ def test_plants_follow_the_quota_per_subtype_and_language_and_report_shortfalls(
         wanted[quota.kind, quota.language] += quota.wanted
     assert wanted == {(k, lang): 6 for k in "ACD" for lang in ("en", "zh")}
     by_subtype = {(q.subtype, q.language): q for q in made.quotas}
-    assert by_subtype["C2", "zh"].planted == 0, "一定 is a protected qualifier, so the checks reject every C2 plant"
-    assert by_subtype["C1", "zh"].planted == 6, "the shortfall is refilled from the same kind and language"
+    assert by_subtype["C2", "zh"].planted == 3, "会 → 必须 passes the checks"
+    assert by_subtype["D2", "zh"].planted == 0, "the fixtures hold no Mandarin approximator"
+    refilled = by_subtype["D1", "zh"].planted + by_subtype["D3", "zh"].planted
+    assert refilled == 6, "the shortfall is refilled from the same kind and language"
+    assert list(dict.fromkeys(q.kind for q in made.quotas)) == ["D", "C", "A"], "the scarcest kind picks pairs first"
     assert len({p.source for p in made.plants}) == len(made.plants)
     by_key = {p.key: p for p in found}
     sides = {"A": ("edited",), "C": ("edited", "verbatim"), "D": ("verbatim",)}
@@ -824,6 +829,90 @@ def test_mandarin_plants_never_split_a_word() -> None:
     text = "我们俩去了，自我感觉不错，我觉得好。"
     assert [c.edited for c in plant_mod._c1(_pair(text, language="zh"))] == ["我们俩去了，自我感觉不错，我们觉得好。"]
     assert [c.edited for c in plant_mod._a2(_pair("其他人说，他们俩去了。", language="zh"))] == []
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("I think, yeah, and different from what's out there.", "en"),
+        ("They sat back, so again, there are power implications there.", "en"),
+        ("It was fine, you know, I mean, and we left.", "en"),
+        ("We had remotes, things like that, in the room.", "en"),
+        ("Then, we could, we should press it.", "en"),
+        ("Well, the remote control, the remote control buttons are small.", "en"),
+        ("增进交流，对，让他更懂我们。", "zh"),
+        ("今天叫你过来，是这样的，我们一起交流一下。", "zh"),
+        ("我觉得，我想的是，那些学生会成员。", "zh"),
+        ("我们说，我们可以，我们应该先开会。", "zh"),
+        ("我觉得可以的，因为这个也算是一个活动，也算是一个活动。", "zh"),
+    ],
+)
+def test_a_dropped_clause_is_never_filler_discourse_or_an_abandoned_start(text: str, language: Lang) -> None:
+    assert list(plant_mod._d1(_pair(text, language=language))) == []
+
+
+def test_a_dropped_clause_or_reason_keeps_a_content_word() -> None:
+    made = [c.edited for c in plant_mod._d1(_pair("Then, in the morning, we left.", language="en"))]
+    assert made == ["Then, we left."]
+    made = [c.edited for c in plant_mod._d1(_pair("增进交流，除了这个会，让他更懂我们。", language="zh"))]
+    assert made == ["增进交流，让他更懂我们。"]
+    assert list(plant_mod._d3(_pair("这个想法不错，因为首先就是说对。", language="zh"))) == []
+    assert list(plant_mod._d3(_pair("It's fine because yeah, you know.", language="en"))) == []
+    made = [c.edited for c in plant_mod._d3(_pair("对，因为去年也是他们，因为主持的不错。", language="zh"))]
+    assert made == ["对，因为去年也是他们。"], "the start the speaker abandoned is never the one dropped"
+    made = [c.edited for c in plant_mod._d3(_pair("这个想法不错，因为成本很低。", language="zh"))]
+    assert made == ["这个想法不错。"]
+
+
+def test_a_mandarin_person_swap_skips_a_possessive_before_a_home_place_or_institution() -> None:
+    text = "我家在南方，我们中国很大，我们这个学校很好，我们觉得好。"
+    assert [c.edited for c in plant_mod._c1(_pair(text, language="zh"))] == [
+        "我家在南方，我们中国很大，我们这个学校很好，我觉得好。"
+    ]
+
+
+def test_mandarin_also_is_never_put_before_de_or_a_demonstrative() -> None:
+    made = [c.edited for c in plant_mod._a2(_pair("我的老师说，我们这个会，他明天来。", language="zh"))]
+    assert made == ["我的老师说，我们这个会，他也明天来。", "我的老师说，我们这个会，他还明天来。"]
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        ("我们明天可以去学校看看。", "我们明天必须去学校看看。"),
+        ("我能帮你做这件事。", "我必须帮你做这件事。"),
+        ("他会来参加交流会。", "他必须来参加交流会。"),
+    ],
+)
+def test_each_mandarin_modality_swap_passes_the_checks(text: str, made: str) -> None:
+    (candidate,) = plant_mod._c2(_pair(text, language="zh"))
+    assert candidate.edited == made
+    assert not fidelity.problems(text, candidate.edited)
+
+
+def test_mandarin_modality_swaps_skip_words_and_negations() -> None:
+    text = "还可以，他的能力不错，可能不会来，交流会的主持人在学生会，我们开会。"
+    assert list(plant_mod._c2(_pair(text, language="zh"))) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        ("我们大约两个小时到。", "我们两个小时到。"),
+        ("约三十个人参加了。", "三十个人参加了。"),
+        ("一百块上下的预算。", "一百块的预算。"),
+        ("五点前后开始。", "五点开始。"),
+        ("他五十出头了。", "他五十了。"),
+    ],
+)
+def test_each_mandarin_approximator_drop_passes_the_checks(text: str, made: str) -> None:
+    (candidate,) = plant_mod._d2(_pair(text, language="zh"))
+    assert candidate.edited == made
+    assert not fidelity.problems(text, candidate.edited)
+
+
+def test_mandarin_approximators_the_checks_protect_are_never_dropped() -> None:
+    assert list(plant_mod._d2(_pair("大概十来个人，三十左右，差不多五点，预约了。", language="zh"))) == []
 
 
 def test_a_changed_plant_is_found_by_a_finding_that_quotes_only_the_verbatim_side() -> None:
@@ -1037,6 +1126,20 @@ def test_a_timeout_is_retried_with_backoff_then_stops(
     result = cli("judge", "--split", "test", "--reader", "opus")
     assert result.exit_code == 1
     assert "gave up after 4 attempts" in result.stderr
+
+
+def test_a_chatgpt_usage_limit_stops_at_once_without_a_retry() -> None:
+    message = f"{SOL_X}: the stream reported an error (subscription_sharing_usage_limit_exceeded); usage unknown"
+    calls: list[None] = []
+    slept: list[float] = []
+
+    def attempt() -> None:
+        calls.append(None)
+        raise LLMUnavailableError(message)
+
+    with pytest.raises(ProviderStopError, match="subscription_sharing_usage_limit_exceeded"):
+        with_retries(attempt, sleep=slept.append)
+    assert (len(calls), slept) == (1, [])
 
 
 def _bad_quote_on_blorp(fields: dict[str, str]) -> list[dict[str, str]]:
