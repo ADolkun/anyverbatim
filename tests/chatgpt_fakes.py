@@ -119,8 +119,8 @@ def store_account(
     with chatgpt_auth._locked() as state:
         stored = State(
             state.host_id,
-            CLIENT_ID,
-            Account(
+            {SUBJECT: CLIENT_ID},
+            account=Account(
                 subject=SUBJECT,
                 email=EMAIL,
                 access_token=access,

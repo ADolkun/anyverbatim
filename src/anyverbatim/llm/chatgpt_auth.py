@@ -1,7 +1,9 @@
 """App-owned ChatGPT sign-in: OAuth with PKCE on a loopback callback, an owner-only store, and rotating refresh.
 
-One account at a time. The store keeps this machine's agent host id and the client id OpenAI registered for it, so
-signing in again reuses the registration. Tokens are never printed or logged, and errors carry safe codes only.
+One active account at a time. The store keeps this machine's agent host id and, for every account signed in here, the
+client id OpenAI registered for it, so signing in again reuses that account's registration. OpenAI binds a registration
+to one account's workspace, so another account never signs in, refreshes or revokes under it. Tokens are never printed
+or logged, and errors carry safe codes only.
 """
 
 import base64
@@ -23,7 +25,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -56,7 +58,7 @@ _REFRESH_MARGIN_S = 60.0
 # A token with less left than this is not handed out: the request it would authorize could outlive it.
 _USABLE_MARGIN_S = 30.0
 _CLOCK_SKEW_S = 30.0
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _FILE_MODE = 0o600
 _DIR_MODE = 0o700
 _MAX_STORE_BYTES = 1_048_576
@@ -149,8 +151,17 @@ class Account:
 @dataclass(frozen=True)
 class State:
     host_id: str = field(default_factory=lambda: f"urn:uuid:{uuid.uuid4()}")
-    client_id: str | None = None
+    # Each account's issued client id, keyed by its ID token subject; kept across sign-out and switching.
+    registrations: Mapping[str, str] = field(default_factory=dict[str, str])
+    # Issued to a sign-in that failed before its account was known; the next plain sign-in reuses it rather than
+    # registering this host again.
+    pending_client_id: str | None = None
     account: Account | None = None
+
+    @property
+    def client_id(self) -> str | None:
+        """The active account's own registration, the only client id its tokens are ever used with."""
+        return None if self.account is None else self.registrations.get(self.account.subject)
 
 
 @dataclass(frozen=True)
@@ -198,7 +209,7 @@ def login(
     """Sign in through the browser; the stored account is replaced only once the new one is verified.
 
     `open_url` gets the authorization URL; returning False means the browser could not be opened. `switch` shows
-    OpenAI's account chooser instead of preselecting the stored account.
+    OpenAI's account chooser instead of preselecting the stored account, and registers whichever account is chosen.
     """
     with _locked() as state:
         # The host id must be on disk before OpenAI first sees it, so the registration it makes stays ours.
@@ -210,7 +221,9 @@ def login(
     # The identity page preselects the account signed in before, so a re-sign-in while the browser session lives
     # can finish without a click.
     hint = previous.email if previous is not None and previous.email and not switch else None
-    client_id = state.client_id or DYNAMIC_CLIENT
+    # The account a switch picks is known only after the callback, and a workspace refuses another account's
+    # registration, so a switch always registers afresh.
+    client_id = DYNAMIC_CLIENT if switch else state.client_id or state.pending_client_id or DYNAMIC_CLIENT
     # Each fallback below runs at most once per sign-in, so a server that keeps refusing ends the attempt.
     reauthorized = reregistered = False
     while True:
@@ -218,16 +231,19 @@ def login(
             state.host_id, client_id, open_url=open_url, timeout_s=timeout_s, prompt=prompt, login_hint=hint
         )
         client_id = _issued_client(pending, callback)
-        # Kept before the exchange: a first sign-in that fails after this point must not register the host again.
-        _remember_client(client_id)
+        if not switch:
+            # Kept before the exchange: a sign-in that fails after this point must not register the host again. A
+            # switch keeps nothing, since its registration may belong to an account the next sign-in does not pick.
+            _remember_pending(client_id)
         try:
             payload = _exchange(pending, callback, client_id, opener)
         except ChatGPTAuthError as exc:
             if exc.code == "invalid_client" and not reregistered:
                 # OpenAI dropped the registration, or a forged callback named one. A dead client id at authorize
-                # shows an error page that never redirects, so forget it and register the host afresh, once.
+                # shows an error page that never redirects, so forget it and register the host afresh, once. Only
+                # the refused registration is forgotten; other accounts keep theirs.
                 with _locked() as current:
-                    _save(_unregistered(current))
+                    _save(_forget(current, client_id))
                 client_id = DYNAMIC_CLIENT
                 reregistered = True
                 continue
@@ -239,8 +255,12 @@ def login(
             continue
         break
     account = _credentials(payload, client_id, clock(), nonce=pending.nonce)
+    # A switch to an account that already has a registration keeps the new one rather than signing in again under
+    # the saved one: the dynamic authorization has already registered it, so a second round would not undo that.
+    # It would cost another browser trip, discard a verified grant, and could bind the workspace the account had
+    # before instead of the one just chosen. The grant and its own client id replace the saved pair together.
     with _locked() as current:
-        _save(replace(current, client_id=client_id, account=account))
+        _save(_signed_in(current, account, client_id))
     return LoginResult(account.email, PLAN_SCOPE in account.scopes)
 
 
@@ -301,7 +321,7 @@ def access_token(*, opener: Opener = https_open, clock: Callable[[], float] = ti
             # The stored sign-in is never cleared here: only a new sign-in or an explicit logout changes it. A dead
             # registration is forgotten so the next sign-in registers afresh, and the account and tokens stay.
             if exc.code == "invalid_client":
-                _save(_unregistered(state))
+                _save(_forget(state, client_id))
             elif exc.code in _TERMINAL_REFRESH_ERRORS:
                 _save(replace(state, account=replace(account, refresh_refused=True)))
             # Refresh starts minutes before expiry, so a failed one leaves a token that still works for now.
@@ -320,7 +340,7 @@ Revocation = Literal["confirmed", "unconfirmed", "no_refresh_token", "unregister
 def logout(*, opener: Opener = https_open) -> Revocation:
     """Revoke the refresh token (best effort), then clear the tokens, and say how the revocation went.
 
-    The registration and host id stay, so the next sign-in reuses them.
+    Every registration and the host id stay, so the next sign-in reuses them.
     """
     with _locked() as state:
         account = state.account
@@ -424,7 +444,8 @@ def _save(state: State) -> None:
     payload = {
         "schema_version": _SCHEMA_VERSION,
         "host_id": state.host_id,
-        "client_id": state.client_id,
+        "registrations": dict(state.registrations),
+        "pending_client_id": state.pending_client_id,
         "account": None
         if account is None
         else {
@@ -450,23 +471,51 @@ def _save(state: State) -> None:
 
 def _decode(value: object) -> State:
     raw = as_object(value)
-    if type(raw.get("schema_version")) is not int or raw["schema_version"] != _SCHEMA_VERSION:
+    version = raw.get("schema_version")
+    if type(version) is not int or version not in (1, _SCHEMA_VERSION):
         raise ValueError("schema_version")
     host_id = _string(raw, "host_id")
     if not host_id.startswith("urn:uuid:"):
         raise ValueError("host_id")
     uuid.UUID(host_id.removeprefix("urn:uuid:"))
-    client_id = raw.get("client_id")
-    if client_id is not None and (not isinstance(client_id, str) or client_id in ("", DYNAMIC_CLIENT)):
+    account = _decode_account(raw.get("account"))
+    if version == 1:
+        # Version 1 kept a single client id, issued for its stored account; with no account it came from a first
+        # sign-in that failed before the account was known.
+        client_id = _client_id(raw.get("client_id"))
+        if client_id is None:
+            return State(host_id, account=account)
+        if account is None:
+            return State(host_id, pending_client_id=client_id)
+        return State(host_id, {account.subject: client_id}, account=account)
+    stored = raw.get("registrations")
+    if not isinstance(stored, dict):
+        raise TypeError("registrations")
+    registrations: dict[str, str] = {}
+    for subject, client_id in cast("dict[object, object]", stored).items():
+        issued = _client_id(client_id)
+        if not isinstance(subject, str) or not subject or issued is None:
+            raise ValueError("registrations")
+        registrations[subject] = issued
+    return State(host_id, registrations, _client_id(raw.get("pending_client_id")), account)
+
+
+def _client_id(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value in ("", DYNAMIC_CLIENT):
         raise ValueError("client_id")
-    stored = raw.get("account")
+    return value
+
+
+def _decode_account(stored: object) -> Account | None:
     if stored is None:
-        return State(host_id, client_id)
+        return None
     fields = as_object(stored)
     scopes = fields.get("scopes")
     if not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes):
         raise ValueError("scopes")
-    account = Account(
+    return Account(
         subject=_string(fields, "subject"),
         email=_string(fields, "email", allow_empty=True),
         access_token=_string(fields, "access_token", allow_empty=True),
@@ -476,7 +525,6 @@ def _decode(value: object) -> State:
         earliest_refresh_at=_number(fields, "earliest_refresh_at"),
         refresh_refused=_flag(fields, "refresh_refused"),
     )
-    return State(host_id, client_id, account)
 
 
 def _string(value: dict[str, object], key: str, *, allow_empty: bool = False) -> str:
@@ -796,7 +844,14 @@ def _authorize_in_browser(
         while not received and time.monotonic() < server.deadline:
             server.handle_request()
     if not received:
-        raise ChatGPTAuthError(f"sign-in timed out after {timeout_s:g}s; the stored sign-in was kept", code="timeout")
+        # A sign-in OpenAI refuses ends on an error page that never redirects here, so its reason is only in the
+        # browser.
+        raise ChatGPTAuthError(
+            f"no sign-in came back from OpenAI within {timeout_s:g}s; the stored sign-in was kept. If OpenAI's page "
+            "showed an error, such as a workspace that blocks third-party apps or a ChatGPT Business workspace "
+            f"policy, ask the workspace's admin or sign in with another account (`{LOGIN_COMMAND} --switch`)",
+            code="timeout",
+        )
     return pending, received[0]
 
 
@@ -812,8 +867,17 @@ def _issued_client(pending: _Pending, callback: dict[str, str]) -> str:
     return client_id
 
 
-def _unregistered(state: State) -> State:
-    return replace(state, client_id=None)
+def _forget(state: State, client_id: str) -> State:
+    """Drop a registration OpenAI no longer accepts, from whichever account or pending sign-in holds it."""
+    registrations = {subject: issued for subject, issued in state.registrations.items() if issued != client_id}
+    pending = None if state.pending_client_id == client_id else state.pending_client_id
+    return replace(state, registrations=registrations, pending_client_id=pending)
+
+
+def _signed_in(state: State, account: Account, client_id: str) -> State:
+    pending = None if state.pending_client_id == client_id else state.pending_client_id
+    registrations = {**state.registrations, account.subject: client_id}
+    return replace(state, registrations=registrations, pending_client_id=pending, account=account)
 
 
 def _refresh_failure(exc: ChatGPTAuthError) -> ChatGPTAuthError:
@@ -828,10 +892,10 @@ def _refresh_failure(exc: ChatGPTAuthError) -> ChatGPTAuthError:
     return exc
 
 
-def _remember_client(client_id: str) -> None:
+def _remember_pending(client_id: str) -> None:
     with _locked() as state:
-        if state.client_id != client_id:
-            _save(replace(state, client_id=client_id))
+        if client_id not in (state.client_id, state.pending_client_id):
+            _save(replace(state, pending_client_id=client_id))
 
 
 def _exchange(pending: _Pending, callback: dict[str, str], client_id: str, opener: Opener) -> dict[str, object]:
