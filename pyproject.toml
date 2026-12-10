@@ -55,6 +55,7 @@ dev = [
     "zizmor>=1.32.0",
 ]
 eval = [
+    "anthropic>=2.20.0",
     "jiwer>=4.0",
     "pyannote-metrics>=4.2",
     "pyarrow>=26.0.1",

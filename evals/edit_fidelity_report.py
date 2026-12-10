@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict
 
 from anyverbatim.errors import ConfigError
 from anyverbatim.llm import LLMRequest, LLMResponse
+from evals.anthropic_api import opus_via
 from evals.edit_fidelity_items import (
     FAMILY,
     OPUS_SIDE,
@@ -94,7 +95,7 @@ OWNER_CAP = 5
 
 
 def client_id(family: Family, effort: str, sol: str) -> str:
-    return f"claude-cli:{JUDGE_MODEL}@{effort}" if family == "opus" else f"chatgpt:{sol}@{effort}"
+    return f"{opus_via()}:{JUDGE_MODEL}@{effort}" if family == "opus" else f"chatgpt:{sol}@{effort}"
 
 
 class _IdOnly:

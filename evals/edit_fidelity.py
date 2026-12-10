@@ -11,6 +11,9 @@ the owner's ``label`` writes what it shows to a file in the eval directory rathe
 
 A usage or plan limit, or a lapsed sign-in, stops a command with the provider's message, the calls made and the items
 left, and exit status 1: rerun the same command once the limit resets or after signing in, and it resumes.
+
+The Opus instruments run through the claude CLI on the owner's subscription unless `ANYVERBATIM_EVAL_OPUS_VIA` is
+`anthropic-api`, which bills `ANTHROPIC_API_KEY` instead (`evals.anthropic_api`); the client id names the transport.
 """
 
 import json
@@ -34,6 +37,7 @@ from anyverbatim.llm.protocol import LLMClient
 from anyverbatim.llm.retry import RetryingClient
 from anyverbatim.render import escape, render_edited, units
 from anyverbatim.text import edit, fidelity
+from evals.anthropic_api import AnthropicAPIClient, opus_via
 from evals.edit_fidelity_items import READERS, Family, Item, Reader, merge
 from evals.edit_fidelity_plant import PLANT_VERSION, TARGET, plant, words
 from evals.edit_fidelity_readers import (
@@ -134,11 +138,14 @@ def versions() -> dict[str, str]:
 def build_client(family: Family, effort: str, sol: str) -> LLMClient:
     """Build a real client, checked for readiness first; chatgpt never opens a browser, so a lapsed sign-in raises."""
     timeout = TIMEOUTS_S.get(effort, DEFAULT_TIMEOUT_S)
-    if family == "opus":
+    inner: LLMClient
+    if family == "opus" and opus_via() == "anthropic-api":
+        inner = AnthropicAPIClient.from_env(model=JUDGE_MODEL, effort=effort, timeout_s=timeout)
+    elif family == "opus":
         readiness = claude_cli.readiness()
         if not readiness.ready:
             raise ConfigError(readiness.detail)
-        inner: LLMClient = ClaudeCLIClient(model=JUDGE_MODEL, effort=effort, timeout_s=timeout)
+        inner = ClaudeCLIClient(model=JUDGE_MODEL, effort=effort, timeout_s=timeout)
     else:
         options = LLMOptions(provider="chatgpt", model=sol, effort=effort, timeout_s=timeout)
         check_ready(options)
