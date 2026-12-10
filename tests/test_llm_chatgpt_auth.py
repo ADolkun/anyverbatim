@@ -992,12 +992,14 @@ def test_a_pending_client_from_another_sign_in_is_never_sent_by_a_switch_and_is_
 
 def test_a_switch_refused_for_its_new_client_registers_once_more_and_keeps_the_current_account() -> None:
     stored = store_account()
-    browsers = Browsers(registering(NEW_CLIENT, OTHER_CLIENT))
+    # OpenAI may hand the switch the client the active account already holds; refusing it must not forget that one.
+    browsers = Browsers(registering(CLIENT_ID, OTHER_CLIENT))
     with pytest.raises(ChatGPTAuthError) as raised:
         switch(browsers, scripted_token_endpoint(browsers, "invalid_client", "invalid_client"))
     assert raised.value.code == "invalid_client"
     assert [b.query["client_id"] for b in browsers.rounds] == [chatgpt_auth.DYNAMIC_CLIENT] * 2
-    assert stored_state() == stored, "a client the store never saved is not forgotten from it"
+    assert stored_state().client_id == CLIENT_ID
+    assert stored_state() == stored, "a switch saved nothing, so it forgets nothing"
 
     retry = Browsers(registering(NEW_CLIENT, OTHER_CLIENT))
     switch(retry, scripted_token_endpoint(retry, "invalid_client", None, **OTHER))

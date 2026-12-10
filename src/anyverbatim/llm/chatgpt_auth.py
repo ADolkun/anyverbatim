@@ -256,11 +256,8 @@ def login(
             continue
         break
     account = _credentials(payload, client_id, clock(), nonce=pending.nonce)
-    # A switch that picks the account already stored keeps the new registration rather than signing in again under
-    # the stored one: the dynamic authorization has already registered it, so a second round would not undo that.
-    # It would cost another browser trip, discard a verified grant, and could bind the workspace the account had
-    # before instead of the one just chosen. Any pending client is dropped: it was issued for a sign-in this one
-    # has superseded, possibly in another workspace.
+    # A switch back to the stored account keeps the new registration: reauthorizing under the old one would not undo
+    # it. Any pending client is dropped, since it may belong to another workspace.
     with _locked() as current:
         _save(replace(current, pending_client_id=None, account=account))
     return LoginResult(account.email, PLAN_SCOPE in account.scopes)
@@ -296,8 +293,8 @@ def access_token(*, opener: Opener = https_open, clock: Callable[[], float] = ti
         if PLAN_SCOPE not in account.scopes:
             raise ChatGPTAuthError(STATUS_DETAIL["no_plan"], code="plan_disabled")
         now = clock()
-        client_id = state.client_id
-        if client_id is None or not account.renewable():
+        client_id = account.client_id if account.renewable() else None
+        if client_id is None:
             if account.usable(now):
                 return account.access_token
             raise ChatGPTAuthError(STATUS_DETAIL["expired"], code="expired")
@@ -487,7 +484,7 @@ def _decode(value: object) -> State:
         return State(host_id, _client_id(raw.get("pending_client_id")), _decode_account(stored))
     # Version 1 kept one client id beside the account, issued for it; with no account it came from a first sign-in
     # that failed before the account was known. A client version 1 kept before an exchange that then failed is paired
-    # with the account as it stands, so its next refresh may be refused once, which forgets it like any dead one.
+    # with the account as it stands, so its next refresh is refused once and stops renewing.
     account = _decode_account(stored)
     client_id = _client_id(raw.get("client_id"))
     if account is None:
