@@ -1,9 +1,9 @@
 """App-owned ChatGPT sign-in: OAuth with PKCE on a loopback callback, an owner-only store, and rotating refresh.
 
-One active account at a time. The store keeps this machine's agent host id and, for every account signed in here, the
-client id OpenAI registered for it, so signing in again reuses that account's registration. OpenAI binds a registration
-to one account's workspace, so another account never signs in, refreshes or revokes under it. Tokens are never printed
-or logged, and errors carry safe codes only.
+One account at a time. The store keeps this machine's agent host id and the account with the client id OpenAI issued
+with its tokens, so signing in again to that account reuses its registration. OpenAI binds a registration to the
+workspace it was issued for, so a switch to another account registers that account anew. Tokens are never printed or
+logged, and errors carry safe codes only.
 """
 
 import base64
@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -106,6 +106,9 @@ class ChatGPTAuthError(AnyverbatimError):
 class Account:
     subject: str
     email: str = ""
+    # The client id these tokens were issued to, and the only one they are refreshed or revoked with. None once
+    # OpenAI dropped the registration: the token then works but cannot renew.
+    client_id: str | None = None
     access_token: str = field(default="", repr=False)
     refresh_token: str = field(default="", repr=False)
     scopes: tuple[str, ...] = ()
@@ -115,16 +118,15 @@ class Account:
     # the stored session, but the refused token is not sent again and the account needs a new sign-in.
     refresh_refused: bool = False
 
-    def renewable(self, *, registered: bool) -> bool:
-        return bool(self.refresh_token) and registered and not self.refresh_refused
+    def renewable(self) -> bool:
+        return bool(self.refresh_token) and self.client_id is not None and not self.refresh_refused
 
-    def status(self, now: float, *, registered: bool = True) -> Status:
-        """Classify the account; without `registered` (OpenAI dropped the client) the token works but cannot renew."""
+    def status(self, now: float) -> Status:
         if not self.access_token:
             return "signed_out"
         if PLAN_SCOPE not in self.scopes:
             return "no_plan"
-        if not self.renewable(registered=registered):
+        if not self.renewable():
             if not self.usable(now):
                 return "expired"
             # A dead registration is mended by the next sign-in on its own; a refused refresh token is not.
@@ -145,23 +147,21 @@ class Account:
         return opened or self.expires_at <= now + _REFRESH_MARGIN_S
 
     def signed_out(self) -> Account:
-        return Account(self.subject, self.email)
+        """Drop the tokens but keep the registration, so signing in again to this account reuses it."""
+        return Account(self.subject, self.email, self.client_id)
 
 
 @dataclass(frozen=True)
 class State:
     host_id: str = field(default_factory=lambda: f"urn:uuid:{uuid.uuid4()}")
-    # Each account's issued client id, keyed by its ID token subject; kept across sign-out and switching.
-    registrations: Mapping[str, str] = field(default_factory=dict[str, str])
-    # Issued to a sign-in that failed before its account was known; the next plain sign-in reuses it rather than
-    # registering this host again.
+    # Issued to a plain sign-in that failed before its account was known; the next plain sign-in reuses it rather
+    # than registering this host again.
     pending_client_id: str | None = None
     account: Account | None = None
 
     @property
     def client_id(self) -> str | None:
-        """The active account's own registration, the only client id its tokens are ever used with."""
-        return None if self.account is None else self.registrations.get(self.account.subject)
+        return None if self.account is None else self.account.client_id
 
 
 @dataclass(frozen=True)
@@ -179,7 +179,7 @@ def session(*, clock: Callable[[], float] = time.time) -> Session:
     state = _read(_require_dir(create=False))
     if state.account is None:
         return Session("", "signed_out")
-    return Session(state.account.email, state.account.status(clock(), registered=state.client_id is not None))
+    return Session(state.account.email, state.account.status(clock()))
 
 
 def status(*, clock: Callable[[], float] = time.time) -> Status:
@@ -240,10 +240,11 @@ def login(
         except ChatGPTAuthError as exc:
             if exc.code == "invalid_client" and not reregistered:
                 # OpenAI dropped the registration, or a forged callback named one. A dead client id at authorize
-                # shows an error page that never redirects, so forget it and register the host afresh, once. Only
-                # the refused registration is forgotten; other accounts keep theirs.
-                with _locked() as current:
-                    _save(_forget(current, client_id))
+                # shows an error page that never redirects, so forget it and register the host afresh, once. A
+                # switch saved nothing yet, so there is nothing to forget, and the active account keeps its own.
+                if not switch:
+                    with _locked() as current:
+                        _save(_forget(current, client_id))
                 client_id = DYNAMIC_CLIENT
                 reregistered = True
                 continue
@@ -255,12 +256,13 @@ def login(
             continue
         break
     account = _credentials(payload, client_id, clock(), nonce=pending.nonce)
-    # A switch to an account that already has a registration keeps the new one rather than signing in again under
-    # the saved one: the dynamic authorization has already registered it, so a second round would not undo that.
+    # A switch that picks the account already stored keeps the new registration rather than signing in again under
+    # the stored one: the dynamic authorization has already registered it, so a second round would not undo that.
     # It would cost another browser trip, discard a verified grant, and could bind the workspace the account had
-    # before instead of the one just chosen. The grant and its own client id replace the saved pair together.
+    # before instead of the one just chosen. Any pending client is dropped: it was issued for a sign-in this one
+    # has superseded, possibly in another workspace.
     with _locked() as current:
-        _save(_signed_in(current, account, client_id))
+        _save(replace(current, pending_client_id=None, account=account))
     return LoginResult(account.email, PLAN_SCOPE in account.scopes)
 
 
@@ -295,7 +297,7 @@ def access_token(*, opener: Opener = https_open, clock: Callable[[], float] = ti
             raise ChatGPTAuthError(STATUS_DETAIL["no_plan"], code="plan_disabled")
         now = clock()
         client_id = state.client_id
-        if client_id is None or not account.renewable(registered=True):
+        if client_id is None or not account.renewable():
             if account.usable(now):
                 return account.access_token
             raise ChatGPTAuthError(STATUS_DETAIL["expired"], code="expired")
@@ -444,13 +446,13 @@ def _save(state: State) -> None:
     payload = {
         "schema_version": _SCHEMA_VERSION,
         "host_id": state.host_id,
-        "registrations": dict(state.registrations),
         "pending_client_id": state.pending_client_id,
         "account": None
         if account is None
         else {
             "subject": account.subject,
             "email": account.email,
+            "client_id": account.client_id,
             "access_token": account.access_token,
             "refresh_token": account.refresh_token,
             "scopes": list(account.scopes),
@@ -478,26 +480,19 @@ def _decode(value: object) -> State:
     if not host_id.startswith("urn:uuid:"):
         raise ValueError("host_id")
     uuid.UUID(host_id.removeprefix("urn:uuid:"))
-    account = _decode_account(raw.get("account"))
-    if version == 1:
-        # Version 1 kept a single client id, issued for its stored account; with no account it came from a first
-        # sign-in that failed before the account was known.
-        client_id = _client_id(raw.get("client_id"))
-        if client_id is None:
-            return State(host_id, account=account)
-        if account is None:
-            return State(host_id, pending_client_id=client_id)
-        return State(host_id, {account.subject: client_id}, account=account)
-    stored = raw.get("registrations")
-    if not isinstance(stored, dict):
-        raise TypeError("registrations")
-    registrations: dict[str, str] = {}
-    for subject, client_id in cast("dict[object, object]", stored).items():
-        issued = _client_id(client_id)
-        if not isinstance(subject, str) or not subject or issued is None:
-            raise ValueError("registrations")
-        registrations[subject] = issued
-    return State(host_id, registrations, _client_id(raw.get("pending_client_id")), account)
+    stored = raw.get("account")
+    if version == _SCHEMA_VERSION:
+        if stored is not None and "client_id" not in as_object(stored):
+            raise ValueError("client_id")
+        return State(host_id, _client_id(raw.get("pending_client_id")), _decode_account(stored))
+    # Version 1 kept one client id beside the account, issued for it; with no account it came from a first sign-in
+    # that failed before the account was known. A client version 1 kept before an exchange that then failed is paired
+    # with the account as it stands, so its next refresh may be refused once, which forgets it like any dead one.
+    account = _decode_account(stored)
+    client_id = _client_id(raw.get("client_id"))
+    if account is None:
+        return State(host_id, client_id)
+    return State(host_id, account=replace(account, client_id=client_id))
 
 
 def _client_id(value: object) -> str | None:
@@ -518,6 +513,7 @@ def _decode_account(stored: object) -> Account | None:
     return Account(
         subject=_string(fields, "subject"),
         email=_string(fields, "email", allow_empty=True),
+        client_id=_client_id(fields.get("client_id")),
         access_token=_string(fields, "access_token", allow_empty=True),
         refresh_token=_string(fields, "refresh_token", allow_empty=True),
         scopes=tuple(cast("list[str]", scopes)),
@@ -707,6 +703,7 @@ def _parsed_credentials(
     return Account(
         subject=subject,
         email=email,
+        client_id=client_id,
         access_token=access,
         refresh_token=refresh,
         scopes=scopes,
@@ -868,16 +865,12 @@ def _issued_client(pending: _Pending, callback: dict[str, str]) -> str:
 
 
 def _forget(state: State, client_id: str) -> State:
-    """Drop a registration OpenAI no longer accepts, from whichever account or pending sign-in holds it."""
-    registrations = {subject: issued for subject, issued in state.registrations.items() if issued != client_id}
+    """Drop a registration OpenAI no longer accepts, from the account or the pending sign-in that holds it."""
+    account = state.account
+    if account is not None and account.client_id == client_id:
+        account = replace(account, client_id=None)
     pending = None if state.pending_client_id == client_id else state.pending_client_id
-    return replace(state, registrations=registrations, pending_client_id=pending)
-
-
-def _signed_in(state: State, account: Account, client_id: str) -> State:
-    pending = None if state.pending_client_id == client_id else state.pending_client_id
-    registrations = {**state.registrations, account.subject: client_id}
-    return replace(state, registrations=registrations, pending_client_id=pending, account=account)
+    return replace(state, pending_client_id=pending, account=account)
 
 
 def _refresh_failure(exc: ChatGPTAuthError) -> ChatGPTAuthError:

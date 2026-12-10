@@ -234,7 +234,7 @@ Punctuation, correction and numeric verdicts use an LLM. The default is the newe
 
 ```
 anyverbatim login           # opens OpenAI's sign-in page and waits for it; --no-browser only prints the URL
-anyverbatim login --switch  # signs in with another account, registered on its own; the current one stays until it is verified
+anyverbatim login --switch  # signs in with another account, registered anew; the current one stays until it is verified
 anyverbatim status          # the YouTube login, the ChatGPT sign-in, the LLM in use; no LLM call
 anyverbatim llm test        # one tiny live call to the configured LLM (--provider/--model/--effort override it)
 anyverbatim logout          # revokes the sign-in and removes its tokens from this machine
@@ -258,7 +258,7 @@ In the [correction evaluation](evals/results/correction-2026-11-13.md) gpt-6.1-s
 - It belongs to anyverbatim alone. Its tokens stay in an owner-only file under `~/.local/state/anyverbatim/llm/chatgpt/` and are never printed.
 - It is kept alive automatically: short-lived access tokens are renewed at the first moment OpenAI allows, both before a run starts and before each call, so one sign-in lasts as long as OpenAI keeps renewing it.
 - It stays until you sign out: anyverbatim never signs you out on its own.
-- One account is active at a time. OpenAI registers anyverbatim separately for each account, and a workspace refuses another account's registration, so `login --switch` registers the account you pick on its own. Each account's registration is kept on this machine through switching and `logout`, and its tokens are only ever used with it.
+- One account at a time. OpenAI registers anyverbatim for the workspace you sign in to, and its tokens are only ever used with that registration. Signing in again to the same account, after `logout` too, reuses it. A workspace refuses another account's registration, so `login --switch` registers the account you pick anew.
 - If OpenAI's page shows an error instead of returning to anyverbatim, the reason is only in the browser: a workspace that blocks third-party apps, or a ChatGPT Business workspace policy, is decided by its admin. `login` waits five minutes, then says so and keeps the stored sign-in.
 - If OpenAI refuses a renewal, the stored sign-in is kept and its access token is used until 30 seconds before it expires, but it is not renewed again. `anyverbatim status` says a new sign-in is needed, and `anyverbatim login` signs in again with your account preselected.
 - When the sign-in is missing, refused or lapsed, an interactive `run` (a terminal on both stdin and stderr) opens the browser to sign in again and then continues. A ChatGPT request refused as unauthorized mid-run does the same, once.

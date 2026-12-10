@@ -303,10 +303,10 @@ def test_a_symlinked_or_loose_store_directory_is_refused(tmp_path: Path, state_d
     "content",
     [
         "{not json",
-        json.dumps({"schema_version": 3, "host_id": HOST_ID, "registrations": {}}),
-        json.dumps({"schema_version": 2, "host_id": HOST_ID}),
-        json.dumps({"schema_version": 2, "host_id": HOST_ID, "registrations": {SUBJECT: "dynamic_agent_client"}}),
-        json.dumps({"schema_version": 2, "host_id": HOST_ID, "registrations": {"": CLIENT_ID}}),
+        json.dumps({"schema_version": 3, "host_id": HOST_ID}),
+        json.dumps({"schema_version": 2, "host_id": HOST_ID, "pending_client_id": "dynamic_agent_client"}),
+        json.dumps({"schema_version": 2, "host_id": HOST_ID, "pending_client_id": ""}),
+        json.dumps({"schema_version": 2, "host_id": HOST_ID, "pending_client_id": 7}),
         json.dumps({"schema_version": 1, "host_id": "not-a-urn"}),
         json.dumps({"schema_version": 1, "host_id": HOST_ID, "client_id": ""}),
     ],
@@ -473,7 +473,7 @@ def test_a_revocation_response_cut_off_mid_body_still_clears_the_tokens() -> Non
 def test_the_store_never_holds_more_than_one_account() -> None:
     store_account()
     raw = json.loads(paths.chatgpt_credentials_file().read_text())
-    assert set(raw) == {"schema_version", "host_id", "registrations", "pending_client_id", "account"}
+    assert set(raw) == {"schema_version", "host_id", "pending_client_id", "account"}
     assert raw["account"]["scopes"] == list(PLAN_SCOPES)
     assert "id_token" not in raw["account"]
     assert paths.chatgpt_lock_file().stat().st_mode & 0o077 == 0
@@ -577,12 +577,12 @@ def test_a_peer_that_trickles_bytes_cannot_hold_login_past_its_deadline() -> Non
 
 
 def test_a_refresh_refused_for_its_client_forgets_only_the_client() -> None:
-    stored = store_account(expires_at=NOW + 200, earliest_refresh_at=NOW - 1)
+    stored = store_account(expires_at=NOW + 200, earliest_refresh_at=NOW - 1).account
+    assert stored is not None
+    forgotten = dataclasses.replace(stored, client_id=None)
     opener = FakeOpener({f"POST {TOKEN_URL}": http_error(401, {"error": "invalid_client"})})
     assert chatgpt_auth.access_token(opener=opener, clock=lambda: NOW) == "access-1"
-    state = stored_state()
-    assert state.client_id is None
-    assert state.account == stored.account
+    assert stored_state().account == forgotten, "only the client is forgotten; the account and tokens stay"
     assert chatgpt_auth.status(clock=lambda: NOW + 150) == "ready", "the token still works for 50 s"
     assert chatgpt_auth.access_token(opener=opener, clock=lambda: NOW + 150) == "access-1"
     assert len(opener.requests) == 1, "no refresh is attempted without a registration"
@@ -591,7 +591,7 @@ def test_a_refresh_refused_for_its_client_forgets_only_the_client() -> None:
         chatgpt_auth.access_token(opener=opener, clock=lambda: NOW + 180)
     assert raised.value.code == "expired"
     assert raised.value.needs_sign_in
-    assert stored_state().account == stored.account
+    assert stored_state().account == forgotten
 
 
 @pytest.mark.parametrize(
@@ -808,19 +808,6 @@ def test_interactive_login_says_why_prints_the_url_and_opens_the_browser(
     assert "refresh-" not in err
 
 
-def test_switch_shows_the_account_chooser_and_replaces_the_account_only_once_verified() -> None:
-    store_account()
-    browser = Browser(approve)
-    opener = token_endpoint(browser, sub="another-subject", email="other@example.com")
-    result = chatgpt_auth.login(open_url=browser, opener=opener, timeout_s=10.0, clock=lambda: NOW, switch=True)
-    assert browser.query["prompt"] == "login"
-    assert "login_hint" not in browser.query
-    assert result.email == "other@example.com"
-    account = stored_state().account
-    assert account is not None
-    assert account.subject == "another-subject"
-
-
 def test_a_failed_switch_keeps_the_current_account() -> None:
     stored = store_account()
     browser = Browser(lambda query: [{"error": "access_denied", "state": query["state"]}])
@@ -896,9 +883,9 @@ def test_earliest_refresh_at_is_kept_only_between_issue_and_expiry(earliest: flo
 
 
 def test_logout_without_a_registration_says_the_refresh_token_was_not_revoked() -> None:
-    store_account()
-    with chatgpt_auth._locked() as state:
-        chatgpt_auth._save(dataclasses.replace(state, registrations={}))
+    stored = store_account()
+    assert stored.account is not None
+    chatgpt_auth._save(dataclasses.replace(stored, account=dataclasses.replace(stored.account, client_id=None)))
     opener = FakeOpener()
     assert chatgpt_auth.logout(opener=opener) == "unregistered"
     assert opener.requests == []
@@ -934,7 +921,7 @@ def switch_to_other() -> None:
     switch(browsers, scripted_token_endpoint(browsers, None, **OTHER))
 
 
-def test_a_switch_registers_the_new_account_and_keeps_the_old_registration() -> None:
+def test_a_switch_shows_the_chooser_and_registers_the_chosen_account_anew() -> None:
     store_account()
     browsers = Browsers(registering(NEW_CLIENT))
     opener = scripted_token_endpoint(browsers, None, **OTHER)
@@ -943,15 +930,15 @@ def test_a_switch_registers_the_new_account_and_keeps_the_old_registration() -> 
     assert round_.query["client_id"] == chatgpt_auth.DYNAMIC_CLIENT, "the old account's registration is never sent"
     assert round_.query["agent_name_hint"] == "anyverbatim"
     assert round_.query["prompt"] == "login"
+    assert "login_hint" not in round_.query
     assert form(opener.requests[0])["client_id"] == NEW_CLIENT
     state = stored_state()
-    assert state.registrations == {SUBJECT: CLIENT_ID, OTHER_SUBJECT: NEW_CLIENT}
     assert state.account is not None
-    assert state.account.subject == OTHER_SUBJECT
-    assert state.client_id == NEW_CLIENT
+    assert (state.account.subject, state.account.client_id) == (OTHER_SUBJECT, NEW_CLIENT)
+    assert state.pending_client_id is None
 
 
-def test_switching_back_pairs_each_account_with_its_own_client_for_sign_in_and_refresh() -> None:
+def test_switching_back_pairs_the_account_with_its_new_client_for_sign_in_and_refresh() -> None:
     switch_to_other()
     again = Browsers(registering(OTHER_CLIENT))
     opener = scripted_token_endpoint(again, None)
@@ -961,7 +948,6 @@ def test_switching_back_pairs_each_account_with_its_own_client_for_sign_in_and_r
     assert state.account is not None
     assert state.account.subject == SUBJECT
     assert state.client_id == OTHER_CLIENT, "the tokens just issued are only ever used with their own client"
-    assert state.registrations == {SUBJECT: OTHER_CLIENT, OTHER_SUBJECT: NEW_CLIENT}
 
     refresh = FakeOpener({f"POST {TOKEN_URL}": json_response(token_payload(access="access-2", refresh="refresh-2"))})
     assert chatgpt_auth.access_token(opener=refresh, clock=lambda: NOW + 3590) == "access-2"
@@ -986,26 +972,39 @@ def test_a_switch_whose_exchange_fails_keeps_the_current_registration_and_nothin
     assert stored_state() == stored
 
 
-def test_an_exchange_refused_for_its_client_forgets_only_that_accounts_registration() -> None:
-    store_account()
-    with chatgpt_auth._locked() as state:
-        registrations = {**state.registrations, OTHER_SUBJECT: OTHER_CLIENT}
-        chatgpt_auth._save(dataclasses.replace(state, registrations=registrations))
+def test_a_pending_client_from_another_sign_in_is_never_sent_by_a_switch_and_is_dropped_on_success() -> None:
+    stored = store_account(expires_at=NOW)
+    chatgpt_auth._save(dataclasses.replace(stored, pending_client_id=OTHER_CLIENT))
     browsers = Browsers(registering(NEW_CLIENT))
-    login(browsers, scripted_token_endpoint(browsers, "invalid_client", None))
-    assert [b.query["client_id"] for b in browsers.rounds] == [CLIENT_ID, chatgpt_auth.DYNAMIC_CLIENT]
-    assert stored_state().registrations == {SUBJECT: NEW_CLIENT, OTHER_SUBJECT: OTHER_CLIENT}
+    switch(browsers, scripted_token_endpoint(browsers, None, **OTHER))
+    assert [b.query["client_id"] for b in browsers.rounds] == [chatgpt_auth.DYNAMIC_CLIENT]
+    assert stored_state().pending_client_id is None
+
+    dead = FakeOpener({f"POST {TOKEN_URL}": http_error(401, {"error": "invalid_client"})})
+    with pytest.raises(ChatGPTAuthError):
+        chatgpt_auth.access_token(opener=dead, clock=lambda: NOW + 3590)
+    assert stored_state().client_id is None
+    again = Browsers(registering(OTHER_CLIENT))
+    login(again, scripted_token_endpoint(again, None, **OTHER))
+    assert [b.query["client_id"] for b in again.rounds] == [chatgpt_auth.DYNAMIC_CLIENT], "no stale client returns"
+    assert stored_state().client_id == OTHER_CLIENT
 
 
-def test_a_switch_refused_for_its_new_client_registers_again_and_keeps_the_current_registration() -> None:
-    store_account()
+def test_a_switch_refused_for_its_new_client_registers_once_more_and_keeps_the_current_account() -> None:
+    stored = store_account()
     browsers = Browsers(registering(NEW_CLIENT, OTHER_CLIENT))
-    switch(browsers, scripted_token_endpoint(browsers, "invalid_client", None, **OTHER))
+    with pytest.raises(ChatGPTAuthError) as raised:
+        switch(browsers, scripted_token_endpoint(browsers, "invalid_client", "invalid_client"))
+    assert raised.value.code == "invalid_client"
     assert [b.query["client_id"] for b in browsers.rounds] == [chatgpt_auth.DYNAMIC_CLIENT] * 2
-    assert stored_state().registrations == {SUBJECT: CLIENT_ID, OTHER_SUBJECT: OTHER_CLIENT}
+    assert stored_state() == stored, "a client the store never saved is not forgotten from it"
+
+    retry = Browsers(registering(NEW_CLIENT, OTHER_CLIENT))
+    switch(retry, scripted_token_endpoint(retry, "invalid_client", None, **OTHER))
+    assert stored_state().client_id == OTHER_CLIENT
 
 
-def test_logout_revokes_with_the_active_accounts_client_and_keeps_every_registration() -> None:
+def test_logout_revokes_with_the_accounts_client_and_keeps_it_and_the_host_id() -> None:
     switch_to_other()
     before = stored_state()
     opener = FakeOpener(
@@ -1014,7 +1013,7 @@ def test_logout_revokes_with_the_active_accounts_client_and_keeps_every_registra
     assert chatgpt_auth.logout(opener=opener) == "confirmed"
     assert form(opener.to(REVOKE_URL)[0])["client_id"] == NEW_CLIENT
     after = stored_state()
-    assert (after.host_id, after.registrations) == (before.host_id, before.registrations)
+    assert after.host_id == before.host_id
     assert after.client_id == NEW_CLIENT, "the signed-out account keeps its registration for the next sign-in"
 
 
@@ -1028,14 +1027,13 @@ def test_a_version_1_store_migrates_its_client_id_to_its_account() -> None:
     write_store({"schema_version": 1, "host_id": HOST_ID, "client_id": CLIENT_ID, "account": account})
     assert chatgpt_auth.status(clock=lambda: NOW) == "ready"
     migrated = stored_state()
-    assert (migrated.host_id, migrated.registrations, migrated.client_id) == (HOST_ID, {SUBJECT: CLIENT_ID}, CLIENT_ID)
-    assert migrated.pending_client_id is None
+    assert (migrated.host_id, migrated.client_id, migrated.pending_client_id) == (HOST_ID, CLIENT_ID, None)
 
     refresh = FakeOpener({f"POST {TOKEN_URL}": json_response(token_payload(access="access-2", refresh="refresh-2"))})
     assert chatgpt_auth.access_token(opener=refresh, clock=lambda: NOW + 3590) == "access-2"
     assert form(refresh.requests[0])["client_id"] == CLIENT_ID
     rewritten = json.loads(paths.chatgpt_credentials_file().read_text())
-    assert (rewritten["schema_version"], rewritten["registrations"]) == (2, {SUBJECT: CLIENT_ID})
+    assert (rewritten["schema_version"], rewritten["account"]["client_id"]) == (2, CLIENT_ID)
     assert "client_id" not in rewritten
 
 
@@ -1046,5 +1044,17 @@ def test_a_version_1_store_without_an_account_or_a_client_migrates_to_pending_or
     assert stored_state() == chatgpt_auth.State(HOST_ID, pending_client_id=CLIENT_ID)
     write_store({"schema_version": 1, "host_id": HOST_ID, "client_id": None, "account": account})
     unregistered = stored_state()
-    assert unregistered.registrations == {}
-    assert unregistered.client_id is None
+    assert unregistered.account is not None
+    assert (unregistered.client_id, unregistered.pending_client_id) == (None, None)
+    assert chatgpt_auth.status(clock=lambda: NOW + 3590) == "expired", "an unregistered token cannot renew"
+
+
+@pytest.mark.parametrize("fields", [{"client_id": "dynamic_agent_client"}, {"client_id": ""}, {}])
+def test_a_version_2_account_needs_a_valid_or_null_client_id(fields: dict[str, object]) -> None:
+    store_account()
+    account = json.loads(paths.chatgpt_credentials_file().read_text())["account"]
+    del account["client_id"]
+    write_store({"schema_version": 2, "host_id": HOST_ID, "pending_client_id": None, "account": account | fields})
+    with pytest.raises(ChatGPTAuthError) as raised:
+        chatgpt_auth.status()
+    assert raised.value.code == "invalid_store"

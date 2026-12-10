@@ -32,7 +32,7 @@ _CHATGPT_STATE: dict[chatgpt_auth.Status, str] = {
 @click.option(
     "--switch",
     is_flag=True,
-    help="Pick another ChatGPT account, registered on its own; the current one stays until the new one is verified.",
+    help="Pick another ChatGPT account, registered anew; the current one stays until the new one is verified.",
 )
 @click.option("--no-browser", is_flag=True, help="Only print the sign-in URL; open it in a browser yourself.")
 def login_command(*, switch: bool, no_browser: bool) -> None:
