@@ -83,7 +83,7 @@ INSTRUMENTS: dict[Instrument, tuple[Family, str]] = {
     "CP_S": ("sol", "max"),
     "A_O": ("opus", "xhigh"),
     "A_S": ("sol", "max"),
-    "T": ("opus", "max"),
+    "T": ("opus", "xhigh"),
 }
 CLAIM_READER: dict[Family, Reader] = {"opus": "CP_O", "sol": "CP_S"}
 ADJUDICATOR: dict[Family, Instrument] = {"opus": "A_O", "sol": "A_S"}

@@ -92,7 +92,6 @@ from evals.manifest import EVAL_DIR_ENV
 SOL = "gpt-6.2-sol"
 SEED = 20261207
 OPUS_X = client_id("opus", "xhigh", SOL)
-OPUS_MAX = client_id("opus", "max", SOL)
 SOL_X = client_id("sol", "xhigh", SOL)
 SOL_MAX = client_id("sol", "max", SOL)
 
@@ -246,6 +245,7 @@ class Fake:
     judge: Callable[[dict[str, str]], list[dict[str, str]]] = _perfect_judge
     check: Callable[[dict[str, str]], dict[str, object]] | None = None
     adjudicate: dict[str, object] = field(default_factory=lambda: answer("error", "C"))
+    tiebreak: dict[str, object] | None = None
     failures: list[Exception] = field(default_factory=list[Exception])
     requests: list[LLMRequest] = field(default_factory=list[LLMRequest])
 
@@ -275,7 +275,9 @@ class Fake:
             }
         if request.system.startswith(CHECK_SYSTEM):
             return {"pairs": [self.checked(label, f) for label, f in blocks.items()]}
-        if request.system.startswith((ADJUDICATE_SYSTEM, TIEBREAK_SYSTEM)):
+        if request.system.startswith(TIEBREAK_SYSTEM):
+            return self.adjudicate if self.tiebreak is None else self.tiebreak
+        if request.system.startswith(ADJUDICATE_SYSTEM):
             return self.adjudicate
         raise AssertionError("an unexpected request")
 
@@ -300,13 +302,16 @@ def marked_edit(text: str) -> str:
 @dataclass
 class Models:
     opus: Fake
-    opus_max: Fake
     sol: Fake
     sol_max: Fake
     editors: dict[str, Fake]
 
     def by_id(self) -> dict[str, Fake]:
-        return {**self.editors, OPUS_X: self.opus, OPUS_MAX: self.opus_max, SOL_X: self.sol, SOL_MAX: self.sol_max}
+        return {**self.editors, OPUS_X: self.opus, SOL_X: self.sol, SOL_MAX: self.sol_max}
+
+
+def _tiebreaks(fake: Fake) -> list[LLMRequest]:
+    return [r for r in fake.requests if r.system.startswith(TIEBREAK_SYSTEM)]
 
 
 def _no_sleep(_seconds: float) -> None:
@@ -322,7 +327,6 @@ def models(monkeypatch: pytest.MonkeyPatch) -> Models:
     # The xhigh Sol client is both the editor at xhigh and the J2 judge, as on the real plan.
     found = Models(
         opus=Fake(OPUS_X),
-        opus_max=Fake(OPUS_MAX),
         sol=Fake(SOL_X, edit=marked_edit, judge=_misses_marked),
         sol_max=Fake(SOL_MAX, adjudicate=answer("not_error")),
         editors={
@@ -1213,7 +1217,7 @@ def test_reader_caches_resume_and_another_effort_misses_them(store: Layout, mode
 
 def test_a_rounds_usage_counts_only_the_calls_its_own_pictures_read(store: Layout, models: Models) -> None:
     through_adjudication("dev")
-    fakes = {fake.id: fake for fake in (models.opus, models.opus_max, models.sol, models.sol_max)}
+    fakes = {fake.id: fake for fake in (models.opus, models.sol, models.sol_max)}
     before = {client: len(fake.requests) for client, fake in fakes.items()}
     through_adjudication("test")
     spent = {client: len(fake.requests) - before[client] for client, fake in fakes.items()}
@@ -1392,14 +1396,14 @@ def test_adjudication_outcomes(
     final: str | None,
 ) -> None:
     models.opus.adjudicate, models.sol_max.adjudicate = first, second
-    if tiebreak is not None:
-        models.opus_max.adjudicate = tiebreak
+    models.opus.tiebreak = tiebreak
     through_adjudication()
     (verdict,) = [v for v in picture().verdicts.values() if not v.item.pair.startswith("plant:")]
     assert (verdict.status, verdict.final) == (status, final)
-    assert bool(models.opus_max.requests) == (tiebreak is not None)
+    asked = _tiebreaks(models.opus)
+    assert bool(asked) == (tiebreak is not None)
     if tiebreak is not None:
-        user = models.opus_max.requests[0].user
+        user = asked[0].user
         assert "Adjudicator 1 answered" in user
         assert "Adjudicator 2 answered" in user
 
@@ -1428,7 +1432,7 @@ def test_a_plant_pair_item_away_from_the_plant_is_never_adjudicated(store: Layou
     scored = [i for i in shown.items or () if i.settled is None and shown.scored(i)]
     assert len([r for r in models.opus.requests if r.system.startswith(ADJUDICATE_SYSTEM)]) == len(scored)
     assert len([r for r in models.sol_max.requests if r.system.startswith(ADJUDICATE_SYSTEM)]) == len(scored)
-    assert len(models.opus_max.requests) == len(scored), "every scored item splits; no twin is tie-broken"
+    assert len(_tiebreaks(models.opus)) == len(scored), "every scored item splits; no twin is tie-broken"
     assert {v.item.id for v in shown.verdicts.values() if v.status != "settled"} == {i.id for i in scored}
     (real,) = [v for v in shown.verdicts.values() if is_real(v.item.pair)]
     assert real.final == "C"
