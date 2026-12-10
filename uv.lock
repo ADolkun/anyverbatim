@@ -85,7 +85,7 @@ local-llm = [
 requires-dist = [
     { name = "click", specifier = ">=8.1" },
     { name = "cn2an", specifier = ">=0.5.24" },
-    { name = "mlx-audio", extras = ["stt"], marker = "extra == 'asr'", specifier = "==0.6.8" },
+    { name = "mlx-audio", extras = ["stt"], marker = "extra == 'asr'", specifier = "==0.6.9" },
     { name = "mlx-whisper", marker = "extra == 'whisper'", specifier = "==0.4.3" },
     { name = "opencc", specifier = ">=1.4.2" },
     { name = "pydantic", specifier = ">=2.14" },
@@ -488,7 +488,7 @@ wheels = [
 
 [[package]]
 name = "mlx-audio"
-version = "0.6.8"
+version = "0.6.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -508,9 +508,9 @@ dependencies = [
     { name = "transformers", extra = ["chat-template"] },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1c/3f/4e6556969fe43848761e893f97f5b385df2d431965b57d9a1f02e8f3780c/mlx_audio-0.6.8.tar.gz", hash = "sha256:bb933528d7e1ec4d3c26de2bc5ba7dc3af9e2f40123902cfd9996591399be597", size = 2332168, upload-time = "2026-11-23T20:22:59.026Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/a2/ff9fda8d6b4f4d50b8f09f15b4b9a507b8e6951dad57de53dae11dd5439c/mlx_audio-0.6.9.tar.gz", hash = "sha256:ab4fd64c8262bb4819088378038570be6f47823f3956eeff2266cb3c3cc31ec0", size = 2373331, upload-time = "2026-11-30T20:22:36.807Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/17/13693b5b9cf46fcf059b15be5ec752d8c0d150b2d77b6aebeaf1eaa8cc18/mlx_audio-0.6.8-py3-none-any.whl", hash = "sha256:65b85dae7f42440253674db6db9ffa6b64c3f76a67214144a3a3d426474730d9", size = 2803225, upload-time = "2026-11-23T20:22:57.418Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/5c/797e7bbe5cf3dc91f29b13aafb585a5dc3f5c89af3a42cc540a8f65de2d5/mlx_audio-0.6.9-py3-none-any.whl", hash = "sha256:e65bf2b932695dec97e31c4da9e0801d8a9134b6505a81e5b48a05dd5eeeb7b4", size = 2852006, upload-time = "2026-11-30T20:22:34.954Z" },
 ]
 
 [package.optional-dependencies]
@@ -733,7 +733,7 @@ wheels = [
 
 [[package]]
 name = "pyannote-metrics"
-version = "4.2.0"
+version = "4.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -743,9 +743,9 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8e/ba/fc98b9343da0de8cfc8745672ce35a2ff7cb50f2e0e4385412d11a2e13ab/pyannote_metrics-4.2.0.tar.gz", hash = "sha256:d66566e253958e39728f0f51b6e648449044a29e43b2d25e486193366cd348e0", size = 1603577, upload-time = "2026-10-16T06:39:05.351Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/a3/e4bf7b5ade8bae051c6a8d5008ea5e9a415ec9c4c0b72889602e5b5d87c8/pyannote_metrics-4.3.0.tar.gz", hash = "sha256:f7ce663ef99740d89430d1e114357d8070255e278cd345c55d215fa884bc26a5", size = 1604106, upload-time = "2026-12-02T14:43:53.371Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/30/0df61660a9c724f7bbfeaebf4b88d292ffc72c146990f403e5d3cc81364e/pyannote_metrics-4.2.0-py3-none-any.whl", hash = "sha256:4e933ed1d05e3ce76d5657e34f51c9a12362d148bf56decd4ea5051eed4f23db", size = 52115, upload-time = "2026-10-16T06:39:04.23Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/c6/d10235ec910f636580d338363b025da8e4b48cde4bf8f2af785bf5784808/pyannote_metrics-4.3.0-py3-none-any.whl", hash = "sha256:a3c509323b285d2fb9476a9c76fe2c55cc82c5bf4d3cfe8faeff9e187ba0ead5", size = 52350, upload-time = "2026-12-02T14:43:52.148Z" },
 ]
 
 [[package]]
@@ -821,11 +821,11 @@ wheels = [
 
 [[package]]
 name = "pyrefly"
-version = "1.5.0"
+version = "1.5.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/6d/1f/8009dc6e412015a031d09c863df2aaa77ba01997aa39087cb3b0d0ab9780/pyrefly-1.5.0.tar.gz", hash = "sha256:46392760dfd8bf80d596d063699e4ac16a475ffc99706122f80d5edc95ec6ab1", size = 7747228, upload-time = "2026-11-19T01:21:16.444Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d9/ef/6a6788acbb398bc0b3abd85bf3abbf5b6e841a82680b2d5b747ee576b952/pyrefly-1.5.2.tar.gz", hash = "sha256:d05d0dc63d8f8d2cf5b956229a93ad53608d5b6f9db66ef998be59e451ca6454", size = 7748200, upload-time = "2026-12-03T04:59:46.379Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/81/cb/da637cf89bcf53c5efc71b154eb1c28c7f484178b1f11b8b89832cccd677/pyrefly-1.5.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:e6a6e88d9df33fc74c1669f10e3b34b29713724e1985d6a499338c27366d86f3", size = 16090376, upload-time = "2026-11-19T01:20:30.706Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/33/80e6ef41e7e0306cfefcc8c1160000d99ac8930d19c1788937bed84af029/pyrefly-1.5.2-py3-none-macosx_11_0_arm64.whl", hash = "sha256:a66c2953ed81c25d909a6159e32185cc52ff6ad76b296c2daa16493cc93bf16c", size = 16167055, upload-time = "2026-12-03T04:59:14.064Z" },
 ]
 
 [[package]]
@@ -894,14 +894,14 @@ wheels = [
 
 [[package]]
 name = "rapidfuzz"
-version = "3.14.6"
+version = "3.14.7"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/18/97/226c43b7b5d957bc3840ed52ea99eed261f99834c4619be7a4742cbaeafa/rapidfuzz-3.14.6.tar.gz", hash = "sha256:e13a8160d017b499ec7a2fa9d0ce1ae2e7377080815785819f966fb235d4eb60", size = 57955060, upload-time = "2026-08-30T21:45:51.097Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/60/4556b7bbb1481b7dd6e74c5d6cade032a50eb9f85e755f006d7d9ab474f0/rapidfuzz-3.14.7.tar.gz", hash = "sha256:a4d1f23f117ba0a74ad0fa68451fe0b823900554231370b9d1e6d5fb2642deec", size = 67704714, upload-time = "2026-12-01T20:15:26.812Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3e/28/282e8c76b7dcc91e8f5aa1a594168d2136639f29dfda11384c6d36aabca0/rapidfuzz-3.14.6-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:8fa7d45388dec34a86038f2a38380f4922b74b5dd8991247f629a531178db10f", size = 1246072, upload-time = "2026-08-30T21:43:28.475Z" },
-    { url = "https://files.pythonhosted.org/packages/67/da/d46da45e393937509111d4affa4db794fb064341735cfdcffe1f5f13a78a/rapidfuzz-3.14.6-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:9989280902b9c4ecf7de95fbb906e94df0d8c047290ed315c7aa1760cec9b3de", size = 1279969, upload-time = "2026-08-30T21:44:03.253Z" },
-    { url = "https://files.pythonhosted.org/packages/d2/1a/7b88284d85b4f7dfdf3038263e11eb11871472aa32902c7063a5fdd7a7c5/rapidfuzz-3.14.6-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:aaa83b633d877a05d549d2073629134998d1b3b9dbc114873d3ff4277984979f", size = 1245701, upload-time = "2026-08-30T21:44:38.841Z" },
-    { url = "https://files.pythonhosted.org/packages/75/4a/be587adefd9539a89cc6016bac44d222cda4c8212856759c82501fd89e4a/rapidfuzz-3.14.6-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:eab2d4680d7f438dbb1d484b187d59a943edea9c83f792c764a0c148a417a60a", size = 1272093, upload-time = "2026-08-30T21:45:07.304Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/f4/3297bec48688f34c15eb9dd18e70aab26a4cc4992a548d5ba367776cd196/rapidfuzz-3.14.7-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:940e46408b1e7cd43649141eba5df7bd85cdbfa843180a75f2b8043924c0cec2", size = 1248678, upload-time = "2026-12-01T20:13:29.035Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/63/92d93ebb4e973b2b4017026c4985b014251059663aeeca66fb9fb2bd333b/rapidfuzz-3.14.7-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:9cad7115aa0fb30eead8506042dd75de4534dc4999ddd483797b172c7496f1c7", size = 1281523, upload-time = "2026-12-01T20:13:53.819Z" },
+    { url = "https://files.pythonhosted.org/packages/24/d5/ead273c2848a1192f8abdd36d35b7deca4104ca1981c855d1f4ad92552d6/rapidfuzz-3.14.7-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:0c5a28bfd8d1a620dec58ecb12c6545cac4f33872ce9be46f6c4e2efe9a34a16", size = 1248092, upload-time = "2026-12-01T20:14:18.87Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/6d/528cf56480d8491eec2eaccad01fd75e438520e4ed7624f9a1040bc5a62b/rapidfuzz-3.14.7-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:d39962e6f313bc5e89ab278ffab579e3862d5938269828cf53c362343fd0e44d", size = 1274041, upload-time = "2026-12-01T20:14:44.514Z" },
 ]
 
 [[package]]
