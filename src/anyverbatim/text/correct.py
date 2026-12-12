@@ -29,6 +29,7 @@ from anyverbatim.contract.models import Edit, Flag, LLMUsage
 from anyverbatim.llm.jsonio import complete_json
 from anyverbatim.llm.protocol import LLMClient, LLMRequest
 from anyverbatim.llm.usage import UsageMeter
+from anyverbatim.text.batching import index_batches
 from anyverbatim.text.guards import GuardName, check_fix, name_changes, symbol_changes
 from anyverbatim.text.segment import is_zh, language_line
 
@@ -171,7 +172,7 @@ def correct_segments(
         low = [
             i for i, probs in enumerate(confidence) if probs and sum(probs) / len(probs) < SECOND_PASS_MIN_CONFIDENCE
         ]
-        for batch in _index_batches(run.texts, low, BATCH_CHARS):
+        for batch in index_batches(run.texts, low, BATCH_CHARS):
             run.correct_batch(batch, "low_confidence")
     flags = tuple(
         _entity_flags(before, after, zh=is_zh((languages[index] if languages else None) or language))
@@ -329,20 +330,3 @@ def _batch_ranges(texts: Sequence[str], batch_chars: int) -> list[tuple[int, int
     if start < len(texts):
         ranges.append((start, len(texts)))
     return ranges
-
-
-def _index_batches(texts: Sequence[str], indices: list[int], batch_chars: int) -> list[list[int]]:
-    """Group possibly non-contiguous indices into batches of about ``batch_chars`` characters."""
-    batches: list[list[int]] = []
-    current: list[int] = []
-    running = 0
-    for i in indices:
-        current.append(i)
-        running += len(texts[i])
-        if running >= batch_chars:
-            batches.append(current)
-            current = []
-            running = 0
-    if current:
-        batches.append(current)
-    return batches

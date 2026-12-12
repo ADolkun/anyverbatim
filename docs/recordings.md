@@ -67,11 +67,12 @@ recordings/
     context.json               the contract (see the README)
     context.md                 the transcript as markdown, with timestamps
     transcript.md              the same text without timestamps, for reading
+    edited.md                  only with --edited: the text edited for reading, not verbatim
     speakers.json              only once you have named speakers
     .stages/                   stored results of each stage, for reruns
 ```
 
-`index.md` is a table of recorded date, title, duration and speakers, newest first, each title linking to its `context.md`, and a last column linking its `transcript.md`, or `-` for a recording not run since that file existed. It is rebuilt from the `context.json` files in the folder after each recording, so it is complete even when two runs overlap. It is the one file to give another tool.
+`index.md` is a table of recorded date, title, duration and speakers, newest first, each title linking to its `context.md`, and a last column linking its `transcript.md`, then its `edited.md` when there is one (`[transcript](…) · [edited](…)`), or `-` for a recording not run since `transcript.md` existed. It is rebuilt from the `context.json` files in the folder after each recording, so it is complete even when two runs overlap. It is the one file to give another tool.
 
 `run` prints one line per recording:
 
@@ -123,7 +124,7 @@ Every stage is stored under the recording's `.stages/` folder, keyed by what it 
 
 A plain file keeps the title and date from its first run. A Voice Memo is different. If you rename it in Voice Memos, or if you first transcribed its shared file as a plain file, the next `memos:` run that selects it updates its record to the Voice Memos title and date from the stored stages, with no ASR and no LLM call.
 
-`anyverbatim render CONTEXT.json` rewrites `context.md` beside a `context.json`, from the stored document alone, and touches nothing else. `--transcript` renders `transcript.md` instead. `--stdout` prints the markdown instead of writing it.
+`anyverbatim render CONTEXT.json` rewrites `context.md` beside a `context.json`, from the stored document alone, and touches nothing else. `--transcript` renders `transcript.md` instead. `--stdout` prints the markdown instead of writing it. `edited.md` is not rendered this way, because `context.json` does not hold the edit: `run --edited` writes it, and keeps it in line on every later run and speaker rename.
 
 `transcript.md` is the text for reading or handing to an LLM: the title, a facts line (with each speaker's share when labelled), chapter headings, and every paragraph labelled `**Name:**` when more than one person talks. It has no `[mm:ss]` links, no footnotes and no provenance line. A recording made before `transcript.md` existed gets it on its next `run` with no ASR and no LLM call, or at once with `render --transcript`.
 
@@ -233,7 +234,7 @@ anyverbatim speakers VIDEO_ID S1=Host S2=Guest
 - **Clear:** `S2=` removes a name.
 - **Merge:** give two ids one name (`S1=Alice S3=Alice`) when the model split one person in two. They become one person: one label, their talk time added up in the header, and consecutive paragraphs joined.
 
-Naming rewrites `context.json`, `context.md`, `transcript.md` and, for a recording, `index.md`. No ASR worker and no LLM runs, so it takes a moment.
+Naming rewrites `context.json`, `context.md`, `transcript.md`, `edited.md` when there is one and, for a recording, `index.md`. No ASR worker and no LLM runs, so it takes a moment.
 
 The names are saved in `speakers.json` beside `context.json`. They belong to the speaker attribution they were given for:
 

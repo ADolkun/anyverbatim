@@ -38,7 +38,7 @@ A recording gets the id `rec-` plus 16 hex digits of the hash of its audio, and 
 
 To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both from `anyverbatim.config`). The LLM stages are then skipped and `Result.notices` says which. `anyverbatim.process(url, options, llm=client)` takes any object that satisfies `LLMClient`.
 
-`progress` is called with a `ProgressEvent` as each stage starts. It is also called with `retry=True` when an LLM call of that stage failed transiently and will be repeated; `detail` then reads like `LLM unavailable (server_is_overloaded); retry 1/4 in 17s`. Such an event is not a stage starting, so a consumer that counts stages skips it. `id` is the video or recording id, and `stage` is one of the names below. `anyverbatim.STAGES` lists the stage names in run order (typed as `anyverbatim.ProgressStage`), and `anyverbatim.LLM_STAGES` is the frozenset of those that may call your `LLMClient` (`punctuate`, `correct`, `numeric`); both are API.
+`progress` is called with a `ProgressEvent` as each stage starts. It is also called with `retry=True` when an LLM call of that stage failed transiently and will be repeated; `detail` then reads like `LLM unavailable (server_is_overloaded); retry 1/4 in 17s`. Such an event is not a stage starting, so a consumer that counts stages skips it. `id` is the video or recording id, and `stage` is one of the names below. `anyverbatim.STAGES` lists the stage names in run order (typed as `anyverbatim.ProgressStage`), and `anyverbatim.LLM_STAGES` is the frozenset of those that may call your `LLMClient` (`punctuate`, `correct`, `numeric`, `edit`); both are API.
 
 | Stage | When |
 |---|---|
@@ -48,6 +48,7 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `asr`, `diarize`, `second_opinion` | Speech recognition; speaker diarization, which runs after the decode unless diarization is off (see `DiarizeOptions`); and the second engine's reading of numbers. |
 | `normalize`, `punctuate`, `correct`, `numeric`, `numerals` | The text stages. |
 | `write` | The document is being built and written. |
+| `edit` | Only with `TextOptions(edited=True)`: the finished document's paragraphs are being edited for reading into `edited.md`. Emitted just before the first LLM request, so not when a stored edit or its stored replies answer. |
 
 ### `Result`
 
@@ -62,7 +63,7 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `transcript_path` | `directory / "transcript.md"`: the text of `render_transcript(document)`, without timestamps. A property, not a field, so a `Result` built without it keeps working. |
 | `video_path` | The validated `video.mp4` when the video track was requested (`ytdlp.video`), else `None`. It is probed under the same lock as `json_bytes`; a video that is missing or cannot be probed fails the call with `stage == "video"`. |
 | `reused` | What an earlier run already had: `context` when the whole document was current, otherwise any of `info`, `captions`, `audio`, `wav`, `video`. |
-| `notices` | The stages that could not run as asked (for example punctuation without an LLM). They are also in `document.quality.warnings`. |
+| `notices` | The stages that could not run as asked (for example punctuation without an LLM). They are also in `document.quality.warnings`, except the notices of the edit (`edited.md` removed, or passages kept as transcribed), which are not about the document. |
 
 ### `expand`
 
@@ -113,6 +114,10 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 
 `check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer unless `DiarizeOptions.mode` is `"off"` and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, and `asr` for the other engines (`w-runs-lid` needs both) and the diarizer. A source whose language is known (`AsrOptions.language`, or a YouTube video's declared language) defaults to `w-prod`, and one whose language is unknown to `w-runs-lid` unless `AsrOptions.languages` is empty. A recording's language is known only when forced, and a video's declaration is known only once its metadata is fetched, so for YouTube both engines are checked unless a language is forced. So the default options need both extras, `anyverbatim[whisper,asr]`, for YouTube and recordings alike, and `DiarizeOptions(mode="off")` needs only `anyverbatim[whisper]` together with a forced language, `AsrOptions(languages=())` or `AsrOptions(engine="w-prod")`. YouTube in captions mode needs the diarizer's extra too, since a video without a manual track falls back to ASR. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
 
+### Edited text
+
+`TextOptions(edited=True)`, or `[text] edited = true`, also writes `edited.md` into the source's folder: the transcript's paragraphs edited for reading by the run's LLM, with a note line saying it is not verbatim. See the README's [Edited text](../README.md#edited-text). It needs an LLM: without one, `process` raises `ConfigError` before any work. It is not in the contract, `Result` has no field for it, and no finished document depends on it: `context.json`, `context.md`, `transcript.md` and the run key are the same with it on or off, so a current document is edited with no ASR and no YouTube request. A failed edit raises its `LLMError` with `stage == "edit"`, after the document is written; an `OSError` or `ValueError` in the edit (a full disk, say) is raised as an `AnyverbatimError` with `stage == "edit"` and the original as its `__cause__`; the next call without the option returns that document as current. Read the file from `result.directory / "edited.md"`. Its faithfulness is not measured yet, so the option stays off by default.
+
 ### Diarization
 
 `DiarizeOptions(mode="auto")`, the `[diarize]` section of `config.toml`, decides which sources get speaker labels. See [docs/recordings.md](recordings.md#speakers) for how speakers are found, named and merged. `"auto"` is the project's default policy and follows its future changes: today it diarizes every source transcribed with ASR, YouTube videos and recordings alike. `"on"` pins that, and `"off"` diarizes nothing. A manual caption track is never diarized. A document with one speaker sends its text to the LLM without speaker ids, exactly as an undiarized one. A diarized document lists its speakers in `document.speakers` (`S1`, `S2`, … numbered by first appearance when attributed, listed in id order, each with `speech_s`; a later text stage never renumbers them, so ids may have gaps and need not appear in order), names one on every segment and paragraph, and describes the diarizer in `document.transcript.diarization`; an undiarized one has no speakers, `speaker` is `None` everywhere and `transcript.diarization` is `None`. An application that wants no diarization, whatever the source, sets `mode="off"` explicitly.
@@ -125,6 +130,12 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 - The contract version is independent of the package version: it is 2.0 now, and later optional fields become 2.x. See the README's [contract section](../README.md#contract-20).
 
 ## Breaking changes
+
+### Next release: an opt-in edited text
+
+- `STAGES` and `ProgressStage` gain `edit`, after `write`, and `LLM_STAGES` includes it. It is emitted only with `TextOptions(edited=True)`, so a consumer that maps every stage name needs one more entry.
+- `TextOptions` gains `edited` (default `False`). No finished document depends on it: it is left out of the run key.
+- With the default options nothing changes: no `edit` event, no `edited.md` and no extra LLM call.
 
 ### Next release: Mandarin and English by default when a source's language is unknown
 

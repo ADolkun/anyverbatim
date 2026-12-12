@@ -8,6 +8,10 @@ is checkpointed in the video's `StageStore`, keyed by what it read, so a rerun w
 the stages those options reach, and an interrupted run resumes where it stopped. The 16 kHz WAV is deleted once the
 outputs of every worker that reads it are stored; the compressed audio stays.
 
+With `TextOptions.edited`, the edit (`anyverbatim.edited`) follows, on a document just written or one already current:
+it writes `edited.md` and is stored outside the run key, so it never makes the document stale, and its failure
+fails the source but leaves the written document as it is.
+
 `_YouTubeRun` is the YouTube adapter: it fetches, then hands a `_Prepared` source to `_Transcription`, which runs
 everything from asr to the written files and knows nothing of where the source came from. `_FileRun` is the adapter
 for a local recording, whose id is the hash of its audio (`acquire.local`). Both run inside `_run_source`, which
@@ -30,7 +34,7 @@ from typing import Final, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
-from anyverbatim import atomic, config, ids, index, legacy, mlx_worker, paths, speakers, stages, store
+from anyverbatim import atomic, config, edited, ids, index, legacy, mlx_worker, paths, speakers, stages, store
 from anyverbatim.acquire import local
 from anyverbatim.acquire.audio import WAV_NAME
 from anyverbatim.acquire.captions import CaptionKind, CaptionTrack
@@ -69,6 +73,7 @@ from anyverbatim.diarize import protocol as diarize_protocol
 from anyverbatim.diarize import registry as diarize_registry
 from anyverbatim.diarize import runner as diarize_runner
 from anyverbatim.diarize.protocol import DiarizerDef, DiarizeRequest
+from anyverbatim.edited import Edited
 from anyverbatim.errors import (
     AnyverbatimError,
     BatchStopError,
@@ -87,7 +92,7 @@ from anyverbatim.llm import check_ready, client_from_options
 from anyverbatim.llm.protocol import LLMClient
 from anyverbatim.llm.retry import RetryingClient
 from anyverbatim.mlx_worker import without_wav
-from anyverbatim.render import TRANSCRIPT_MD, render_markdown, render_transcript
+from anyverbatim.render import EDITED_MD, TRANSCRIPT_MD, render_markdown, render_transcript
 from anyverbatim.stages import (
     SourceInfo,
     Stretch,
@@ -194,11 +199,13 @@ ProgressStage = Literal[
     "numeric",
     "numerals",
     "write",
+    "edit",
 ]
-# The stage names in the order a run reaches them. A source gets `captions` or `asr`, never both.
+# The stage names in the order a run reaches them. A source gets `captions` or `asr`, never both, and `edit` only with
+# `TextOptions.edited`.
 STAGES: Final[tuple[ProgressStage, ...]] = get_args(ProgressStage)
 # The stages that may call the `LLMClient`; `numeric` only does when a number is disputed.
-LLM_STAGES: Final[frozenset[ProgressStage]] = frozenset({"punctuate", "correct", "numeric"})
+LLM_STAGES: Final[frozenset[ProgressStage]] = frozenset({"punctuate", "correct", "numeric", "edit"})
 
 
 @dataclass(frozen=True)
@@ -239,6 +246,8 @@ class VideoResult:
     json_bytes: bytes | None = None
     # The validated `video.mp4`, probed under the same lock; None unless the video track was requested.
     video_path: Path | None = None
+    # The `edited.md` written under the same lock; None unless the edit was asked for.
+    edited: Edited | None = None
 
 
 @dataclass(frozen=True)
@@ -709,6 +718,10 @@ def _settings(
         llm = client_from_options(options.llm, interactive=interactive)
     if options.text.correct and llm is None:
         raise ConfigError("correction needs an LLM; pass --llm PROVIDER:MODEL or set [llm], or use --no-correct")
+    if options.text.edited and llm is None:
+        raise ConfigError(
+            f"the edited text ({EDITED_MD}) needs an LLM; pass --llm PROVIDER:MODEL or set [llm], or use --no-edited"
+        )
     text = replace(
         options.text,
         correct=llm is not None if options.text.correct is None else options.text.correct,
@@ -765,8 +778,16 @@ def _allowed_languages(languages: tuple[str, ...], definition: EngineDef) -> tup
 
 
 def _text_key_options(text: config.TextOptions) -> JsonValue:
-    # The glossary is left out while empty, so the keys of documents made before the option existed stay valid.
-    return _plain({name: value for name, value in asdict(text).items() if name != "glossary" or text.glossary})
+    # `edited` adds a file beside the document and never changes it, so it is left out: turning it on must not make a
+    # finished document stale. The glossary is left out while empty, so the keys of documents made before the option
+    # existed stay valid.
+    return _plain(
+        {
+            name: value
+            for name, value in asdict(text).items()
+            if name != "edited" and (name != "glossary" or text.glossary)
+        }
+    )
 
 
 def _glossary(terms: Sequence[str]) -> tuple[str, ...]:
@@ -867,8 +888,8 @@ def _run_source(
 
     A current document is reused, its Markdown renderings written again when missing, and handed to `reuse`;
     otherwise `run` makes it, from a cleared stage store under `--force`. `current` can reject a reusable document
-    whose source record is out of date: `run` then rebuilds it from the stored stages. Only what ends the batch is
-    raised.
+    whose source record is out of date: `run` then rebuilds it from the stored stages. With `TextOptions.edited` the
+    document, made or reused, is then edited. Only what ends the batch is raised.
     """
     trace = _Trace(source_id, settings.emit)
     try:
@@ -882,13 +903,20 @@ def _run_source(
                     atomic.write_text(sdir / CONTEXT_MD, render_markdown(document))
                 if not (sdir / TRANSCRIPT_MD).is_file():
                     atomic.write_text(sdir / TRANSCRIPT_MD, render_transcript(document))
+                removed = edited.refresh(sdir, document)
                 result = reuse(document)
+                if removed and not settings.text.edited:
+                    result = replace(result, notices=(*result.notices, _EDITED_REMOVED))
             else:
                 if settings.force:
                     StageStore(sdir).clear()
+                    # Its stored edit went with the store, so the file would vouch for nothing.
+                    (sdir / EDITED_MD).unlink(missing_ok=True)
                 result = run(trace)
             if result.document is None:
                 return result
+            if settings.text.edited:
+                result = _with_edit(sdir, result, settings, trace)
             return replace(
                 result, json_bytes=(sdir / CONTEXT_JSON).read_bytes(), video_path=_requested_video(sdir, settings)
             )
@@ -900,6 +928,45 @@ def _run_source(
         return _failed(source_id, exc)
     except (ValueError, OSError) as exc:
         return _failed(source_id, exc)
+
+
+_EDITED_REMOVED = f"{EDITED_MD} removed: the transcript changed; run with --edited to edit it again"
+_EDIT_FIX = (
+    f"the verbatim text is in {TRANSCRIPT_MD}; run again with --edited to finish {EDITED_MD} "
+    "(finished batches are kept)"
+)
+
+
+class _EditError(AnyverbatimError):
+    """A `ValueError` or `OSError` of the edit, which keeps its own error kind in the outcome."""
+
+    def __init__(self, cause: ValueError | OSError) -> None:
+        super().__init__(f"{type(cause).__name__}: {cause}")
+        self.cause = cause
+        self.stage = "edit"
+        self.fix = _EDIT_FIX
+
+
+def _with_edit(sdir: Path, result: VideoResult, settings: _Settings, trace: _Trace) -> VideoResult:
+    """Write `edited.md` for the finished document of `result`; a failed edit leaves the document as it is."""
+    document, llm = result.document, settings.llm
+    if document is None or llm is None:
+        # `_settings` refuses the edit without an LLM, and the caller passes only a finished result.
+        raise RuntimeError("the edit ran without a document or an LLM")
+    began = time.monotonic()
+    client = RetryingClient(llm, notify=lambda message: trace.emit("edit", message, retry=True))
+    try:
+        made = edited.make(sdir, document, client, started=lambda: trace.emit("edit", llm.id))
+    except AnyverbatimError as exc:
+        exc.stage = "edit"
+        exc.fix = f"{exc.fix}; {_EDIT_FIX}" if exc.fix else _EDIT_FIX
+        raise
+    except (ValueError, OSError) as exc:
+        # Only an AnyverbatimError carries a stage and a fix, and a caller needs both after a full disk as after a
+        # failed call: the document is written and a rerun with --edited finishes the file.
+        raise _EditError(exc) from exc
+    timing = StageTiming("edit", time.monotonic() - began, reused=made.reused)
+    return replace(result, edited=made, notices=(*result.notices, *made.notices), timings=(*result.timings, timing))
 
 
 def _requested_video(sdir: Path, settings: _Settings) -> Path | None:
@@ -966,6 +1033,8 @@ def _reused_video(
 
 def _error_kind(exc: Exception) -> str:
     match exc:
+        case _EditError():
+            return _error_kind(exc.cause)
         case BusyError():
             return "busy"
         case EngineError():
@@ -1425,7 +1494,10 @@ class _Transcription:
             speaker_names=names.names,
         )
         run_key = settings.run_key(prepared.language)
-        _write_context(prepared.dir, document, stage_versions()["context"], run_key, source.assignment)
+        removed = _write_context(prepared.dir, document, stage_versions()["context"], run_key, source.assignment)
+        if removed and not settings.text.edited:
+            # Under --edited the edit step makes the file again at once, so nothing is lost to report.
+            self.notices.append(_EDITED_REMOVED)
         self.trace.timings.append(StageTiming("write", time.monotonic() - began, reused=False))
         return document
 
@@ -1676,7 +1748,8 @@ class _Transcription:
         return self._stage("numerals", key, _Stretches, compute).stretches
 
 
-def _write_context(directory: Path, document: ContextDocument, version: str, key: str, assignment: str | None) -> None:
+def _write_context(directory: Path, document: ContextDocument, version: str, key: str, assignment: str | None) -> bool:
+    """Write the document and its renderings, and bring `edited.md` in line; True when that removed the file."""
     dumped = dump_document(document)
     checkpoints = StageStore(directory)
     # The record goes first and comes back last, so it never vouches for half-written files.
@@ -1684,9 +1757,11 @@ def _write_context(directory: Path, document: ContextDocument, version: str, key
     atomic.write_text(directory / CONTEXT_MD, render_markdown(document))
     atomic.write_text(directory / TRANSCRIPT_MD, render_transcript(document))
     atomic.write_text(directory / CONTEXT_JSON, dumped)
+    removed = edited.refresh(directory, document)
     sha = hashlib.sha256(dumped.encode("utf-8")).hexdigest()
     mark = _ContextMark(sha256=sha, assignment=assignment, names=speakers.digest(directory))
     checkpoints.save("context", version, key, mark)
+    return removed
 
 
 @dataclass(frozen=True)
@@ -1723,10 +1798,12 @@ def save_context(directory: Path, saved: SavedContext, document: ContextDocument
     """Replace `saved`'s document with `document`, a change no stage reads, such as speaker names.
 
     The record keeps the settings `saved` was made with, so a `run` with those settings skips the source afterwards
-    and one with other settings rebuilds it as before; no worker runs and no LLM is called. Write `speakers.json`
-    first: the record takes its digest. The caller holds the source's lock.
+    and one with other settings rebuilds it as before; no worker runs and no LLM is called. `edited.md`, when there is
+    one, is rendered again under the new names. Write `speakers.json` first: the record takes its digest. The caller
+    holds the source's lock.
     """
     record = saved.record
+    # A change no stage reads leaves the paragraphs the stored edit is keyed by as they were, so nothing is removed.
     _write_context(directory, document, record.version, record.key, saved.assignment)
 
 

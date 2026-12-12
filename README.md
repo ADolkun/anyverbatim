@@ -62,7 +62,7 @@ No ChatGPT plan? Skip `login` and add `--llm none` to each `run`, or pick anothe
 
 | Command | What it does |
 |---|---|
-| `run TARGET... [--stdout]` | Transcribe YouTube URLs or ids, files, folders, or `memos:` selectors. `--stdout` prints each text without timestamps on stdout and everything else on stderr. |
+| `run TARGET... [--edited] [--stdout]` | Transcribe YouTube URLs or ids, files, folders, or `memos:` selectors. `--edited` also writes `edited.md`, the text edited for reading. `--stdout` prints each text without timestamps on stdout (`edited.md` with `--edited`) and everything else on stderr. |
 | `memos` | List the iPhone Voice Memos synced to this Mac. |
 | `speakers TARGET [ID=NAME]...` | List, name or merge the speakers of a video or recording. |
 | `render CONTEXT.json [--transcript] [--stdout]` | Rewrite `context.md` from a `context.json` (`transcript.md` with `--transcript`), or print it with `--stdout`. |
@@ -86,13 +86,15 @@ A program or agent that wants a transcript as text:
 - Run `anyverbatim status` first. With no terminal, `run` never opens a sign-in browser: it stops before any download and says to run `anyverbatim login`.
 - An hour of audio takes minutes. If your tool calls time out, start `run` in the background and read `transcript.md` from that folder afterwards.
 - To read a transcript that is already on disk, including during a YouTube cooldown, run `anyverbatim render <folder>/context.json --transcript --stdout`. It makes no request, starts no worker and calls no LLM.
+- `anyverbatim run 'URL' --stdout --edited` prints the [edited text](#edited-text) instead: easier to read, but not verbatim, as its note line says. Quote from `transcript.md`.
 
 ## YouTube
 
 ```
 anyverbatim run URL... [--out DIR] [--auth SPEC] [--engine ID] [--source asr|captions] [--correct/--no-correct]
                       [--chapters auto|none] [--diarize/--no-diarize] [--language CODE] [--glossary TERMS]
-                      [--llm SPEC] [--captions/--no-captions] [--force] [--ignore-cooldown] [--stdout]
+                      [--llm SPEC] [--captions/--no-captions] [--edited/--no-edited] [--force] [--ignore-cooldown]
+                      [--stdout]
 ```
 
 Each video (playlists and channels are expanded) gets a folder `<out>/<video id>/` under `~/.local/share/anyverbatim/videos/`. It holds:
@@ -100,6 +102,7 @@ Each video (playlists and channels are expanded) gets a folder `<out>/<video id>
 - `context.json`, the versioned [contract](#contract-20)
 - `context.md`, the same transcript as markdown with a timestamped link per paragraph, flag footnotes and YouTube chapters as headings
 - `transcript.md`, the same text for reading or handing to an LLM: the title, chapter headings and speaker labels, with no timestamps and no footnotes. It sits beside `context.md`, which stays the file to cite
+- `edited.md`, with `--edited`: the text edited for reading, not verbatim (see [Edited text](#edited-text))
 - `speakers.json`, once you [name speakers](#speakers)
 - the downloaded audio, plus `video.mp4` when [video](docs/library.md#video) is on
 
@@ -118,8 +121,8 @@ Files and folders (searched recursively) work like YouTube videos, with no downl
 **Recording other people needs their consent.** See [Privacy and consent](#privacy-and-responsible-use) before you do.
 
 - **Id.** A recording's id is `rec-` plus 16 hex digits: the first 16 of the SHA-256 of the transcribed audio stream's encoded packets. Renaming the file, editing its tags or remuxing it keeps the id. The same audio twice in a run is transcribed once.
-- **Folder.** `~/.local/share/anyverbatim/recordings/rec-0123456789abcdef/` holds `context.json`, `context.md`, `transcript.md` and, once you name speakers, `speakers.json`. Your file is only read, never copied or changed.
-- **`index.md`.** The recordings folder has an `index.md`: every recording by date, title, duration and speakers, newest first, each linking to its `context.md` and, in the last column, its `transcript.md`. It is the one file to hand to another tool.
+- **Folder.** `~/.local/share/anyverbatim/recordings/rec-0123456789abcdef/` holds `context.json`, `context.md`, `transcript.md`, `edited.md` with `--edited` and, once you name speakers, `speakers.json`. Your file is only read, never copied or changed.
+- **`index.md`.** The recordings folder has an `index.md`: every recording by date, title, duration and speakers, newest first, each linking to its `context.md` and, in the last column, its `transcript.md` and `edited.md`. It is the one file to hand to another tool.
 - **Reruns.** A recording whose `context.json` is current is skipped. A rerun with other options redoes only the stages they reach. `--force` redoes everything, including paid LLM calls.
 - **Title and date** come from the file's tags, or its name, and never from its modification time.
 
@@ -157,6 +160,7 @@ The stages run in this order:
 7. Numeric verification against captions in the transcript's language. Without such captions or a second opinion the numbers rest on the transcript alone, and a warning says so (recordings have no captions).
 8. For Mandarin, Chinese numerals written as digits (see [Numerals](#numerals)).
 9. Sentences, paragraphs, chapters and the documents.
+10. With `--edited` only, the [edit](#edited-text): `edited.md`, from the finished document.
 
 Every stage is stored under `.stages/` in the source's folder (the numerals stage only when it runs), keyed by what it read. A rerun with other options recomputes only the stages those options reach, an interrupted run resumes, and a source whose `context.json` is current is skipped. `--force` discards the stored stages and recomputes every one, including the paid LLM calls. The 16 kHz WAV is deleted once the transcript and the speaker turns are stored; the compressed audio of a video stays, and a rerun that needs the WAV again converts it locally, with no request to YouTube. That is how a video transcribed before YouTube was diarized by default gets its speakers on its next run; [docs/library.md](docs/library.md#breaking-changes) says what that rerun costs.
 
@@ -166,6 +170,21 @@ Every stage is stored under `.stages/` in the source's folder (the numerals stag
 [asr]
 memory_cap_gib = 8
 ```
+
+## Edited text
+
+`--edited` (or `[text] edited = true`) also writes `edited.md` beside `transcript.md`: the same title, chapters, paragraphs and speaker labels, with each paragraph edited for reading by the run's LLM. Hesitations, filler phrases, stutters and false starts go, and punctuation and light grammar slips are fixed. Every number, name, negation, hedge and qualifier stays, and nothing is added. Each edited paragraph is checked against what was said. One that fails the check is asked again once, then kept as transcribed. A line under the facts line names the LLM, says the text is not verbatim, and counts the passages kept as transcribed (a paragraph, or its part under one chapter):
+
+```markdown
+Edited for reading by chatgpt:gpt-6.2-sol@medium: hesitations, false starts and repetitions removed, grammar lightly fixed. Not verbatim: quote transcript.md or context.md. 2 of 166 passages are as transcribed: their edit failed a fidelity check.
+```
+
+- **Off by default, and not yet measured.** How faithful the edit is has not been measured yet, so quote `transcript.md` or `context.md`, never `edited.md`.
+- **The verbatim files never change.** `context.json`, `context.md` and `transcript.md` are the same with or without `--edited`, and turning it on never makes a finished document stale. A current source gets `edited.md` with no ASR and no YouTube request, even during a cooldown.
+- **It needs an LLM.** `--edited` with `--llm none` is refused before any work.
+- **Stored.** The edit is stored under `.stages/`, so a rerun asks nothing. When a later run changes the transcript's text, `edited.md` is removed with a notice until a run with `--edited` edits it again. Naming speakers rewrites it under the new names. `--force` removes it.
+- **A failed edit fails the source** (exit 1), but the verbatim files are already written and stay current. Run again with `--edited` to finish it; finished batches are kept.
+- **Cost.** About one LLM call per 3,000 characters of text, plus a retry for paragraphs that failed the check: an estimated 20 calls per hour of English conversation and 8 per hour of Mandarin, not yet measured. The run prints what it cost on its own line; it is not in `llm_usage`.
 
 ## Speakers
 
@@ -287,7 +306,7 @@ model = "claude-sonnet-5-5"
 **Recording other people.** Get everyone's consent before you record a conversation. In many places recording without it is illegal, and some require every participant's consent. anyverbatim does not check.
 
 - **Stays on your Mac:** audio, your files, your Voice Memos library, speech recognition and diarization. Your YouTube cookies never leave your machine.
-- **Sent to the LLM provider** (ChatGPT, so OpenAI, by default): transcript text, speaker ids (`S1`, `S2`, …) when two or more people speak, and glossary terms. For a YouTube video also its tags, and the uploader's pinned note only when `[ytdlp] creator_note = true` (off by default).
+- **Sent to the LLM provider** (ChatGPT, so OpenAI, by default): transcript text, speaker ids (`S1`, `S2`, …) when two or more people speak, and glossary terms. For a YouTube video also its tags, and the uploader's pinned note only when `[ytdlp] creator_note = true` (off by default). With `--edited`, the transcript text is sent a second time, for the edit.
 - **Never sent:** a recording's title, file name, recording date and speaker names.
 - **Opt out** with `--llm none` (or `[llm] provider = "none"`): no transcript text is sent anywhere.
 
@@ -343,11 +362,13 @@ Shipped:
 - A versioned JSON contract plus a markdown rendering
 - LLM punctuation and correction, with a glossary, and per-stretch language handling for mixed-language recordings
 - Login and status commands that explain problems with a fix (`login`, `status`, `auth doctor`)
+- An opt-in edited text for reading (`--edited`), checked paragraph by paragraph but not yet measured
 
 Not yet:
 
 - Separate tracks for each participant of a call, and importing the transcripts meeting apps produce (with their speaker names)
 - Chapters for recordings
+- The edited text as a default, which waits for a measurement of how faithful it is
 - A speaker count hint for the diarizer
 - Voice Memos listing, speaker naming and folder expansion in the library; they stay CLI features
 - A fix for short stretches of a mixed Mandarin and English recording that come out translated: decoding each run with both language tokens [did not clear its pre-registered rule](evals/results/two-token-2026-11-16.md)

@@ -8,7 +8,7 @@ from click.testing import CliRunner
 
 from anyverbatim.cli import main
 from anyverbatim.contract import ContextDocument, Edit, Flag, Segment, TranscriptRun, dump_document
-from anyverbatim.render import render_markdown, render_transcript
+from anyverbatim.render import Unit, render_edited, render_markdown, render_transcript, units
 
 MakeDoc = Callable[..., ContextDocument]
 MakeSeg = Callable[..., Segment]
@@ -16,6 +16,19 @@ MakeFlag = Callable[..., Flag]
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 GOLDEN = FIXTURES / "render"
+NOTE = "Edited for reading by example-llm. Not verbatim: quote transcript.md or context.md."
+EDITED_TEXTS = {
+    "en": [
+        "Revenue rose 12% to $4.2 billion in Q3, and guidance for next_quarter stays at *flat* [sic] and A&T.",
+        "Thanks for watching.",
+    ],
+    "zh": ["大家好，今天聊聊英伟达NVDA，股价涨到了150美元。", "去年的价格也是150美元。"],
+    "recording": [
+        "好，我们开始吧。First item is the Q3 budget.",
+        "我这边预算还是120万。",
+        "OK, so we keep it flat, and next is hiring.",
+    ],
+}
 
 
 def zh_doc(make_doc: MakeDoc, seg: MakeSeg, flag: MakeFlag) -> ContextDocument:
@@ -733,3 +746,203 @@ def test_the_render_command_writes_and_prints_the_transcript(make_doc: MakeDoc, 
     assert written.exit_code == 0, written.output
     assert (tmp_path / "transcript.md").read_text(encoding="utf-8") == expected
     assert not (tmp_path / "context.md").exists()
+
+
+def with_note(transcript: str) -> str:
+    title, facts, rest = transcript.split("\n\n", 2)
+    return f"{title}\n\n{facts}\n\n{NOTE}\n\n{rest}"
+
+
+def assert_edited_equals_transcript(doc: ContextDocument) -> None:
+    assert render_edited(doc, [unit.text for unit in units(doc)], NOTE) == with_note(render_transcript(doc))
+
+
+def edited_body(doc: ContextDocument, texts: list[str]) -> str:
+    return render_edited(doc, texts, NOTE).split(f"{NOTE}\n\n", 1)[1]
+
+
+@pytest.mark.parametrize(("name", "build"), [("zh", zh_doc), ("en", en_doc), ("recording", recording_doc)])
+def test_edited_golden(
+    name: str,
+    build: Callable[[MakeDoc, MakeSeg, MakeFlag], ContextDocument],
+    make_doc: MakeDoc,
+    seg: MakeSeg,
+    flag: MakeFlag,
+) -> None:
+    rendered = render_edited(build(make_doc, seg, flag), EDITED_TEXTS[name], NOTE)
+    assert rendered == (GOLDEN / f"{name}.edited.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("name", "build"), [("zh", zh_doc), ("en", en_doc), ("recording", recording_doc)])
+def test_edited_text_that_is_the_unit_text_renders_the_transcript(
+    name: str,
+    build: Callable[[MakeDoc, MakeSeg, MakeFlag], ContextDocument],
+    make_doc: MakeDoc,
+    seg: MakeSeg,
+    flag: MakeFlag,
+) -> None:
+    doc = build(make_doc, seg, flag)
+    assert len(units(doc)) == len(EDITED_TEXTS[name])
+    assert_edited_equals_transcript(doc)
+
+
+def test_the_invariant_holds_for_chapters_shared_names_and_empty_paragraphs(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    shared = make_doc(
+        [
+            seg("Hi.", 0.0, 1.0, paragraph=0, speaker="S1", chapter=0),
+            seg("Hello.", 1.0, 2.0, paragraph=1, speaker="S2", chapter=0),
+            seg("你好吗？", 2.0, 3.0, paragraph=2, speaker="S3", chapter=0),
+            seg("Next *topic*.", 9.0, 10.0, paragraph=3, speaker="S1", chapter=1),
+        ],
+        chapters={0: "Intro [a]", 1: "Next"},
+        speakers={"S1": ("Alice", 2.0), "S2": ("Bob", 1.0), "S3": ("Bob", 1.0)},
+    )
+    assert_edited_equals_transcript(shared)
+    split_paragraph = make_doc(
+        [
+            seg("Before.", 0.0, 1.0, chapter=0),
+            seg("After.", 1.0, 2.0, chapter=1),
+            seg("", 2.0, 3.0, paragraph=1, chapter=1),
+        ],
+        chapters={0: "One", 1: "Two"},
+    )
+    assert_edited_equals_transcript(split_paragraph)
+
+
+def test_an_underscore_at_a_cjk_join_is_the_known_exception(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc([seg("中_", 0.0, 1.0), seg("文", 1.0, 2.0)], language="zh")
+    assert render_transcript(doc).endswith("\n\n中\\_文\n")
+    assert render_edited(doc, [units(doc)[0].text], NOTE).endswith("\n\n中_文\n")
+
+
+def test_units_are_one_per_paragraph_and_chapter_with_unescaped_joined_text(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [
+            seg("Even *this* stays raw.", 0.0, 1.0, paragraph=0, chapter=0, speaker="S1"),
+            seg(" And  next\r\nline. ", 1.0, 2.0, paragraph=0, chapter=0, speaker="S1"),
+            seg("你好", 2.0, 3.0, paragraph=0, chapter=1, speaker="S1"),
+            seg("再见", 3.0, 4.0, paragraph=0, chapter=1, speaker="S1"),
+            seg("Hi.", 4.0, 5.0, paragraph=1, chapter=1, speaker="S2"),
+        ],
+        chapters={0: "One", 1: "Two"},
+        speakers={"S1": ("Alice", 3.0), "S2": ("Bob", 1.0)},
+    )
+    assert units(doc) == [
+        Unit(text="Even *this* stays raw. And  next  line.", speaker="S1", chapter=0),
+        Unit(text="你好再见", speaker="S1", chapter=1),
+        Unit(text="Hi.", speaker="S2", chapter=1),
+    ]
+
+
+def test_a_document_without_speakers_has_units_without_speakers(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    assert units(make_doc([seg("one", 0.0, 1.0)])) == [Unit(text="one", speaker=None, chapter=None)]
+
+
+def test_edited_text_joins_by_the_script_of_the_edited_texts(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [
+            seg("Hi.", 0.0, 1.0, paragraph=0, speaker="S1"),
+            seg("Hello.", 1.0, 2.0, paragraph=1, speaker="S2"),
+            seg("And me.", 2.0, 3.0, paragraph=2, speaker="S3"),
+            seg("Bye.", 3.0, 4.0, paragraph=3, speaker="S1"),
+        ],
+        speakers={"S1": ("Alice", 2.0), "S2": ("Bob", 1.0), "S3": ("Bob", 1.0)},
+    )
+    assert edited_body(doc, ["Hi.", "Hello there.", "And me too.", "Bye."]) == (
+        "**Alice:** Hi.\n\n**Bob:** Hello there. And me too.\n\n**Alice:** Bye.\n"
+    )
+    assert edited_body(doc, ["Hi.", "你好。", "还有我。", "Bye."]) == (
+        "**Alice:** Hi.\n\n**Bob:** 你好。还有我。\n\n**Alice:** Bye.\n"
+    )
+
+
+def test_a_joined_block_keeps_the_label_when_its_first_unit_is_empty(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [
+            seg("Hello.", 0.0, 1.0, paragraph=0, speaker="S1"),
+            seg("And me.", 1.0, 2.0, paragraph=1, speaker="S2"),
+            seg("Hi.", 2.0, 3.0, paragraph=2, speaker="S3"),
+        ],
+        speakers={"S1": ("Bob", 1.0), "S2": ("Bob", 1.0), "S3": ("Alice", 1.0)},
+    )
+    assert edited_body(doc, ["", "Only this.", "Hey."]) == "**Bob:** Only this.\n\n**Alice:** Hey.\n"
+
+
+def test_edited_chapters_and_labels_follow_the_transcript(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [
+            seg("One.", 0.0, 1.0, paragraph=0, chapter=0, speaker="S1"),
+            seg("Two.", 1.0, 2.0, paragraph=1, chapter=1, speaker="S2"),
+        ],
+        chapters={0: "First [a]", 1: "Second"},
+        speakers={"S1": ("Alice", 1.0), "S2": ("Bob", 1.0)},
+    )
+    assert edited_body(doc, ["Uno.", "Dos."]) == "## First \\[a\\]\n\n**Alice:** Uno.\n\n## Second\n\n**Bob:** Dos.\n"
+
+
+def test_one_person_gets_no_labels_in_edited_text(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    single = make_doc(
+        [seg("One.", 0.0, 1.0, speaker="S1"), seg("Two.", 5.0, 6.0, paragraph=1, speaker="S1")],
+        speakers={"S1": (None, 2.0)},
+    )
+    shared = make_doc(
+        [seg("One.", 0.0, 1.0, speaker="S1"), seg("Two.", 5.0, 6.0, paragraph=1, speaker="S2")],
+        speakers={"S1": ("Alice", 1.0), "S2": ("Alice", 1.0)},
+    )
+    for doc in (single, shared):
+        assert edited_body(doc, ["Uno.", "Dos."]) == "Uno.\n\nDos.\n"
+
+
+def test_edited_text_is_escaped_as_the_transcript_is(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc([seg("one", 0.0, 1.0), seg("two", 1.0, 2.0, paragraph=1), seg("three", 2.0, 3.0, paragraph=2)])
+    body = edited_body(doc, ["A *bold* claim, [sic] and a_b, _x_.", "# Heading? 1. no", "---"])
+    assert body == "A \\*bold\\* claim, \\[sic\\] and a_b, \\_x\\_.\n\n\\# Heading? 1. no\n\n\\---\n"
+
+
+def test_edited_text_needs_no_block_escape_behind_a_label(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [seg("Hi.", 0.0, 1.0, speaker="S1"), seg("Hello.", 1.0, 2.0, paragraph=1, speaker="S2")],
+        speakers={"S1": ("Alice", 1.0), "S2": ("Bob", 1.0)},
+    )
+    assert edited_body(doc, ["# one", "- two"]) == "**Alice:** # one\n\n**Bob:** - two\n"
+
+
+def test_edited_newlines_do_not_start_block_syntax(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc([seg("one", 0.0, 1.0)])
+    assert edited_body(doc, ["# not a heading\n- not a list"]) == "\\# not a heading - not a list\n"
+
+
+def test_empty_edited_texts_are_skipped(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc(
+        [
+            seg("one", 0.0, 1.0, paragraph=0, chapter=0, speaker="S1"),
+            seg("two", 1.0, 2.0, paragraph=1, chapter=0, speaker="S2"),
+            seg("three", 2.0, 3.0, paragraph=2, chapter=0, speaker="S1"),
+        ],
+        chapters={0: "Only"},
+        speakers={"S1": ("Alice", 2.0), "S2": ("Bob", 1.0)},
+    )
+    assert edited_body(doc, ["", "  \n ", "Kept."]) == "## Only\n\n**Alice:** Kept.\n"
+    assert edited_body(doc, ["", "", ""]) == "## Only\n"
+
+
+def test_the_note_follows_the_facts_line(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    rendered = render_edited(make_doc([seg("one", 0.0, 1.0)]), ["One."], NOTE)
+    assert rendered.split("\n\n") == [
+        "# Example Title",
+        "Example Channel · 2026-01-01 · 10:00 · https://youtu.be/AAAAAAAAAAA",
+        NOTE,
+        "One.\n",
+    ]
+
+
+def test_a_document_without_segments_is_its_header_and_note(make_doc: MakeDoc) -> None:
+    assert render_edited(make_doc([]), [], NOTE) == (
+        f"# Example Title\n\nExample Channel · 2026-01-01 · 10:00 · https://youtu.be/AAAAAAAAAAA\n\n{NOTE}\n"
+    )
+
+
+def test_edited_texts_must_match_the_units(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc([seg("one", 0.0, 1.0), seg("two", 1.0, 2.0, paragraph=1)])
+    with pytest.raises(ValueError, match="1 texts for 2 units"):
+        render_edited(doc, ["One."], NOTE)
