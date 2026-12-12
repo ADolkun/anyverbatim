@@ -68,6 +68,7 @@ from evals.edit_fidelity_store import (
     Layout,
     Pair,
     Split,
+    edits_digest,
     load_edits,
     pairs,
     read_lines,
@@ -203,7 +204,23 @@ def load_plants(layout: Layout, split: Split, effort: str, seed: int) -> Plants:
     path = layout.round(split, effort, seed) / "plants.json"
     if not path.is_file():
         raise ConfigError(f"no plants for seed {seed}; run `plant --split {split} --effort {effort} --seed {seed}`")
-    return Plants.model_validate_json(path.read_text(encoding="utf-8"))
+    plants = Plants.model_validate_json(path.read_text(encoding="utf-8"))
+    require_same_edits(layout, split, effort, seed, plants.edits, "plants")
+    return plants
+
+
+def require_same_edits(layout: Layout, split: Split, effort: str, seed: int, recorded: str | None, made: str) -> None:
+    """Refuse a round's plants or item list made from another edit run than the stored one.
+
+    Their offsets and pairs point into the edits they were made from, so against a rerun `edit` they would show the
+    adjudicators the wrong words and feed the decision stale items. A round stored before the digest was recorded
+    holds none and is read as it always was, so the rounds of the dev effort comparison keep deciding as they did.
+    """
+    if recorded is not None and recorded != edits_digest(layout, split, effort):
+        raise ConfigError(
+            f"round {seed}'s {made} came from an earlier `edit --split {split} --effort {effort}`; "
+            "plant a new round with the next seed and pass that --seed to every later command"
+        )
 
 
 def shown_pairs(real: Sequence[Pair], plants: Plants) -> dict[str, Pair]:
@@ -279,6 +296,8 @@ def items_path(layout: Layout, split: Split, effort: str, seed: int) -> Path:
 class Items(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     items: tuple[Item, ...]
+    # The digest of the edits.json the items were found in, which `adjudicate` records; see `edits_digest`.
+    edits: str | None = None
 
 
 def load_picture(layout: Layout, index: Index, split: Split, effort: str, seed: int) -> Picture:
@@ -294,7 +313,11 @@ def load_picture(layout: Layout, index: Index, split: Split, effort: str, seed: 
         for reader in READERS
     }
     path = items_path(layout, split, effort, seed)
-    items = list(Items.model_validate_json(path.read_text(encoding="utf-8")).items) if path.is_file() else None
+    items: list[Item] | None = None
+    if path.is_file():
+        stored = Items.model_validate_json(path.read_text(encoding="utf-8"))
+        require_same_edits(layout, split, effort, seed, stored.edits, "item list")
+        items = list(stored.items)
     picture = Picture(index, split, effort, seed, real, protected, plants, shown, readers, items, resolved=resolved)
     if items is not None:
         labels = {label.item: label for label in read_lines(layout.round(split, effort, seed) / "labels.jsonl", Label)}

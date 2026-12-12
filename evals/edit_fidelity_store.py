@@ -298,6 +298,11 @@ class Pair(_Frozen):
     source: str | None = None
 
 
+def edits_digest(layout: Layout, split: Split, effort: str) -> str:
+    """Return the digest of the stored edit run, which a round's plants and item list record to tie them to it."""
+    return sha256(layout.edits(split, effort))
+
+
 def load_edits(layout: Layout, split: Split, effort: str) -> EditRun:
     path = layout.edits(split, effort)
     if not path.is_file():

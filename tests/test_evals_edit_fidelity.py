@@ -1442,6 +1442,57 @@ def test_a_plant_pair_item_away_from_the_plant_is_never_adjudicated(store: Layou
     assert not any(v.status == "pending" for v in shown.verdicts.values()), "no twin holds up the decision"
 
 
+def _rewrite_the_edits(store: Layout) -> None:
+    """What `edit` run again after a version change does: the stored edit run is another one."""
+    path = store.edits("dev", "medium")
+    run = json.loads(path.read_text(encoding="utf-8"))
+    run["labels"][0]["units"][0]["edited"] += " Okay."
+    path.write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
+
+
+def _forget_the_digest(path: Path) -> None:
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    del stored["edits"]
+    path.write_text(json.dumps(stored, indent=2) + "\n", encoding="utf-8")
+
+
+def test_a_round_made_from_an_earlier_edit_run_is_refused_by_every_later_command(store: Layout, models: Models) -> None:
+    through_adjudication("dev")
+    _rewrite_the_edits(store)
+
+    common = ("--split", "dev")
+    for command in (
+        ("judge", *common, "--reader", "opus"),
+        ("claims", *common, "--family", "sol", "--step", "check"),
+        ("adjudicate", *common, "--family", "opus"),
+        ("decide", *common),
+        ("decide", *common, "--compare", "medium"),
+    ):
+        refused = cli(*command)
+        assert isinstance(refused.exception, ConfigError), command
+        assert "round 20261207's plants came from an earlier `edit --split dev --effort medium`" in str(
+            refused.exception
+        )
+        assert "plant a new round with the next seed" in str(refused.exception)
+    _forget_the_digest(store.round("dev", "medium", SEED) / "plants.json")
+    assert "round 20261207's item list came from an earlier" in str(cli("decide", *common).exception)
+    assert "already has its item list" in str(cli("plant", *common).exception)
+    ok("plant", *common, "--seed", str(SEED + 1))
+    ok("judge", *common, "--seed", str(SEED + 1), "--reader", "opus")
+
+
+def test_a_round_stored_before_digests_were_recorded_decides_as_it_did(store: Layout, models: Models) -> None:
+    through_adjudication("dev")
+    decided = ok("decide", "--split", "dev").output
+    folder = store.round("dev", "medium", SEED)
+    assert json.loads((folder / "plants.json").read_text(encoding="utf-8"))["edits"]
+    assert json.loads((folder / "items.json").read_text(encoding="utf-8"))["edits"]
+    for name in ("plants.json", "items.json"):
+        _forget_the_digest(folder / name)
+
+    assert ok("decide", "--split", "dev").output == decided
+
+
 def test_the_tiebreak_waits_for_both_adjudicators(store: Layout, models: Models) -> None:
     through_readers()
     ok("adjudicate", "--split", "test", "--family", "opus")

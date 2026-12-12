@@ -107,6 +107,7 @@ from evals.edit_fidelity_store import (
     UnitEdit,
     append_line,
     check_versions,
+    edits_digest,
     freeze,
     load_edits,
     load_index,
@@ -284,7 +285,9 @@ def plant_command(split: Split, effort: str, seed: int) -> None:
     if (target / "items.json").is_file():
         raise ConfigError(f"round {seed} already has its item list; plant a new round with the next seed")
     real = pairs(load_edits(store, split, effort), [e.label for e in index.split(split)])
-    made = plant(real, hours(index, split), seed, PLANT_TARGET)
+    made = plant(real, hours(index, split), seed, PLANT_TARGET).model_copy(
+        update={"edits": edits_digest(store, split, effort)}
+    )
     target.mkdir(parents=True, exist_ok=True)
     atomic.write_text(target / "plants.json", made.model_dump_json(indent=2) + "\n")
     for quota in made.quotas:
@@ -403,9 +406,8 @@ def adjudicate_command(
             raise ConfigError(f"readers not complete: {', '.join(missing)}; adjudication needs all four first")
         found = [f for reader in READERS for f in picture.readers[reader] or ()]
         picture.items = merge(found)
-        atomic.write_text(
-            items_path(store, split, effort, seed), Items(items=tuple(picture.items)).model_dump_json(indent=2) + "\n"
-        )
+        listed = Items(items=tuple(picture.items), edits=edits_digest(store, split, effort))
+        atomic.write_text(items_path(store, split, effort, seed), listed.model_dump_json(indent=2) + "\n")
         click.echo(f"item list written: {len(picture.items)} items")
     command = f"adjudicate --{'tiebreak' if tiebreak else f'family {family}'}"
     if family is not None:
