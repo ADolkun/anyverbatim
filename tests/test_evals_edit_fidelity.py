@@ -79,6 +79,9 @@ from evals.edit_fidelity_report import (
 from evals.edit_fidelity_stats import (
     KINDS,
     LANGS,
+    MAX_D_RATE,
+    MAX_D_RATE_LANG,
+    MAX_D_UPPER,
     EffortRun,
     Kind,
     Lang,
@@ -533,6 +536,67 @@ def test_v1_needs_thirty_plants_a_recall_and_a_lower_bound() -> None:
     assert rules(found=(45, 50))["V1"]
     assert rules(found=(43, 50))["V1"], "r 0.86 and L 0.738 both pass"
     assert not rules(found=(42, 50))["V1"]
+
+
+def _inputs(
+    errors: dict[tuple[Kind, Lang], int],
+    recall: dict[tuple[Kind, Lang], tuple[int, int]],
+    *,
+    hours: tuple[float, float] = (4.0, 3.0),
+) -> RuleInputs:
+    """Rule inputs with recall set per kind and language; unset ones are 20 of 20."""
+    return RuleInputs(
+        hours={"en": hours[0], "zh": hours[1]},
+        errors={(k, lang): errors.get((k, lang), 0) for k in KINDS for lang in LANGS},
+        recall={(k, lang): Recall(*recall.get((k, lang), (20, 20))) for k in KINDS for lang in LANGS},
+        claim_only=0,
+        pairs=1000,
+        kept=0,
+        protected=0,
+        read=True,
+    )
+
+
+def _passed(inputs: RuleInputs, name: str) -> bool:
+    return next(rule.passed for rule in evaluate(inputs).rules if rule.name == name)
+
+
+@pytest.mark.parametrize("weak", KINDS)
+@pytest.mark.parametrize(("en", "zh"), [((15, 15), (14, 14)), ((17, 20), (16, 20))], ids=["29-plants", "r-0.825"])
+def test_v1_fails_when_any_one_kind_falls_short(weak: Kind, en: tuple[int, int], zh: tuple[int, int]) -> None:
+    strong = {(k, lang): (15, 15) for k in KINDS for lang in LANGS}
+    assert _passed(_inputs({}, strong), "V1")
+    assert not _passed(_inputs({}, strong | {(weak, "en"): en, (weak, "zh"): zh}), "V1")
+
+
+@pytest.mark.parametrize(("strong", "weak"), [("A", "C"), ("C", "A")])
+def test_u_ac_divides_by_the_weaker_of_the_two_recalls(strong: Kind, weak: Kind) -> None:
+    recall: dict[tuple[Kind, Lang], tuple[int, int]] = {
+        **{(strong, lang): (20, 20) for lang in LANGS},
+        **{(weak, lang): (17, 20) for lang in LANGS},
+    }
+    evaluation = evaluate(_inputs({("A", "en"): 1, ("C", "en"): 1}, recall))
+    assert evaluation.upper_ac == pytest.approx(poisson_upper(2) / wilson_lower(34, 40) / 7.0)
+
+
+def test_r3_fails_on_u_d_alone() -> None:
+    # Five drops, every one found, but in few plants: E_D and each language pass, the bound on D does not.
+    inputs = _inputs({("D", "en"): 3, ("D", "zh"): 2}, {("D", "en"): (3, 3), ("D", "zh"): (2, 2)})
+    evaluation = evaluate(inputs)
+    assert evaluation.estimate["D"] <= MAX_D_RATE
+    assert max(evaluation.estimate_lang["D", lang] for lang in LANGS) <= MAX_D_RATE_LANG
+    assert evaluation.upper_d > MAX_D_UPPER
+    assert not _passed(inputs, "R3")
+
+
+def test_r3_fails_on_one_languages_rate_alone() -> None:
+    # Two Mandarin drops in half an hour: 4.0 per hour there, while E_D and U_D over 7 hours pass.
+    inputs = _inputs({("D", "zh"): 2}, {("D", "en"): (50, 50), ("D", "zh"): (50, 50)}, hours=(6.5, 0.5))
+    evaluation = evaluate(inputs)
+    assert evaluation.estimate["D"] <= MAX_D_RATE
+    assert evaluation.upper_d <= MAX_D_UPPER
+    assert evaluation.estimate_lang["D", "zh"] > MAX_D_RATE_LANG
+    assert not _passed(inputs, "R3")
 
 
 def test_a_failed_instrument_makes_the_result_inconclusive_only_when_every_rule_passes() -> None:
