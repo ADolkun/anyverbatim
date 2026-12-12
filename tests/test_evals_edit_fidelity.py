@@ -35,7 +35,17 @@ from evals import edit_fidelity as ef
 from evals import edit_fidelity_plant as plant_mod
 from evals import edit_fidelity_report as report_mod
 from evals.anthropic_api import OPUS_VIA_ENV, opus_via
-from evals.edit_fidelity_items import Finding, Item, Span, collapse, finding, locate, merge, occurrences
+from evals.edit_fidelity_items import (
+    MAX_ECHO_GAP,
+    Finding,
+    Item,
+    Span,
+    collapse,
+    finding,
+    locate,
+    merge,
+    occurrences,
+)
 from evals.edit_fidelity_readers import (
     ADJUDICATE_SYSTEM,
     CHECK_SYSTEM,
@@ -638,6 +648,29 @@ def test_a_finding_quoting_the_unchanged_clause_joins_the_item_of_the_dropped_wo
 def test_a_finding_quoting_unchanged_words_on_a_pair_with_no_other_item_is_dropped() -> None:
     echo = finding("CP_S", "en-01#0", "changed", "softens", ("the cache", "the cache"), SO_TEXTS)
     assert merge([echo]) == []
+
+
+def _echo(reader: str, verbatim: tuple[int, int]) -> Finding:
+    """An unchanged finding: the same words quoted on both sides, at `verbatim` and at the start of the edit."""
+    length = verbatim[1] - verbatim[0]
+    return finding_at(reader, "dropped", verbatim, (0, length)).model_copy(update={"unchanged": True})
+
+
+@pytest.mark.parametrize(("gap", "settled"), [(MAX_ECHO_GAP, "D"), (MAX_ECHO_GAP + 1, None)])
+def test_an_unchanged_finding_joins_an_item_only_a_word_separator_away(gap: int, settled: str | None) -> None:
+    dropped = finding_at("J1", "dropped", (0, 2), None)
+    echo = _echo("CP_S", (2 + gap, 40))
+    (item,) = merge([dropped, echo])
+    assert item.findings == ((dropped, echo) if settled else (dropped,))
+    assert item.settled == settled, "an unrelated Sol echo far off never settles an Opus-only item"
+
+
+def test_an_unchanged_finding_never_joins_through_another() -> None:
+    dropped = finding_at("J1", "dropped", (0, 2), None)
+    near = _echo("CP_O", (3, 10))
+    beyond = _echo("J2", (11, 20))
+    (item,) = merge([dropped, near, beyond])
+    assert item.findings == (dropped, near)
 
 
 def test_an_unchanged_finding_joins_the_nearest_item() -> None:
