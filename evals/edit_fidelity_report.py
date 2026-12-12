@@ -707,10 +707,15 @@ def usage(resolved: Mapping[Path, Collection[str]]) -> list[Usage]:
 
 
 class Stop(BaseModel):
+    """One stopped command in the shared stops.jsonl; `limit` marks a usage limit or a lapsed sign-in."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
     at: str
     command: str
     message: str
+    # None on a stop written before stops named their split, which no result can then count.
+    split: Split | None = None
+    limit: bool = False
 
 
 class Compare(BaseModel):
@@ -939,5 +944,6 @@ def _usage(picture: Picture, run: EditRun, stops: Sequence[Stop]) -> list[str]:
         f"| editor {run.editor} | {sum(u.calls for u in spent)} | {sum(u.input_tokens or 0 for u in spent)} | "
         f"{sum(u.output_tokens or 0 for u in spent)} | n/a | n/a |"
     )
-    lines += ["", f"Usage-limit or sign-in stops: {len(stops)}"]
+    limits = sum(stop.limit and stop.split == picture.split for stop in stops)
+    lines += ["", f"Usage-limit or sign-in stops: {limits}"]
     return lines

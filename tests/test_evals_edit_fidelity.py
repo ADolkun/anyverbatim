@@ -51,6 +51,7 @@ from evals.edit_fidelity_report import (
     Compare,
     Label,
     Picture,
+    Stop,
     Verdict,
     apply_owner_cap,
     client_id,
@@ -775,6 +776,7 @@ def test_an_editor_usage_limit_stops_the_edit_with_the_providers_message(store: 
     assert result.exit_code == 1
     assert message in result.stderr
     assert "0 of 5 documents edited. Rerun the same command to resume." in result.stderr
+    assert [(s.command, s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("edit", "test", True)]
     ok("edit", "--split", "test")
 
 
@@ -1347,7 +1349,9 @@ def test_a_plan_limit_stops_with_the_message_and_a_rerun_resumes_without_repeati
     assert message in result.stderr
     assert "1 calls made this run" in result.stderr
     assert "batches left. Rerun the same command to resume." in result.stderr
-    assert "plan usage limit" in store.stops.read_text(encoding="utf-8")
+    (stop,) = read_lines(store.stops, Stop)
+    assert (stop.command, stop.split, stop.limit) == ("judge --reader opus", "test", True)
+    assert "plan usage limit" in stop.message
     ok("judge", "--split", "test", "--reader", "opus")
     succeeded = [r.user for r in models.opus.requests if r.system.startswith(JUDGE_SYSTEM)]
     assert len(succeeded) == len(set(succeeded)) + 1, "only the stopped call is asked again"
@@ -1360,6 +1364,7 @@ def test_a_lapsed_sign_in_stops_too(store: Layout, models: Models) -> None:
     result = cli("judge", "--split", "test", "--reader", "sol")
     assert result.exit_code == 1
     assert "anyverbatim login" in result.stderr
+    assert [(s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("test", True)]
 
 
 def test_a_timeout_is_retried_with_backoff_then_stops(
@@ -1379,6 +1384,7 @@ def test_a_timeout_is_retried_with_backoff_then_stops(
     result = cli("judge", "--split", "test", "--reader", "opus")
     assert result.exit_code == 1
     assert "gave up after 4 attempts" in result.stderr
+    assert [(s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("test", False)], "no limit stop"
 
 
 @pytest.mark.parametrize("code", ["subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded"])
@@ -1412,6 +1418,7 @@ def test_a_repeatable_output_error_halves_the_batch_down_to_one_pair_then_stops(
     sizes = [len(_fields(r.user)) for r in models.opus.requests if r.system.startswith(JUDGE_SYSTEM)]
     halving = [sizes.index(size) for size in (8, 4, 2, 1)]
     assert halving == sorted(halving), "8, then 4, then 2, then one pair"
+    assert [(s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("test", False)], "no limit stop"
 
 
 # --- adjudication -------------------------------------------------------------------------------------------
@@ -1752,6 +1759,20 @@ def test_decide_counts_the_items_past_the_cap_and_says_how_many(
     text = (ef.RESULTS_DIR / "edit-2030-01-02.md").read_text(encoding="utf-8")
     assert "- tie-broken items counted as errors past the cap of 0 owner items: 1" in text
     assert "- tie-broken items that kept T's answer: 0" in text
+
+
+def test_the_result_counts_only_the_test_splits_usage_limit_and_sign_in_stops(store: Layout, models: Models) -> None:
+    through_adjudication()
+    ok("label", "--read", input_text="n\n0\n")
+    at = "2030-01-01T00:00:00+00:00"
+    with store.stops.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"at": at, "command": "judge --reader opus", "message": "plan usage limit"}) + "\n")
+    for split, limit in (("dev", True), ("test", False), ("test", True)):
+        append_line(store.stops, Stop(at=at, command="judge --reader opus", message="m", split=split, limit=limit))
+
+    ok("decide", "--split", "test", "--date", "2030-01-03")
+    text = (ef.RESULTS_DIR / "edit-2030-01-03.md").read_text(encoding="utf-8")
+    assert "Usage-limit or sign-in stops: 1\n" in text
 
 
 def test_after_a_no_on_the_read_no_item_is_asked(store: Layout, models: Models) -> None:

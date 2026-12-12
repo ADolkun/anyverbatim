@@ -161,14 +161,17 @@ def instrument(index: Index, name: Instrument) -> LLMClient:
     return build_client(family, effort, index.sol)
 
 
-def _stopped(command: str, message: str, done: str) -> NoReturn:
+def _stopped(command: str, message: str, done: str, *, split: Split, limit: bool) -> NoReturn:
     store = layout()
-    append_line(store.stops, Stop(at=datetime.now(UTC).isoformat(timespec="seconds"), command=command, message=message))
+    at = datetime.now(UTC).isoformat(timespec="seconds")
+    append_line(store.stops, Stop(at=at, command=command, message=message, split=split, limit=limit))
     click.echo(f"{message}\n{done}. Rerun the same command to resume.", err=True)
     sys.exit(1)
 
 
-def _drive[S, R: BaseModel](command: str, runner: Runner, task: Task[S, R], groups: Sequence[Sequence[S]]) -> bool:
+def _drive[S, R: BaseModel](
+    command: str, split: Split, runner: Runner, task: Task[S, R], groups: Sequence[Sequence[S]]
+) -> bool:
     """Resolve every batch, calling for the missing ones; False when `--max-calls` ran out first."""
     try:
         for group in groups:
@@ -179,7 +182,8 @@ def _drive[S, R: BaseModel](command: str, runner: Runner, task: Task[S, R], grou
         return False
     except (ProviderStopError, OutputStopError) as exc:
         left = sum(runner.resolve(task, g, call=False) is None for g in groups)
-        _stopped(command, str(exc), f"{runner.calls} calls made this run; {left} of {len(groups)} batches left")
+        done = f"{runner.calls} calls made this run; {left} of {len(groups)} batches left"
+        _stopped(command, str(exc), done, split=split, limit=isinstance(exc, ProviderStopError) and exc.limit)
     return True
 
 
@@ -238,11 +242,17 @@ def edit_command(split: Split, effort: str) -> None:
         try:
             made = with_retries(partial(edited.make, store.edit_dir(effort, entry.label), doc, editor))
         except ProviderStopError as exc:
-            _stopped("edit", exc.message, f"{len(labels)} of {len(index.split(split))} documents edited")
+            _stopped(
+                "edit",
+                exc.message,
+                f"{len(labels)} of {len(index.split(split))} documents edited",
+                split=split,
+                limit=exc.limit,
+            )
         except AnyverbatimError as exc:
             # The type only: an error's message may quote the reply, and printed output never holds transcript text.
             failure = f"the edit of {entry.label} failed ({type(exc).__name__}); its finished batches are kept"
-            _stopped("edit", failure, "Fix the cause first")
+            _stopped("edit", failure, "Fix the cause first", split=split, limit=False)
         found = units(doc)
         rows = []
         for i, unit in enumerate(found):
@@ -315,7 +325,7 @@ def judge_command(split: Split, effort: str, seed: int, reader: Family, max_call
     shown = list(shown_pairs(real, load_plants(store, split, effort, seed)).values())
     groups = batches(shown, seed)
     runner = Runner(instrument(index, name), Cache(cache_path(store, name, effort)), max_calls=max_calls)
-    if _drive(f"judge --reader {reader}", runner, JudgeTask(name), groups):
+    if _drive(f"judge --reader {reader}", split, runner, JudgeTask(name), groups):
         click.echo(f"{name}: all {len(shown)} pairs read in {len(groups)} batches ({runner.calls} calls this run)")
 
 
@@ -336,7 +346,7 @@ def claims_command(split: Split, effort: str, seed: int, family: Family, step: s
     if step == "extract":
         groups = batches(verbatim_pairs(store, index.split(split)), index.seed)
         runner = Runner(instrument(index, reader), Cache(store.claims(family)), max_calls=max_calls)
-        if _drive(f"claims --family {family} --step extract", runner, ExtractTask(), groups):
+        if _drive(f"claims --family {family} --step extract", split, runner, ExtractTask(), groups):
             click.echo(f"{reader}: claims of every paragraph extracted ({runner.calls} calls this run)")
         return
     extracted = load_claims(store, index, split, family, via)
@@ -346,7 +356,7 @@ def claims_command(split: Split, effort: str, seed: int, family: Family, step: s
     shown = list(shown_pairs(real, load_plants(store, split, effort, seed)).values())
     groups = batches(shown, seed)
     runner = Runner(instrument(index, reader), Cache(cache_path(store, reader, effort)), max_calls=max_calls)
-    if _drive(f"claims --family {family} --step check", runner, CheckTask(reader, extracted), groups):
+    if _drive(f"claims --family {family} --step check", split, runner, CheckTask(reader, extracted), groups):
         click.echo(f"{reader}: all {len(shown)} pairs checked ({runner.calls} calls this run)")
 
 
@@ -357,7 +367,7 @@ def _adjudicate(
     runner = Runner(
         instrument(picture.index, name), Cache(cache_path(store, name, picture.effort)), max_calls=max_calls
     )
-    done = _drive(command, runner, task, [[c] for c in cases])
+    done = _drive(command, picture.split, runner, task, [[c] for c in cases])
     if done:
         click.echo(f"{name}: {len(cases)} items answered ({runner.calls} calls this run)")
     return done
