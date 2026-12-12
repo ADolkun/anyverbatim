@@ -13,7 +13,7 @@ from evals import anthropic_api
 from evals import edit_fidelity as ef
 from evals.anthropic_api import KEY_ENV, OPUS_VIA_ENV, AnthropicAPIClient, opus_via
 from evals.edit_fidelity_readers import ProviderStopError, with_retries
-from evals.edit_fidelity_report import JUDGE_MODEL, client_id
+from evals.edit_fidelity_report import INSTRUMENTS, JUDGE_MODEL, client_id
 
 KEY = "sk-ant-fake-0123456789"
 REQUEST = LLMRequest(system="You judge.", user="Compare p1.", max_output_tokens=32000)
@@ -279,3 +279,8 @@ def test_build_client_keeps_the_claude_cli_by_default(monkeypatch: pytest.Monkey
     assert isinstance(client, RetryingClient)
     assert isinstance(client.inner, ClaudeCLIClient)
     assert client.id == "claude-cli:claude-opus-5-5@xhigh"
+
+
+def test_every_instrument_and_the_max_editor_has_a_measured_timeout() -> None:
+    for family, effort in {*INSTRUMENTS.values(), ("sol", "max")}:
+        assert (family, effort) in ef.TIMEOUTS_S

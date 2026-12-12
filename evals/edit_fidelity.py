@@ -119,8 +119,14 @@ from evals.manifest import eval_dir
 RESULTS_DIR = Path(__file__).parent / "results"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_TIMEOUT_S = 900.0
-# Until E6's measured p95 sets E7's: xhigh and max calls run far past the 900 s default.
-TIMEOUTS_S = {"xhigh": 1800.0, "max": 3600.0}
+# Twice E6's dev p95 per client: Sol at max 576 s (the edit; extraction 301 s), Sol at xhigh 374 s (the dev edit; J2 is
+# 32 s), Opus at xhigh 27 s over the CLI. Opus gets 120 s because the API transport has no dev measurement and a
+# stream can pause while the model thinks. A client not listed keeps the default.
+TIMEOUTS_S: dict[tuple[Family, str], float] = {
+    ("sol", "max"): 1200.0,
+    ("sol", "xhigh"): 750.0,
+    ("opus", "xhigh"): 120.0,
+}
 READ_WORDS = 2200
 # The read is of the stored interview: the one stored English document with two or more speakers.
 CONVERSATION_SPEAKERS = 2
@@ -137,7 +143,7 @@ def versions() -> dict[str, str]:
 
 def build_client(family: Family, effort: str, sol: str) -> LLMClient:
     """Build a real client, checked for readiness first; chatgpt never opens a browser, so a lapsed sign-in raises."""
-    timeout = TIMEOUTS_S.get(effort, DEFAULT_TIMEOUT_S)
+    timeout = TIMEOUTS_S.get((family, effort), DEFAULT_TIMEOUT_S)
     inner: LLMClient
     if family == "opus" and opus_via() == "anthropic-api":
         inner = AnthropicAPIClient.from_env(model=JUDGE_MODEL, effort=effort, timeout_s=timeout)
