@@ -951,6 +951,13 @@ def _with_edit(sdir: Path, result: VideoResult, settings: _Settings, trace: _Tra
         exc.stage = "edit"
         exc.fix = f"{exc.fix}; {_EDIT_FIX}" if exc.fix else _EDIT_FIX
         raise
+    except (ValueError, OSError) as exc:
+        # Only an AnyverbatimError carries a stage and a fix, and a caller needs both after a full disk as after a
+        # failed call: the document is written and a rerun with --edited finishes the file.
+        error = AnyverbatimError(f"{type(exc).__name__}: {exc}")
+        error.stage = "edit"
+        error.fix = _EDIT_FIX
+        raise error from exc
     timing = StageTiming("edit", time.monotonic() - began, reused=made.reused)
     return replace(result, edited=made, notices=(*result.notices, *made.notices), timings=(*result.timings, timing))
 
