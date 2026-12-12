@@ -28,15 +28,16 @@ from anyverbatim.contract import (
     dump_document,
 )
 from anyverbatim.errors import ConfigError, LLMOutputError, LLMUnavailableError
-from anyverbatim.llm import LLMRequest, LLMResponse, Usage
+from anyverbatim.llm import LLMClient, LLMRequest, LLMResponse, Readiness, Usage
 from anyverbatim.render import units
 from anyverbatim.text import fidelity
 from evals import edit_fidelity as ef
 from evals import edit_fidelity_plant as plant_mod
 from evals import edit_fidelity_report as report_mod
-from evals.anthropic_api import OPUS_VIA_ENV, opus_via
+from evals.anthropic_api import KEY_ENV, OPUS_VIA_ENV, OpusVia, opus_via
 from evals.edit_fidelity_items import (
     MAX_ECHO_GAP,
+    Family,
     Finding,
     Item,
     Span,
@@ -115,6 +116,8 @@ SEED = 20261207
 OPUS_X = opus_id("claude-cli", "xhigh")
 SOL_X = sol_id(SOL, "xhigh")
 SOL_MAX = sol_id(SOL, "max")
+# Taken before the `models` fixture scripts it.
+BUILD_CLIENT = ef.build_client
 
 # Obviously fake content: nonsense nouns, no names, no real numbers.
 EN_NOUNS = (
@@ -1337,7 +1340,7 @@ def _transports(store: Layout) -> dict[str, str]:
     return json.loads(store.transports.read_text(encoding="utf-8"))["splits"]
 
 
-def test_a_split_records_its_opus_transport_at_its_first_opus_call_and_refuses_another(
+def test_a_split_records_its_opus_transport_at_its_first_opus_reply_and_refuses_another(
     store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ok("freeze", "--sol", SOL)
@@ -1389,8 +1392,90 @@ def test_a_split_that_ran_before_transports_were_recorded_is_claude_cli(
     monkeypatch.delenv(OPUS_VIA_ENV)
     ok("adjudicate", "--split", "dev", "--family", "sol")
     assert not store.transports.exists(), "a command that calls no Opus records nothing"
+    asked = len(models.opus.requests)
     ok("adjudicate", "--split", "dev", "--family", "opus")
+    assert len(models.opus.requests) == asked, "every dev item is settled"
+    assert not store.transports.exists(), "an Opus command that got no reply records nothing"
+    ok("adjudicate", "--split", "dev", "--family", "opus", "--direct")
+    assert len(models.opus.requests) > asked
     assert _transports(store) == {"dev": "claude-cli"}
+
+
+def _check_opus_for_real(monkeypatch: pytest.MonkeyPatch, via: OpusVia) -> None:
+    """Build the Opus client over `via` as the runner does, key or sign-in check included; the rest stay scripted."""
+    scripted = ef.build_client
+
+    def build(family: Family, effort: str, sol: str) -> LLMClient:
+        if family == "opus" and opus_via() == via:
+            return BUILD_CLIENT(family, effort, sol)
+        return scripted(family, effort, sol)
+
+    monkeypatch.setattr(ef, "build_client", build)
+
+
+EXTRACT_TEST = ("claims", "--split", "test", "--family", "opus", "--step", "extract")
+
+
+def test_a_missing_api_key_records_no_transport_and_the_claude_cli_may_take_the_split(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok("freeze", "--sol", SOL)
+    refused = cli("judge", "--split", "test", "--reader", "opus")
+    assert isinstance(refused.exception, ConfigError), "nothing to judge yet"
+    assert not store.transports.exists(), "a refused command records nothing"
+    _check_opus_for_real(monkeypatch, "anthropic-api")
+    monkeypatch.setenv(OPUS_VIA_ENV, "anthropic-api")
+    monkeypatch.delenv(KEY_ENV, raising=False)
+
+    failed = cli(*EXTRACT_TEST)
+
+    assert isinstance(failed.exception, ConfigError)
+    assert f"unset {OPUS_VIA_ENV} to use the claude CLI instead" in str(failed.exception)
+    assert not store.transports.exists()
+    monkeypatch.delenv(OPUS_VIA_ENV)
+    ok(*EXTRACT_TEST)
+    assert models.opus.requests
+    assert _transports(store) == {"test": "claude-cli"}
+
+
+def test_a_signed_out_claude_cli_records_no_transport_and_the_api_split_then_refuses_it(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok("freeze", "--sol", SOL)
+    _check_opus_for_real(monkeypatch, "claude-cli")
+    monkeypatch.setattr(ef.claude_cli, "readiness", lambda: Readiness(ready=False, detail="claude is signed out"))
+
+    failed = cli(*EXTRACT_TEST)
+
+    assert isinstance(failed.exception, ConfigError)
+    assert "claude is signed out" in str(failed.exception)
+    assert not store.transports.exists()
+    monkeypatch.setenv(OPUS_VIA_ENV, "anthropic-api")
+    ok(*EXTRACT_TEST)
+    assert _transports(store) == {"test": "anthropic-api"}
+    monkeypatch.delenv(OPUS_VIA_ENV)
+    # No claude-cli reply is cached for test, so only the record can refuse.
+    assert not {entry.client for entry in Cache(store.claims("opus")).entries.values()} & {OPUS_X}
+    refused = cli(*EXTRACT_TEST)
+    assert isinstance(refused.exception, ConfigError)
+    assert "the test split's Opus instruments run over anthropic-api" in str(refused.exception)
+
+
+def test_an_opus_reply_it_could_not_use_records_the_transport_and_a_failed_call_does_not(
+    store: Layout, models: Models
+) -> None:
+    ok("freeze", "--sol", SOL)
+    client = ef.instrument(store, load_index(store), "test", "J1")
+    models.opus.failures.extend([LLMUnavailableError("down"), LLMOutputError("cut off", responded=True)])
+    request = LLMRequest(system="s", user="u")
+
+    with pytest.raises(LLMUnavailableError):
+        client.complete(request)
+    assert not store.transports.exists()
+    with pytest.raises(LLMOutputError):
+        client.complete(request)
+    assert _transports(store) == {"test": "claude-cli"}
+    assert client.id == OPUS_X
 
 
 def test_extraction_never_shows_the_edit_and_is_reused_across_edit_runs(store: Layout, models: Models) -> None:

@@ -14,13 +14,13 @@ left, and exit status 1: rerun the same command once the limit resets or after s
 
 The Opus instruments run through the claude CLI on the owner's subscription unless `ANYVERBATIM_EVAL_OPUS_VIA` is
 `anthropic-api`, which bills `ANTHROPIC_API_KEY` instead (`evals.anthropic_api`); the client id names the transport.
-A split keeps the transport of its first Opus call, and a command whose shell asks for the other one refuses.
+A split keeps the transport of its first Opus reply, and a command whose shell asks for the other one refuses.
 """
 
 import json
 import random
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -32,9 +32,9 @@ from pydantic import BaseModel
 from anyverbatim import atomic, edited
 from anyverbatim.config import LLMOptions
 from anyverbatim.contract import load_document
-from anyverbatim.errors import AnyverbatimError, ConfigError
+from anyverbatim.errors import AnyverbatimError, ConfigError, LLMError
 from anyverbatim.llm import ClaudeCLIClient, check_ready, claude_cli, client_from_options
-from anyverbatim.llm.protocol import LLMClient
+from anyverbatim.llm.protocol import LLMClient, LLMRequest, LLMResponse
 from anyverbatim.llm.retry import RetryingClient
 from anyverbatim.render import escape, render_edited, units
 from anyverbatim.text import edit, fidelity
@@ -89,6 +89,7 @@ from evals.edit_fidelity_report import (
     load_picture,
     load_plants,
     past_cap,
+    record_via,
     render,
     require_decidable,
     require_via,
@@ -162,9 +163,40 @@ def build_client(family: Family, effort: str, sol: str) -> LLMClient:
     return RetryingClient(inner)
 
 
-def instrument(index: Index, name: Instrument) -> LLMClient:
+def instrument(store: Layout, index: Index, split: Split, name: Instrument) -> LLMClient:
+    """Build the instrument's client; an Opus one records the split's transport at its first reply."""
     family, effort = INSTRUMENTS[name]
-    return build_client(family, effort, index.sol)
+    client = build_client(family, effort, index.sol)
+    if family != "opus":
+        return client
+    return _Recording(client, partial(record_via, store, split, opus_via()))
+
+
+class _Recording:
+    """`client`, calling `record` once at its first reply, an unusable one included: the transport answered."""
+
+    def __init__(self, client: LLMClient, record: Callable[[], None]) -> None:
+        self._client = client
+        self._record: Callable[[], None] | None = record
+
+    @property
+    def id(self) -> str:
+        return self._client.id
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        try:
+            response = self._client.complete(request)
+        except LLMError as exc:
+            if exc.responded:
+                self._replied()
+            raise
+        self._replied()
+        return response
+
+    def _replied(self) -> None:
+        if self._record is not None:
+            self._record()
+            self._record = None
 
 
 def _stopped(command: str, message: str, done: str, *, split: Split, limit: bool) -> NoReturn:
@@ -326,11 +358,11 @@ def judge_command(split: Split, effort: str, seed: int, reader: Family, max_call
     index = load_index(store)
     name: Reader = "J1" if reader == "opus" else "J2"
     if reader == "opus":
-        require_via(store, index, split, record=True)
+        require_via(store, index, split)
     real = pairs(load_edits(store, split, effort), [e.label for e in index.split(split)])
     shown = list(shown_pairs(real, load_plants(store, split, effort, seed)).values())
     groups = batches(shown, seed)
-    runner = Runner(instrument(index, name), Cache(cache_path(store, name, effort)), max_calls=max_calls)
+    runner = Runner(instrument(store, index, split, name), Cache(cache_path(store, name, effort)), max_calls=max_calls)
     if _drive(f"judge --reader {reader}", split, runner, JudgeTask(name), groups):
         click.echo(f"{name}: all {len(shown)} pairs read in {len(groups)} batches ({runner.calls} calls this run)")
 
@@ -348,10 +380,10 @@ def claims_command(split: Split, effort: str, seed: int, family: Family, step: s
     index = load_index(store)
     reader = CLAIM_READER[family]
     # Only the Opus family's ids name a transport.
-    via = require_via(store, index, split, record=True) if family == "opus" else opus_via()
+    via = require_via(store, index, split) if family == "opus" else opus_via()
     if step == "extract":
         groups = batches(verbatim_pairs(store, index.split(split)), index.seed)
-        runner = Runner(instrument(index, reader), Cache(store.claims(family)), max_calls=max_calls)
+        runner = Runner(instrument(store, index, split, reader), Cache(store.claims(family)), max_calls=max_calls)
         if _drive(f"claims --family {family} --step extract", split, runner, ExtractTask(), groups):
             click.echo(f"{reader}: claims of every paragraph extracted ({runner.calls} calls this run)")
         return
@@ -361,7 +393,9 @@ def claims_command(split: Split, effort: str, seed: int, family: Family, step: s
     real = pairs(load_edits(store, split, effort), [e.label for e in index.split(split)])
     shown = list(shown_pairs(real, load_plants(store, split, effort, seed)).values())
     groups = batches(shown, seed)
-    runner = Runner(instrument(index, reader), Cache(cache_path(store, reader, effort)), max_calls=max_calls)
+    runner = Runner(
+        instrument(store, index, split, reader), Cache(cache_path(store, reader, effort)), max_calls=max_calls
+    )
     if _drive(f"claims --family {family} --step check", split, runner, CheckTask(reader, extracted), groups):
         click.echo(f"{reader}: all {len(shown)} pairs checked ({runner.calls} calls this run)")
 
@@ -371,7 +405,9 @@ def _adjudicate(
 ) -> bool:
     task: Task[Case, Answer] = TiebreakTask() if name == "T" else AdjudicateTask()
     runner = Runner(
-        instrument(picture.index, name), Cache(cache_path(store, name, picture.effort)), max_calls=max_calls
+        instrument(store, picture.index, picture.split, name),
+        Cache(cache_path(store, name, picture.effort)),
+        max_calls=max_calls,
     )
     done = _drive(command, picture.split, runner, task, [[c] for c in cases])
     if done:
@@ -421,7 +457,7 @@ def adjudicate_command(
         raise click.UsageError("--direct and --settled run on dev only, with --family")
     store = layout()
     index = load_index(store)
-    require_via(store, index, split, record=family != "sol")
+    require_via(store, index, split)
     picture = load_picture(store, index, split, effort, seed)
     if picture.items is None:
         missing = picture.missing_readers()
@@ -542,7 +578,7 @@ def label_command(effort: str, seed: int, *, read_only: bool) -> None:
     if not read.hand_over:
         click.echo("the read said no, so R5 fails and the decision is made; no item needs a label")
         return
-    require_via(store, index, "test", record=False)
+    require_via(store, index, "test")
     picture = load_picture(store, index, "test", effort, seed)
     _require_adjudicated(picture)
     shown = store.round("test", effort, seed) / "label-item.md"
@@ -644,7 +680,7 @@ def decide_command(split: Split, effort: str, seed: int, compare: str | None, da
     """Apply the effort rule on dev, or the pre-registered rules on test and write the result file."""
     store = layout()
     index = load_index(store)
-    require_via(store, index, split, record=False)
+    require_via(store, index, split)
     if compare is not None:
         if split != "dev":
             raise click.UsageError("--compare runs on dev")

@@ -122,7 +122,7 @@ def _recorded(layout: Layout) -> dict[Split, OpusVia]:
 
 
 def split_via(layout: Layout, index: Index, split: Split) -> OpusVia | None:
-    """Return the transport the split's Opus instruments run over, or None before its first Opus call.
+    """Return the transport the split's Opus instruments run over, or None before its first Opus reply.
 
     A split with no record ran before transports were recorded, and then only over the claude CLI. Opus extracts a
     split's claims first, so a CLI extraction of its first batch marks such a split, as it marks dev; test had none.
@@ -136,11 +136,11 @@ def split_via(layout: Layout, index: Index, split: Split) -> OpusVia | None:
     return "claude-cli" if groups and runner.resolve(ExtractTask(), groups[0], call=False) is not None else None
 
 
-def require_via(layout: Layout, index: Index, split: Split, *, record: bool) -> OpusVia:
+def require_via(layout: Layout, index: Index, split: Split) -> OpusVia:
     """Return the split's Opus transport, refusing a shell whose `ANYVERBATIM_EVAL_OPUS_VIA` names another.
 
-    A command that calls Opus passes `record`, which stores the transport at the split's first Opus call. Replies are
-    cached under the transport's id, so another transport would buy every finished batch again, or read none of it.
+    Replies are cached under the transport's id, so another transport would buy every finished batch again, or read
+    none of it.
     """
     via = opus_via()
     known = split_via(layout, index, split)
@@ -149,10 +149,18 @@ def require_via(layout: Layout, index: Index, split: Split, *, record: bool) -> 
             f"the {split} split's Opus instruments run over {known}, but this shell asks for {via} "
             f"({OPUS_VIA_ENV}={os.environ.get(OPUS_VIA_ENV) or 'unset'}); set {OPUS_VIA_ENV}={known} for this split"
         )
-    if record and split not in _recorded(layout):
-        splits = {**_recorded(layout), split: via}
-        atomic.write_text(layout.transports, _Transports(splits=splits).model_dump_json(indent=2) + "\n")
     return via
+
+
+def record_via(layout: Layout, split: Split, via: OpusVia) -> None:
+    """Store the split's Opus transport unless it has one; called at the split's first Opus reply.
+
+    Not earlier: a missing key, a signed-out CLI or a refused command must leave the split free to take the other.
+    """
+    recorded = _recorded(layout)
+    if split not in recorded:
+        splits = {**recorded, split: via}
+        atomic.write_text(layout.transports, _Transports(splits=splits).model_dump_json(indent=2) + "\n")
 
 
 class _IdOnly:

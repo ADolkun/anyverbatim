@@ -12,7 +12,7 @@ Layout::
     edit/work/<effort>/<split>/round-<seed>/         plants.json, items.json, labels.jsonl
     edit/work/<effort>/test/read.json                the owner's read
     edit/stops.jsonl, dev-compare.json               usage-limit stops; the dev effort comparison
-    edit/opus-via.json                               the Opus transport of each split, from its first Opus call
+    edit/opus-via.json                               the Opus transport of each split, from its first Opus reply
 
 Every cache appends and fsyncs after each call, so an interruption loses at most the call in flight.
 """
