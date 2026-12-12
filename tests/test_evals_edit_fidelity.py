@@ -34,7 +34,18 @@ from anyverbatim.text import fidelity
 from evals import edit_fidelity as ef
 from evals import edit_fidelity_plant as plant_mod
 from evals import edit_fidelity_report as report_mod
-from evals.edit_fidelity_items import Finding, Item, Span, collapse, finding, locate, merge, occurrences
+from evals.anthropic_api import OPUS_VIA_ENV, opus_via
+from evals.edit_fidelity_items import (
+    MAX_ECHO_GAP,
+    Finding,
+    Item,
+    Span,
+    collapse,
+    finding,
+    locate,
+    merge,
+    occurrences,
+)
 from evals.edit_fidelity_readers import (
     ADJUDICATE_SYSTEM,
     CHECK_SYSTEM,
@@ -50,22 +61,31 @@ from evals.edit_fidelity_report import (
     Compare,
     Label,
     Picture,
+    Stop,
     Verdict,
     apply_owner_cap,
+    bounds,
     client_id,
     confusion,
     hours,
     is_real,
+    label_order,
     load_picture,
+    opus_id,
     past_cap,
     recall_table,
     rule_inputs,
+    sol_id,
     usage,
 )
 from evals.edit_fidelity_stats import (
     KINDS,
     LANGS,
+    MAX_D_RATE,
+    MAX_D_RATE_LANG,
+    MAX_D_UPPER,
     EffortRun,
+    Evaluation,
     Kind,
     Lang,
     Recall,
@@ -91,9 +111,10 @@ from evals.manifest import EVAL_DIR_ENV
 
 SOL = "gpt-6.2-sol"
 SEED = 20261207
-OPUS_X = client_id("opus", "xhigh", SOL)
-SOL_X = client_id("sol", "xhigh", SOL)
-SOL_MAX = client_id("sol", "max", SOL)
+# Constants, never read from the shell: the commands under test resolve the transport themselves.
+OPUS_X = opus_id("claude-cli", "xhigh")
+SOL_X = sol_id(SOL, "xhigh")
+SOL_MAX = sol_id(SOL, "max")
 
 # Obviously fake content: nonsense nouns, no names, no real numbers.
 EN_NOUNS = (
@@ -307,7 +328,9 @@ class Models:
     editors: dict[str, Fake]
 
     def by_id(self) -> dict[str, Fake]:
-        return {**self.editors, OPUS_X: self.opus, SOL_X: self.sol, SOL_MAX: self.sol_max}
+        # The same scripted Opus over the API transport, named as that transport's client is.
+        api = replace(self.opus, model=opus_id("anthropic-api", "xhigh"))
+        return {**self.editors, OPUS_X: self.opus, api.id: api, SOL_X: self.sol, SOL_MAX: self.sol_max}
 
 
 def _tiebreaks(fake: Fake) -> list[LLMRequest]:
@@ -329,13 +352,11 @@ def models(monkeypatch: pytest.MonkeyPatch) -> Models:
         opus=Fake(OPUS_X),
         sol=Fake(SOL_X, edit=marked_edit, judge=_misses_marked),
         sol_max=Fake(SOL_MAX, adjudicate=answer("not_error")),
-        editors={
-            client_id("sol", e, SOL): Fake(client_id("sol", e, SOL), edit=marked_edit) for e in ("medium", "high")
-        },
+        editors={sol_id(SOL, e): Fake(sol_id(SOL, e), edit=marked_edit) for e in ("medium", "high")},
     )
 
     def build(family: str, effort: str, sol: str) -> Fake:
-        return found.by_id()[client_id("opus" if family == "opus" else "sol", effort, sol)]
+        return found.by_id()[client_id("opus" if family == "opus" else "sol", effort, sol, opus_via())]
 
     monkeypatch.setattr(ef, "build_client", build)
     monkeypatch.setattr(ef, "PLANT_TARGET", 12)
@@ -520,6 +541,67 @@ def test_v1_needs_thirty_plants_a_recall_and_a_lower_bound() -> None:
     assert not rules(found=(42, 50))["V1"]
 
 
+def _inputs(
+    errors: dict[tuple[Kind, Lang], int],
+    recall: dict[tuple[Kind, Lang], tuple[int, int]],
+    *,
+    hours: tuple[float, float] = (4.0, 3.0),
+) -> RuleInputs:
+    """Rule inputs with recall set per kind and language; unset ones are 20 of 20."""
+    return RuleInputs(
+        hours={"en": hours[0], "zh": hours[1]},
+        errors={(k, lang): errors.get((k, lang), 0) for k in KINDS for lang in LANGS},
+        recall={(k, lang): Recall(*recall.get((k, lang), (20, 20))) for k in KINDS for lang in LANGS},
+        claim_only=0,
+        pairs=1000,
+        kept=0,
+        protected=0,
+        read=True,
+    )
+
+
+def _passed(inputs: RuleInputs, name: str) -> bool:
+    return next(rule.passed for rule in evaluate(inputs).rules if rule.name == name)
+
+
+@pytest.mark.parametrize("weak", KINDS)
+@pytest.mark.parametrize(("en", "zh"), [((15, 15), (14, 14)), ((17, 20), (16, 20))], ids=["29-plants", "r-0.825"])
+def test_v1_fails_when_any_one_kind_falls_short(weak: Kind, en: tuple[int, int], zh: tuple[int, int]) -> None:
+    strong = {(k, lang): (15, 15) for k in KINDS for lang in LANGS}
+    assert _passed(_inputs({}, strong), "V1")
+    assert not _passed(_inputs({}, strong | {(weak, "en"): en, (weak, "zh"): zh}), "V1")
+
+
+@pytest.mark.parametrize(("strong", "weak"), [("A", "C"), ("C", "A")])
+def test_u_ac_divides_by_the_weaker_of_the_two_recalls(strong: Kind, weak: Kind) -> None:
+    recall: dict[tuple[Kind, Lang], tuple[int, int]] = {
+        **{(strong, lang): (20, 20) for lang in LANGS},
+        **{(weak, lang): (17, 20) for lang in LANGS},
+    }
+    evaluation = evaluate(_inputs({("A", "en"): 1, ("C", "en"): 1}, recall))
+    assert evaluation.upper_ac == pytest.approx(poisson_upper(2) / wilson_lower(34, 40) / 7.0)
+
+
+def test_r3_fails_on_u_d_alone() -> None:
+    # Five drops, every one found, but in few plants: E_D and each language pass, the bound on D does not.
+    inputs = _inputs({("D", "en"): 3, ("D", "zh"): 2}, {("D", "en"): (3, 3), ("D", "zh"): (2, 2)})
+    evaluation = evaluate(inputs)
+    assert evaluation.estimate["D"] <= MAX_D_RATE
+    assert max(evaluation.estimate_lang["D", lang] for lang in LANGS) <= MAX_D_RATE_LANG
+    assert evaluation.upper_d > MAX_D_UPPER
+    assert not _passed(inputs, "R3")
+
+
+def test_r3_fails_on_one_languages_rate_alone() -> None:
+    # Two Mandarin drops in half an hour: 4.0 per hour there, while E_D and U_D over 7 hours pass.
+    inputs = _inputs({("D", "zh"): 2}, {("D", "en"): (50, 50), ("D", "zh"): (50, 50)}, hours=(6.5, 0.5))
+    evaluation = evaluate(inputs)
+    assert evaluation.estimate["D"] <= MAX_D_RATE
+    assert evaluation.upper_d <= MAX_D_UPPER
+    assert evaluation.estimate_lang["D", "zh"] > MAX_D_RATE_LANG
+    assert not _passed(inputs, "R3")
+
+
 def test_a_failed_instrument_makes_the_result_inconclusive_only_when_every_rule_passes() -> None:
     assert rules()["eligible"]
     assert rules(claim_only=2)["inconclusive"]
@@ -635,6 +717,29 @@ def test_a_finding_quoting_unchanged_words_on_a_pair_with_no_other_item_is_dropp
     assert merge([echo]) == []
 
 
+def _echo(reader: str, verbatim: tuple[int, int]) -> Finding:
+    """An unchanged finding: the same words quoted on both sides, at `verbatim` and at the start of the edit."""
+    length = verbatim[1] - verbatim[0]
+    return finding_at(reader, "dropped", verbatim, (0, length)).model_copy(update={"unchanged": True})
+
+
+@pytest.mark.parametrize(("gap", "settled"), [(MAX_ECHO_GAP, "D"), (MAX_ECHO_GAP + 1, None)])
+def test_an_unchanged_finding_joins_an_item_only_a_word_separator_away(gap: int, settled: str | None) -> None:
+    dropped = finding_at("J1", "dropped", (0, 2), None)
+    echo = _echo("CP_S", (2 + gap, 40))
+    (item,) = merge([dropped, echo])
+    assert item.findings == ((dropped, echo) if settled else (dropped,))
+    assert item.settled == settled, "an unrelated Sol echo far off never settles an Opus-only item"
+
+
+def test_an_unchanged_finding_never_joins_through_another() -> None:
+    dropped = finding_at("J1", "dropped", (0, 2), None)
+    near = _echo("CP_O", (3, 10))
+    beyond = _echo("J2", (11, 20))
+    (item,) = merge([dropped, near, beyond])
+    assert item.findings == (dropped, near)
+
+
 def test_an_unchanged_finding_joins_the_nearest_item() -> None:
     texts = ("first part here, and a middle bit, then the end part", "first part here and a middle bit then end part")
     near_start = finding("J1", "en-01#0", "dropped", "drops the comma", ("here,", ""), texts)
@@ -744,11 +849,11 @@ def test_edit_goes_through_the_pipeline_entry_point_and_each_effort_has_its_own_
     run = load_edits(store, "test", "medium")
     changed = [u for label in run.labels for u in label.units if u.edited != u.verbatim]
     assert len(changed) == 1
-    medium_calls = len(models.editors[client_id("sol", "medium", SOL)].requests)
+    medium_calls = len(models.editors[sol_id(SOL, "medium")].requests)
     ok("edit", "--split", "test")
-    assert len(models.editors[client_id("sol", "medium", SOL)].requests) == medium_calls, "a rerun reuses the edit"
+    assert len(models.editors[sol_id(SOL, "medium")].requests) == medium_calls, "a rerun reuses the edit"
     ok("edit", "--split", "dev", "--effort", "high")
-    assert models.editors[client_id("sol", "high", SOL)].requests, "another effort is a separate run"
+    assert models.editors[sol_id(SOL, "high")].requests, "another effort is a separate run"
     assert (store.edit_dir("high", index.split("dev")[0].label) / ".stages" / "edit.json").is_file()
 
 
@@ -764,13 +869,14 @@ def test_the_test_split_waits_for_the_dev_effort_comparison(store: Layout, model
 
 def test_an_editor_usage_limit_stops_the_edit_with_the_providers_message(store: Layout, models: Models) -> None:
     ok("freeze", "--sol", SOL)
-    editor = models.editors[client_id("sol", "medium", SOL)]
+    editor = models.editors[sol_id(SOL, "medium")]
     message = f"{editor.id}: plan usage or rate limit reached (HTTP 429); wait, then retry"
     editor.failures = [LLMUnavailableError(message)]
     result = cli("edit", "--split", "test")
     assert result.exit_code == 1
     assert message in result.stderr
     assert "0 of 5 documents edited. Rerun the same command to resume." in result.stderr
+    assert [(s.command, s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("edit", "test", True)]
     ok("edit", "--split", "test")
 
 
@@ -1139,7 +1245,7 @@ def test_dev_plants_and_rates_use_exact_hours(store: Layout, models: Models) -> 
         if entry["split"] == "dev" and entry["language"] == "en":
             entry["seconds"] = 0.42 * 3600
     store.index.write_text(json.dumps(data), encoding="utf-8")
-    models.editors[client_id("sol", "medium", SOL)].edit = _slower_when_she_said
+    models.editors[sol_id(SOL, "medium")].edit = _slower_when_she_said
     assert hours(load_index(store), "dev")["en"] == pytest.approx(0.42)
     assert hours(load_index(store), "test")["en"] == 2.0
     through_adjudication("dev")
@@ -1227,6 +1333,66 @@ def test_a_rounds_usage_counts_only_the_calls_its_own_pictures_read(store: Layou
     assert sum(row.calls for row in every) > sum(row.calls for row in rows), "the dev calls are in the caches"
 
 
+def _transports(store: Layout) -> dict[str, str]:
+    return json.loads(store.transports.read_text(encoding="utf-8"))["splits"]
+
+
+def test_a_split_records_its_opus_transport_at_its_first_opus_call_and_refuses_another(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok("freeze", "--sol", SOL)
+    ok("claims", "--split", "dev", "--family", "sol", "--step", "extract")
+    assert not store.transports.exists(), "a Sol call records nothing"
+    through_adjudication("dev")
+    assert _transports(store) == {"dev": "claude-cli"}
+
+    monkeypatch.setenv(OPUS_VIA_ENV, "anthropic-api")
+    common = ("--split", "dev")
+    for command in (
+        ("claims", *common, "--family", "opus", "--step", "extract"),
+        ("judge", *common, "--reader", "opus"),
+        ("adjudicate", *common, "--family", "sol"),
+        ("adjudicate", *common, "--tiebreak"),
+        ("decide", *common),
+        ("decide", *common, "--compare", "medium"),
+    ):
+        refused = cli(*command)
+        assert isinstance(refused.exception, ConfigError), command
+        message = str(refused.exception)
+        assert "the dev split's Opus instruments run over claude-cli, but this shell asks for anthropic-api" in message
+        assert f"set {OPUS_VIA_ENV}=claude-cli" in message
+    ok("judge", *common, "--reader", "sol")
+
+    through_readers("test")
+    assert _transports(store) == {"dev": "claude-cli", "test": "anthropic-api"}
+    clients = {entry.client for entry in Cache(store.claims("opus")).entries.values()}
+    assert clients == {OPUS_X, opus_id("anthropic-api", "xhigh")}
+    dev = picture("dev")
+    assert (dev.via, dev.missing_readers()) == ("claude-cli", []), "dev is read under its own transport"
+    assert picture().via == "anthropic-api"
+    monkeypatch.delenv(OPUS_VIA_ENV)
+    assert "the test split's Opus instruments run over anthropic-api" in str(
+        cli("judge", "--split", "test", "--reader", "opus").exception
+    )
+
+
+def test_a_split_that_ran_before_transports_were_recorded_is_claude_cli(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    through_readers("dev")
+    store.transports.unlink()
+    monkeypatch.setenv(OPUS_VIA_ENV, "anthropic-api")
+
+    assert "run over claude-cli" in str(cli("judge", "--split", "dev", "--reader", "opus").exception)
+    assert not store.transports.exists()
+    assert picture("dev").via == "claude-cli"
+    monkeypatch.delenv(OPUS_VIA_ENV)
+    ok("adjudicate", "--split", "dev", "--family", "sol")
+    assert not store.transports.exists(), "a command that calls no Opus records nothing"
+    ok("adjudicate", "--split", "dev", "--family", "opus")
+    assert _transports(store) == {"dev": "claude-cli"}
+
+
 def test_extraction_never_shows_the_edit_and_is_reused_across_edit_runs(store: Layout, models: Models) -> None:
     through_readers()
     extracts = [r for r in models.opus.requests if r.system.startswith(EXTRACT_SYSTEM)]
@@ -1283,7 +1449,9 @@ def test_a_plan_limit_stops_with_the_message_and_a_rerun_resumes_without_repeati
     assert message in result.stderr
     assert "1 calls made this run" in result.stderr
     assert "batches left. Rerun the same command to resume." in result.stderr
-    assert "plan usage limit" in store.stops.read_text(encoding="utf-8")
+    (stop,) = read_lines(store.stops, Stop)
+    assert (stop.command, stop.split, stop.limit) == ("judge --reader opus", "test", True)
+    assert "plan usage limit" in stop.message
     ok("judge", "--split", "test", "--reader", "opus")
     succeeded = [r.user for r in models.opus.requests if r.system.startswith(JUDGE_SYSTEM)]
     assert len(succeeded) == len(set(succeeded)) + 1, "only the stopped call is asked again"
@@ -1296,6 +1464,7 @@ def test_a_lapsed_sign_in_stops_too(store: Layout, models: Models) -> None:
     result = cli("judge", "--split", "test", "--reader", "sol")
     assert result.exit_code == 1
     assert "anyverbatim login" in result.stderr
+    assert [(s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("test", True)]
 
 
 def test_a_timeout_is_retried_with_backoff_then_stops(
@@ -1315,6 +1484,7 @@ def test_a_timeout_is_retried_with_backoff_then_stops(
     result = cli("judge", "--split", "test", "--reader", "opus")
     assert result.exit_code == 1
     assert "gave up after 4 attempts" in result.stderr
+    assert [(s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("test", False)], "no limit stop"
 
 
 @pytest.mark.parametrize("code", ["subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded"])
@@ -1348,6 +1518,7 @@ def test_a_repeatable_output_error_halves_the_batch_down_to_one_pair_then_stops(
     sizes = [len(_fields(r.user)) for r in models.opus.requests if r.system.startswith(JUDGE_SYSTEM)]
     halving = [sizes.index(size) for size in (8, 4, 2, 1)]
     assert halving == sorted(halving), "8, then 4, then 2, then one pair"
+    assert [(s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("test", False)], "no limit stop"
 
 
 # --- adjudication -------------------------------------------------------------------------------------------
@@ -1442,6 +1613,79 @@ def test_a_plant_pair_item_away_from_the_plant_is_never_adjudicated(store: Layou
     assert not any(v.status == "pending" for v in shown.verdicts.values()), "no twin holds up the decision"
 
 
+def _rewrite_the_edits(store: Layout) -> None:
+    """What `edit` run again after a version change does: the stored edit run is another one."""
+    path = store.edits("dev", "medium")
+    run = json.loads(path.read_text(encoding="utf-8"))
+    run["labels"][0]["units"][0]["edited"] += " Okay."
+    path.write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
+
+
+def _forget_the_digest(path: Path) -> None:
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    del stored["edits"]
+    path.write_text(json.dumps(stored, indent=2) + "\n", encoding="utf-8")
+
+
+def test_a_round_made_from_an_earlier_edit_run_is_refused_by_every_later_command(store: Layout, models: Models) -> None:
+    through_adjudication("dev")
+    _rewrite_the_edits(store)
+
+    common = ("--split", "dev")
+    for command in (
+        ("judge", *common, "--reader", "opus"),
+        ("claims", *common, "--family", "sol", "--step", "check"),
+        ("adjudicate", *common, "--family", "opus"),
+        ("decide", *common),
+        ("decide", *common, "--compare", "medium"),
+    ):
+        refused = cli(*command)
+        assert isinstance(refused.exception, ConfigError), command
+        assert "round 20261207's plants came from an earlier `edit --split dev --effort medium`" in str(
+            refused.exception
+        )
+        assert "plant a new round with the next seed" in str(refused.exception)
+    _forget_the_digest(store.round("dev", "medium", SEED) / "plants.json")
+    assert "round 20261207's item list came from an earlier" in str(cli("decide", *common).exception)
+    assert "already has its item list" in str(cli("plant", *common).exception)
+    ok("plant", *common, "--seed", str(SEED + 1))
+    ok("judge", *common, "--seed", str(SEED + 1), "--reader", "opus")
+
+
+def test_a_round_with_its_item_list_is_never_re_planted(store: Layout, models: Models) -> None:
+    through_adjudication("dev")
+    folder = store.round("dev", "medium", SEED)
+    stored = {name: (folder / name).read_bytes() for name in ("plants.json", "items.json")}
+    _rewrite_the_edits(store)
+
+    refused = _refused("plant", "--split", "dev")
+    assert f"round {SEED} already has its item list; plant a new round with the next seed" in refused
+    assert {name: (folder / name).read_bytes() for name in stored} == stored
+    ok("plant", "--split", "dev", "--seed", str(SEED + 1))
+    planted = json.loads((store.round("dev", "medium", SEED + 1) / "plants.json").read_text(encoding="utf-8"))
+    assert planted["edits"] != json.loads(stored["plants.json"])["edits"], "the next round plants the current edit"
+
+
+def test_a_round_stored_before_digests_were_recorded_decides_as_it_did(store: Layout, models: Models) -> None:
+    through_adjudication("dev")
+    decided = ok("decide", "--split", "dev").output
+    folder = store.round("dev", "medium", SEED)
+    assert json.loads((folder / "plants.json").read_text(encoding="utf-8"))["edits"]
+    assert json.loads((folder / "items.json").read_text(encoding="utf-8"))["edits"]
+    for name in ("plants.json", "items.json"):
+        _forget_the_digest(folder / name)
+
+    assert ok("decide", "--split", "dev").output == decided
+
+
+def test_the_help_and_the_method_name_the_tiebreakers_effort() -> None:
+    family, effort = report_mod.INSTRUMENTS["T"]
+    assert family == "opus"
+    assert f"Opus at {effort} decides" in cli("adjudicate", "--help").output
+    method = (Path(ef.__file__).parent / "results" / "README.md").read_text(encoding="utf-8")
+    assert f"Opus at {effort} breaks their splits" in " ".join(method.split())
+
+
 def test_the_tiebreak_waits_for_both_adjudicators(store: Layout, models: Models) -> None:
     through_readers()
     ok("adjudicate", "--split", "test", "--family", "opus")
@@ -1485,13 +1729,18 @@ def test_the_dev_effort_comparison_counts_splits_as_errors(store: Layout, models
     def two_errors(text: str) -> str:
         return text.replace("it was slow", "it is slow") if any(n in text for n in ("blorp", "zindle")) else text
 
-    models.editors[client_id("sol", "medium", SOL)].edit = two_errors
+    models.editors[sol_id(SOL, "medium")].edit = two_errors
     models.sol.judge = _misses_slow
+    # The adjudicators split (A_O error, A_S not_error) and T dismisses: a split is all that counts them.
+    models.opus.tiebreak = answer("not_error")
     through_adjudication("dev", "medium")
     through_adjudication("dev", "high")
+    real = [v for v in picture("dev").verdicts.values() if is_real(v.item.pair)]
+    assert len(real) == 2
+    assert all(v.split and v.status == "tiebroken" and v.final is None for v in real)
     result = json.loads(ok("decide", "--split", "dev", "--compare", "medium,high").output)
     errors = {effort: c for effort, c, _ in result["runs"]}
-    assert errors["medium"] >= 2
+    assert errors["medium"] == 2
     assert errors["high"] == 0
     assert result["winner"] == "high"
     assert json.loads(store.compare.read_text(encoding="utf-8"))["winner"] == "high"
@@ -1568,6 +1817,44 @@ def test_test_runs_refuse_an_effort_other_than_the_dev_winner(store: Layout, mod
     ok("edit", "--split", "dev")
 
 
+def _refused(*args: str) -> str:
+    result = cli(*args)
+    assert isinstance(result.exception, ConfigError), (args, result.output, result.exception)
+    return str(result.exception)
+
+
+def test_decide_and_label_refuse_until_every_item_is_adjudicated(store: Layout, models: Models) -> None:
+    models.sol.judge = _misses_slow
+    through_readers("dev")
+    through_readers()
+    ok("label", "--read", input_text="y\n0\n")
+    splits = ("test", "dev")
+    decides = (
+        ("decide", "--split", "test"),
+        ("decide", "--split", "dev"),
+        ("decide", "--split", "dev", "--compare", "medium"),
+    )
+
+    def refused_as(said: dict[str, str]) -> None:
+        for command in decides:
+            assert said[command[2]] in _refused(*command), command
+        assert "adjudication is incomplete" in _refused("label")
+
+    refused_as(dict.fromkeys(splits, "readers or the item list are incomplete"))
+    for step in (("--family", "opus"), ("--family", "sol")):
+        for split in splits:
+            ok("adjudicate", "--split", split, *step)
+        waiting = {split: sum(v.status == "pending" for v in picture(split).verdicts.values()) for split in splits}
+        assert all(waiting.values()), "Sol missed the real error and the adjudicators split on it, so it waits"
+        refused_as({split: f"{n} item(s) lack an adjudication or a tie-break" for split, n in waiting.items()})
+    for split in splits:
+        ok("adjudicate", "--split", split, "--tiebreak")
+    assert "has no label; run `label`" in _refused("decide", "--split", "test")
+    ok("decide", "--split", "dev")
+    ok("decide", "--split", "dev", "--compare", "medium")
+    ok("label", input_text="n\n")
+
+
 def test_unsure_counts_as_an_error(store: Layout, models: Models) -> None:
     through_adjudication()
     ok("label", "--read", input_text="y\n0\n")
@@ -1612,6 +1899,43 @@ def test_past_the_owner_cap_every_open_item_counts_as_an_error(store: Layout, mo
     assert past_cap(shown, read=True) == [], "counted items are no longer open"
 
 
+def test_label_order_puts_the_items_that_alone_could_change_the_decision_first_in_a_seeded_order(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _all_dismissed(models)
+    through_adjudication()
+    shown = picture()
+    added = _tiebroken(shown, 7, labelled=0)
+    live = {added[n].item.id for n in (1, 4, 6)}
+    for verdict in added:
+        if verdict.item.id in live:
+            drop = (verdict.answers[0], Answer(verdict="error", kind="D", reason="r"))
+            shown.verdicts[verdict.item.id] = replace(verdict, answers=drop)
+    real = report_mod.evaluate
+
+    def any_drop_decides(inputs: RuleInputs) -> Evaluation:
+        drops = sum(n for (kind, _lang), n in inputs.errors.items() if kind == "D")
+        return replace(real(inputs), outcome="opt-in" if drops else "inconclusive")
+
+    monkeypatch.setattr(report_mod, "evaluate", any_drop_decides)
+
+    order = [v.item.id for v in label_order(shown, read=True)]
+    assert set(order[: len(live)]) == live
+    assert sorted(order) == sorted(v.item.id for v in added)
+    assert order == [v.item.id for v in label_order(shown, read=True)], "seeded, so a rerun asks the same next item"
+    assert order != [v.item.id for v in label_order(replace(shown, seed=SEED + 1), read=True)]
+
+    # What `label` does: the owner answers the first item until the decision is closed or the cap is reached.
+    seen: list[str] = []
+    while len({e.outcome for e in bounds(shown, read=True)}) > 1:
+        assert len(seen) < report_mod.OWNER_CAP, f"the cap came with the decision open after {seen}"
+        verdict = label_order(shown, read=True)[0]
+        seen.append(verdict.item.id)
+        shown.verdicts[verdict.item.id] = replace(verdict, label=Label(item=verdict.item.id, answer="not_error"))
+    assert set(seen) == live
+    assert past_cap(shown, read=True) == [], "no item is counted as an error"
+
+
 def test_the_owner_is_asked_about_none_when_the_decision_is_clear(store: Layout, models: Models) -> None:
     _all_dismissed(models)
     through_adjudication()
@@ -1639,6 +1963,20 @@ def test_decide_counts_the_items_past_the_cap_and_says_how_many(
     assert "- tie-broken items that kept T's answer: 0" in text
 
 
+def test_the_result_counts_only_the_test_splits_usage_limit_and_sign_in_stops(store: Layout, models: Models) -> None:
+    through_adjudication()
+    ok("label", "--read", input_text="n\n0\n")
+    at = "2030-01-01T00:00:00+00:00"
+    with store.stops.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"at": at, "command": "judge --reader opus", "message": "plan usage limit"}) + "\n")
+    for split, limit in (("dev", True), ("test", False), ("test", True)):
+        append_line(store.stops, Stop(at=at, command="judge --reader opus", message="m", split=split, limit=limit))
+
+    ok("decide", "--split", "test", "--date", "2030-01-03")
+    text = (ef.RESULTS_DIR / "edit-2030-01-03.md").read_text(encoding="utf-8")
+    assert "Usage-limit or sign-in stops: 1\n" in text
+
+
 def test_after_a_no_on_the_read_no_item_is_asked(store: Layout, models: Models) -> None:
     through_adjudication()
     ok("label", "--read", input_text="n\n3\n")
@@ -1647,8 +1985,13 @@ def test_after_a_no_on_the_read_no_item_is_asked(store: Layout, models: Models) 
     assert json.loads(ok("decide", "--split", "test").stdout)["outcome"] == "opt-in"
 
 
+def _misses_marked_and_drops(fields: dict[str, str]) -> list[dict[str, str]]:
+    return [found for found in _misses_marked(fields) if found["kind"] != "dropped"]
+
+
 def test_the_opus_side_recall_is_used_and_sol_only_finds_still_count(store: Layout, models: Models) -> None:
-    models.opus.judge = _misses_marked
+    # Opus names no drop and Sol names them all, so recall differs by reader set and only the Opus side's matches.
+    models.opus.judge = _misses_marked_and_drops
     models.sol.judge = _perfect_judge
     models.opus.adjudicate = answer("error", "C")
     models.sol_max.adjudicate = answer("error", "C")
@@ -1657,9 +2000,12 @@ def test_the_opus_side_recall_is_used_and_sol_only_finds_still_count(store: Layo
     inputs = rule_inputs(shown, read=True)
     assert sum(inputs.errors.values()) == 1, "an error only Sol raised still counts once confirmed"
     assert inputs.claim_only == 0
-    opus_side = [row for row in recall_table(shown) if row[0] == "Opus side" and row[2] is None]
-    for _name, kind, _lang, _raw, e2e in opus_side:
-        assert inputs.recall[kind, "en"].n + inputs.recall[kind, "zh"].n == e2e.n
+    table = {(name, kind, lang): e2e for name, kind, lang, _raw, e2e in recall_table(shown)}
+    for kind in KINDS:
+        for lang in LANGS:
+            assert inputs.recall[kind, lang] == table["Opus side", kind, lang], (kind, lang)
+    assert table["Opus side", "D", None].found < table["all four", "D", None].found, "Sol found drops Opus missed"
+    assert table["Opus side", "D", None] != table["J2", "D", None]
 
 
 def test_q_counts_confirmed_errors_only_a_claim_pass_raised(store: Layout, models: Models) -> None:

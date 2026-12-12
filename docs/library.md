@@ -48,7 +48,7 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `asr`, `diarize`, `second_opinion` | Speech recognition; speaker diarization, which runs after the decode unless diarization is off (see `DiarizeOptions`); and the second engine's reading of numbers. |
 | `normalize`, `punctuate`, `correct`, `numeric`, `numerals` | The text stages. |
 | `write` | The document is being built and written. |
-| `edit` | Only with `TextOptions(edited=True)`: the finished document's paragraphs are being edited for reading into `edited.md`. Not emitted when a stored edit answers. |
+| `edit` | Only with `TextOptions(edited=True)`: the finished document's paragraphs are being edited for reading into `edited.md`. Emitted just before the first LLM request, so not when a stored edit or its stored replies answer. |
 
 ### `Result`
 
@@ -116,7 +116,7 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 
 ### Edited text
 
-`TextOptions(edited=True)`, or `[text] edited = true`, also writes `edited.md` into the source's folder: the transcript's paragraphs edited for reading by the run's LLM, with a note line saying it is not verbatim. See the README's [Edited text](../README.md#edited-text). It needs an LLM: without one, `process` raises `ConfigError` before any work. It is not in the contract, `Result` has no field for it, and no finished document depends on it: `context.json`, `context.md`, `transcript.md` and the run key are the same with it on or off, so a current document is edited with no ASR and no YouTube request. A failed edit raises its `LLMError` with `stage == "edit"`, after the document is written; the next call without the option returns that document as current. Read the file from `result.directory / "edited.md"`. Its faithfulness is not measured yet, so the option stays off by default.
+`TextOptions(edited=True)`, or `[text] edited = true`, also writes `edited.md` into the source's folder: the transcript's paragraphs edited for reading by the run's LLM, with a note line saying it is not verbatim. See the README's [Edited text](../README.md#edited-text). It needs an LLM: without one, `process` raises `ConfigError` before any work. It is not in the contract, `Result` has no field for it, and no finished document depends on it: `context.json`, `context.md`, `transcript.md` and the run key are the same with it on or off, so a current document is edited with no ASR and no YouTube request. A failed edit raises its `LLMError` with `stage == "edit"`, after the document is written; an `OSError` or `ValueError` in the edit (a full disk, say) is raised as an `AnyverbatimError` with `stage == "edit"` and the original as its `__cause__`; the next call without the option returns that document as current. Read the file from `result.directory / "edited.md"`. Its faithfulness is not measured yet, so the option stays off by default.
 
 ### Diarization
 

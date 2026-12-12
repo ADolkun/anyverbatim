@@ -5,8 +5,8 @@ or more than once is an output error, so no finding is ever attached to a guesse
 spans overlap on the same side are one item, whatever kinds they name: the adjudicators assign the kind.
 
 A finding whose two quotes are the same words marks no difference at its own span: a reader named a dropped word but
-quoted the clause around it, which both sides share. It joins the nearest item on its pair, so its reader still counts
-there, and is dropped when its pair has no other item.
+quoted the clause around it, which both sides share. It joins the nearest item on its pair at most `MAX_ECHO_GAP`
+characters away, so its reader still counts there, and is dropped when no item on its pair is that close.
 """
 
 import sys
@@ -30,6 +30,11 @@ OPUS_SIDE: frozenset[Reader] = frozenset({"J1", "CP_O"})
 FAMILY: dict[Reader, Family] = {"J1": "opus", "CP_O": "opus", "J2": "sol", "CP_S": "sol"}
 BOTH_FAMILIES: frozenset[Family] = frozenset({"opus", "sol"})
 RULE_KIND: dict[FindingKind, Kind] = {"added": "A", "dropped": "D", "changed": "C", "attribution": "C"}
+# Items form where spans overlap, and a finding quoting unchanged words cannot overlap the word it is about: at its
+# nearest it sits one word separator away (a space, a comma, an ellipsis and a space). Farther off it is about another
+# place, and joining it there would count its reader toward an item it never raised: settling the item or marking it
+# judged with no reader of its own.
+MAX_ECHO_GAP = 4
 
 
 class _Frozen(BaseModel):
@@ -165,8 +170,9 @@ def merge(findings: Iterable[Finding]) -> list[Item]:
             clusters.setdefault(_root(parent, i), []).append(member)
         ordered = list(clusters.values())
         for echo in sorted((f for f in by_pair[pair] if f.unchanged), key=_order):
-            if ordered:
-                min(ordered, key=lambda cluster: _gap(echo, cluster)).append(echo)
+            near = [cluster for cluster in ordered if _gap(echo, cluster) <= MAX_ECHO_GAP]
+            if near:
+                min(near, key=lambda cluster: _gap(echo, cluster)).append(echo)
         groups.extend((pair, sorted(cluster, key=_order)) for cluster in ordered)
     return [
         Item(id=f"i{number:04d}", pair=pair, findings=tuple(cluster))
@@ -175,12 +181,16 @@ def merge(findings: Iterable[Finding]) -> list[Item]:
 
 
 def _gap(echo: Finding, cluster: list[Finding]) -> int:
-    """Characters between `echo` and the nearest span of `cluster` on the same side; 0 when they overlap."""
+    """Characters between `echo` and the nearest span of `cluster` on the same side; 0 when they overlap.
+
+    Only the spans that mark a difference count, so one echo never carries another farther along the pair.
+    """
     return min(
         (
             max(0, max(a.start, b.start) - min(a.end, b.end))
             for a in echo.spans
             for f in cluster
+            if not f.unchanged
             for b in f.spans
             if a.side == b.side
         ),

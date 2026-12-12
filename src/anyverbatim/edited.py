@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 
 from anyverbatim import atomic, store
 from anyverbatim.contract import ContextDocument, LLMUsage
-from anyverbatim.llm.protocol import LLMClient
+from anyverbatim.llm.protocol import LLMClient, LLMRequest, LLMResponse
 from anyverbatim.render import EDITED_MD, Unit, escape, render_edited, units
 from anyverbatim.store import StageStore, input_hash
 from anyverbatim.text import edit, fidelity, guards, numbers
@@ -70,8 +70,8 @@ def make(
 ) -> Edited:
     """Write `edited.md` from the stored edit of `document`'s paragraphs, editing them first when none is stored.
 
-    `started` is called just before the first LLM request, never when the stored edit answers. Raises the `LLMError`
-    of a failed edit, after keeping every finished batch. The caller holds the source's lock.
+    `started` is called just before the first LLM request, never when the stored edit or its checkpoints answer.
+    Raises the `LLMError` of a failed edit, after keeping every finished batch. The caller holds the source's lock.
     """
     found = units(document)
     digest = _digest(found)
@@ -82,31 +82,51 @@ def make(
         {"units": digest, "language": transcript.language, "languages": list(transcript.languages), "llm": client.id},
     )
     stages = StageStore(directory)
+    announced = _Announced(client, started)
 
     def compute() -> _Record:
-        if started is not None:
-            started()
         result = edit.edit_paragraphs(
             [unit.text for unit in found],
             speakers=[unit.speaker for unit in found],
-            client=client,
+            client=announced,
             language=transcript.language,
             languages=transcript.languages,
             checkpoint_dir=stages.work_dir(STAGE),
         )
         return _Record(units=digest, llm=client.id, texts=result.texts, kept=result.kept, usage=result.usage)
 
-    record, reused = stages.run(STAGE, VERSION, key, _Record, compute)
+    record, _ = stages.run(STAGE, VERSION, key, _Record, compute)
     text = _write(directory, document, record)
     return Edited(
         text=text,
         passages=_passages(unit.text for unit in found),
         kept=len(record.kept),
         usage=record.usage,
-        reused=reused,
+        # A version bump recomputes the stored edit, often from its checkpoints alone, which costs nothing now.
+        reused=not announced.asked,
         texts=record.texts,
         kept_units=record.kept,
     )
+
+
+@dataclass
+class _Announced:
+    """`client`, calling `started` once, just before the first request goes out."""
+
+    client: LLMClient
+    started: Callable[[], None] | None
+    asked: bool = False
+
+    @property
+    def id(self) -> str:
+        return self.client.id
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        if not self.asked:
+            self.asked = True
+            if self.started is not None:
+                self.started()
+        return self.client.complete(request)
 
 
 def refresh(directory: Path, document: ContextDocument) -> bool:

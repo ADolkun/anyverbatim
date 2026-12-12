@@ -4,6 +4,7 @@ outside the run key, kept in line with the document, and never changing the verb
 # The fixtures are imported from the sibling modules, so every test argument that names one looks like a redefinition.
 # ruff: noqa: F811
 
+import errno
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -33,12 +34,13 @@ from anyverbatim.acquire import session
 from anyverbatim.acquire.session import BatchReport
 from anyverbatim.cli import main
 from anyverbatim.contract import load_document
-from anyverbatim.errors import ConfigError, LLMError
+from anyverbatim.errors import AnyverbatimError, ConfigError, LLMError
 from anyverbatim.index import INDEX_MD
 from anyverbatim.llm.protocol import LLMClient, LLMRequest, LLMResponse, Usage
 from anyverbatim.pipeline import ProgressEvent, VideoResult, process, process_files, process_many
 from anyverbatim.render import EDITED_MD, render_edited, units
 from anyverbatim.store import input_hash
+from anyverbatim.text import edit
 from anyverbatim.ytdlp.types import Signal
 
 VIDEO = "pubVideo001"
@@ -529,6 +531,63 @@ def test_a_failed_edit_keeps_the_fix_the_llm_error_had(session_kit: SessionKit, 
     run = youtube(session_kit, session_kit.yt(), EditLLM(error=failure))
 
     assert run.result.outcome.fix.startswith("run `anyverbatim login`; the verbatim text is in transcript.md")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(OSError(errno.ENOSPC, "No space left on device"), id="full-disk"),
+        pytest.param(ValueError("synthetic failure"), id="value-error"),
+    ],
+)
+def test_an_edit_failure_that_is_no_llm_error_keeps_the_stage_and_the_fix(
+    session_kit: SessionKit, worker: Worker, vdir: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    def fail(*_args: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(edit._Run, "_save", fail)
+    yt = session_kit.yt()
+    run = youtube(session_kit, yt, EditLLM())
+
+    assert run.report.exit_code == 1
+    error = run.result.error
+    assert isinstance(error, AnyverbatimError)
+    assert error.stage == "edit"
+    assert error.__cause__ is failure
+    assert run.result.outcome.detail == f"{type(failure).__name__}: {failure}"
+    assert run.result.outcome.fix == (
+        "the verbatim text is in transcript.md; run again with --edited to finish edited.md (finished batches are kept)"
+    )
+    later = youtube(session_kit, yt, EditLLM(), edited_on=False)
+    assert later.result.outcome.reused == ("context",)
+
+
+def test_a_recomputed_edit_its_checkpoints_answer_asks_nothing_and_is_already_done(
+    session_kit: SessionKit, worker: Worker, vdir: Path, monkeypatch: pytest.MonkeyPatch, scripted_cli: EditLLM
+) -> None:
+    yt = session_kit.yt()
+    first = run_cli(session_kit, yt, monkeypatch, VIDEO, "--edited")
+    assert first.exit_code == 0, first.output
+    assert f"… {VIDEO}  edit" in first.output
+    asked = len(scripted_cli.requests)
+    written = text(vdir)
+    # What a version bump of the checks does: the stored edit no longer answers, every checkpoint still does.
+    record = vdir / ".stages" / "edit.json"
+    raw = json.loads(record.read_text(encoding="utf-8"))
+    raw["stage_version"] = "an older version"
+    record.write_text(json.dumps(raw), encoding="utf-8")
+
+    again = run_cli(session_kit, yt, monkeypatch, VIDEO, "--edited")
+
+    assert again.exit_code == 0, again.output
+    assert len(scripted_cli.requests) == asked
+    assert json.loads(record.read_text(encoding="utf-8"))["stage_version"] == edited.VERSION
+    assert text(vdir) == written
+    assert f"… {VIDEO}  edit" not in again.output
+    ok = next(line for line in again.output.splitlines() if line.startswith("✓"))
+    assert "already done" in ok
+    assert "    stages: edit stored" in again.output
 
 
 def test_the_cli_reports_a_failed_edit_on_stderr_with_nothing_on_stdout(

@@ -6,11 +6,12 @@ import pytest
 from anthropic import Anthropic, DefaultHttpxClient
 
 from anyverbatim.errors import ConfigError, LLMError, LLMOutputError, LLMUnavailableError
-from anyverbatim.llm import ClaudeCLIClient, LLMRequest, Usage
+from anyverbatim.llm import ClaudeCLIClient, LLMRequest, Usage, retry
 from anyverbatim.llm.protocol import Readiness
 from anyverbatim.llm.retry import RetryingClient
 from evals import anthropic_api
 from evals import edit_fidelity as ef
+from evals import edit_fidelity_readers as readers
 from evals.anthropic_api import KEY_ENV, OPUS_VIA_ENV, AnthropicAPIClient, opus_via
 from evals.edit_fidelity_readers import ProviderStopError, with_retries
 from evals.edit_fidelity_report import INSTRUMENTS, JUDGE_MODEL, client_id
@@ -189,12 +190,48 @@ def test_a_429_is_retried_by_both_layers_and_not_taken_for_a_plan_limit() -> Non
     assert len(slept) == 1
 
 
+def test_a_429_that_outlasts_both_layers_gives_up_as_a_failure_not_a_usage_limit_stop() -> None:
+    calls: list[httpx2.Request] = []
+    slept: list[float] = []
+    throttled = _client(lambda _r: _error(429, "rate_limit_error", "rate limited"), calls)
+    client = RetryingClient(throttled, sleep=slept.append)
+
+    with pytest.raises(ProviderStopError) as raised:
+        with_retries(lambda: client.complete(REQUEST), sleep=slept.append)
+
+    attempts = (retry.RETRIES + 1) * (readers.RETRIES + 1)
+    assert len(calls) == attempts
+    assert f"(gave up after {readers.RETRIES + 1} attempts)" in raised.value.message
+    assert [s for s in slept if s in readers.BACKOFF_S] == list(readers.BACKOFF_S), "with_retries backed off too"
+    assert len(slept) == attempts - 1
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [(429, "rate_limit_error"), (529, "overloaded_error"), (500, "api_error"), (504, "timeout_error"), (429, None)],
+)
+def test_a_transient_message_holds_no_stop_marker(status: int, kind: str | None) -> None:
+    error = (
+        _error(status, kind, "Number of request tokens has exceeded your rate limit.")
+        if kind is not None
+        else httpx2.Response(status, json={"error": "rate_limit"})
+    )
+
+    with pytest.raises(LLMUnavailableError) as raised:
+        _client(lambda _r: error).complete(REQUEST)
+    assert raised.value.transient
+    assert not readers.stops(raised.value)
+    assert f"HTTP {status}" in str(raised.value)
+
+
 def test_an_overload_mid_stream_is_transient() -> None:
     body = _sse([{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}])
 
     with pytest.raises(LLMUnavailableError) as raised:
         _client(lambda _r: _streamed(body)).complete(REQUEST)
     assert raised.value.transient
+    assert not readers.stops(raised.value)
+    assert "overloaded" in str(raised.value)
 
 
 def test_a_connection_failure_is_retried_by_the_eval_only() -> None:
@@ -221,13 +258,13 @@ def test_the_key_never_appears_in_a_message_or_repr(status: int, kind: str) -> N
 def test_the_transport_defaults_to_the_claude_cli(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(OPUS_VIA_ENV, raising=False)
     assert opus_via() == "claude-cli"
-    assert client_id("opus", "xhigh", "gpt-sol-fake") == "claude-cli:claude-opus-5-5@xhigh"
+    assert client_id("opus", "xhigh", "gpt-sol-fake", opus_via()) == "claude-cli:claude-opus-5-5@xhigh"
 
 
 def test_the_api_transport_names_itself_in_every_opus_id(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(OPUS_VIA_ENV, "anthropic-api")
-    assert client_id("opus", "xhigh", "gpt-sol-fake") == "anthropic-api:claude-opus-5-5@xhigh"
-    assert client_id("sol", "max", "gpt-sol-fake") == "chatgpt:gpt-sol-fake@max"
+    assert client_id("opus", "xhigh", "gpt-sol-fake", opus_via()) == "anthropic-api:claude-opus-5-5@xhigh"
+    assert client_id("sol", "max", "gpt-sol-fake", opus_via()) == "chatgpt:gpt-sol-fake@max"
 
 
 def test_an_unknown_effort_is_an_error() -> None:

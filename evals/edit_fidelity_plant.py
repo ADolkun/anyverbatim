@@ -226,6 +226,8 @@ class Plants(BaseModel):
     target: int
     plants: tuple[Plant, ...]
     quotas: tuple[Quota, ...]
+    # The digest of the edits.json the plants were made from, which `plant` records; see `edits_digest`.
+    edits: str | None = None
 
     def shortfalls(self) -> list[tuple[Kind, Lang, int, int]]:
         """Per kind and language: (kind, language, wanted, planted) where the refill still fell short."""

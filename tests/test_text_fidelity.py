@@ -241,6 +241,27 @@ def test_a_doubled_cjk_numeral_may_lose_its_first_copy(verbatim: str, edited: st
     assert problems(verbatim, edited) == ()
 
 
+@pytest.mark.parametrize(
+    "verbatim",
+    ["我们有两两个问题", "我们有三三个问题", "大概五五十个人", "它涨了百分之五五", "一共三百三百个人"],
+)
+def test_a_doubled_cjk_numeral_may_stay_as_said(verbatim: str) -> None:
+    assert problems(verbatim, verbatim) == ()
+    assert measure(verbatim, verbatim).protected == ()
+
+
+@pytest.mark.parametrize(
+    ("verbatim", "edited", "named"),
+    [
+        pytest.param("我们有两两个问题", "我们有问题", "dropped the number 两", id="two-dropped"),
+        pytest.param("我们有三三个问题", "我们有问题", "dropped the number 三", id="three-dropped"),
+        pytest.param("我们有两两个问题", "我们有三个问题", "added the number 三个", id="two-rewritten"),
+    ],
+)
+def test_a_doubled_cjk_numeral_the_edit_drops_or_changes_is_named(verbatim: str, edited: str, named: str) -> None:
+    assert named in problems(verbatim, edited)
+
+
 def test_a_cjk_numeral_repeat_across_a_space_stays() -> None:
     assert any("number" in problem for problem in problems("三 三个人来了", "三个人来了"))
 

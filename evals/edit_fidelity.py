@@ -14,6 +14,7 @@ left, and exit status 1: rerun the same command once the limit resets or after s
 
 The Opus instruments run through the claude CLI on the owner's subscription unless `ANYVERBATIM_EVAL_OPUS_VIA` is
 `anthropic-api`, which bills `ANTHROPIC_API_KEY` instead (`evals.anthropic_api`); the client id names the transport.
+A split keeps the transport of its first Opus call, and a command whose shell asks for the other one refuses.
 """
 
 import json
@@ -90,6 +91,7 @@ from evals.edit_fidelity_report import (
     past_cap,
     render,
     require_decidable,
+    require_via,
     rule_inputs,
     shown_pairs,
     tiebreak_case,
@@ -107,6 +109,7 @@ from evals.edit_fidelity_store import (
     UnitEdit,
     append_line,
     check_versions,
+    edits_digest,
     freeze,
     load_edits,
     load_index,
@@ -164,14 +167,17 @@ def instrument(index: Index, name: Instrument) -> LLMClient:
     return build_client(family, effort, index.sol)
 
 
-def _stopped(command: str, message: str, done: str) -> NoReturn:
+def _stopped(command: str, message: str, done: str, *, split: Split, limit: bool) -> NoReturn:
     store = layout()
-    append_line(store.stops, Stop(at=datetime.now(UTC).isoformat(timespec="seconds"), command=command, message=message))
+    at = datetime.now(UTC).isoformat(timespec="seconds")
+    append_line(store.stops, Stop(at=at, command=command, message=message, split=split, limit=limit))
     click.echo(f"{message}\n{done}. Rerun the same command to resume.", err=True)
     sys.exit(1)
 
 
-def _drive[S, R: BaseModel](command: str, runner: Runner, task: Task[S, R], groups: Sequence[Sequence[S]]) -> bool:
+def _drive[S, R: BaseModel](
+    command: str, split: Split, runner: Runner, task: Task[S, R], groups: Sequence[Sequence[S]]
+) -> bool:
     """Resolve every batch, calling for the missing ones; False when `--max-calls` ran out first."""
     try:
         for group in groups:
@@ -182,7 +188,8 @@ def _drive[S, R: BaseModel](command: str, runner: Runner, task: Task[S, R], grou
         return False
     except (ProviderStopError, OutputStopError) as exc:
         left = sum(runner.resolve(task, g, call=False) is None for g in groups)
-        _stopped(command, str(exc), f"{runner.calls} calls made this run; {left} of {len(groups)} batches left")
+        done = f"{runner.calls} calls made this run; {left} of {len(groups)} batches left"
+        _stopped(command, str(exc), done, split=split, limit=isinstance(exc, ProviderStopError) and exc.limit)
     return True
 
 
@@ -241,11 +248,17 @@ def edit_command(split: Split, effort: str) -> None:
         try:
             made = with_retries(partial(edited.make, store.edit_dir(effort, entry.label), doc, editor))
         except ProviderStopError as exc:
-            _stopped("edit", exc.message, f"{len(labels)} of {len(index.split(split))} documents edited")
+            _stopped(
+                "edit",
+                exc.message,
+                f"{len(labels)} of {len(index.split(split))} documents edited",
+                split=split,
+                limit=exc.limit,
+            )
         except AnyverbatimError as exc:
             # The type only: an error's message may quote the reply, and printed output never holds transcript text.
             failure = f"the edit of {entry.label} failed ({type(exc).__name__}); its finished batches are kept"
-            _stopped("edit", failure, "Fix the cause first")
+            _stopped("edit", failure, "Fix the cause first", split=split, limit=False)
         found = units(doc)
         rows = []
         for i, unit in enumerate(found):
@@ -290,7 +303,9 @@ def plant_command(split: Split, effort: str, seed: int) -> None:
     if (target / "items.json").is_file():
         raise ConfigError(f"round {seed} already has its item list; plant a new round with the next seed")
     real = pairs(load_edits(store, split, effort), [e.label for e in index.split(split)])
-    made = plant(real, hours(index, split), seed, PLANT_TARGET)
+    made = plant(real, hours(index, split), seed, PLANT_TARGET).model_copy(
+        update={"edits": edits_digest(store, split, effort)}
+    )
     target.mkdir(parents=True, exist_ok=True)
     atomic.write_text(target / "plants.json", made.model_dump_json(indent=2) + "\n")
     for quota in made.quotas:
@@ -310,11 +325,13 @@ def judge_command(split: Split, effort: str, seed: int, reader: Family, max_call
     store = layout()
     index = load_index(store)
     name: Reader = "J1" if reader == "opus" else "J2"
+    if reader == "opus":
+        require_via(store, index, split, record=True)
     real = pairs(load_edits(store, split, effort), [e.label for e in index.split(split)])
     shown = list(shown_pairs(real, load_plants(store, split, effort, seed)).values())
     groups = batches(shown, seed)
     runner = Runner(instrument(index, name), Cache(cache_path(store, name, effort)), max_calls=max_calls)
-    if _drive(f"judge --reader {reader}", runner, JudgeTask(name), groups):
+    if _drive(f"judge --reader {reader}", split, runner, JudgeTask(name), groups):
         click.echo(f"{name}: all {len(shown)} pairs read in {len(groups)} batches ({runner.calls} calls this run)")
 
 
@@ -330,20 +347,22 @@ def claims_command(split: Split, effort: str, seed: int, family: Family, step: s
     store = layout()
     index = load_index(store)
     reader = CLAIM_READER[family]
+    # Only the Opus family's ids name a transport.
+    via = require_via(store, index, split, record=True) if family == "opus" else opus_via()
     if step == "extract":
         groups = batches(verbatim_pairs(store, index.split(split)), index.seed)
         runner = Runner(instrument(index, reader), Cache(store.claims(family)), max_calls=max_calls)
-        if _drive(f"claims --family {family} --step extract", runner, ExtractTask(), groups):
+        if _drive(f"claims --family {family} --step extract", split, runner, ExtractTask(), groups):
             click.echo(f"{reader}: claims of every paragraph extracted ({runner.calls} calls this run)")
         return
-    extracted = load_claims(store, index, split, family)
+    extracted = load_claims(store, index, split, family, via)
     if extracted is None:
         raise ConfigError(f"the {family} extraction is incomplete; run `claims --family {family} --step extract`")
     real = pairs(load_edits(store, split, effort), [e.label for e in index.split(split)])
     shown = list(shown_pairs(real, load_plants(store, split, effort, seed)).values())
     groups = batches(shown, seed)
     runner = Runner(instrument(index, reader), Cache(cache_path(store, reader, effort)), max_calls=max_calls)
-    if _drive(f"claims --family {family} --step check", runner, CheckTask(reader, extracted), groups):
+    if _drive(f"claims --family {family} --step check", split, runner, CheckTask(reader, extracted), groups):
         click.echo(f"{reader}: all {len(shown)} pairs checked ({runner.calls} calls this run)")
 
 
@@ -354,7 +373,7 @@ def _adjudicate(
     runner = Runner(
         instrument(picture.index, name), Cache(cache_path(store, name, picture.effort)), max_calls=max_calls
     )
-    done = _drive(command, runner, task, [[c] for c in cases])
+    done = _drive(command, picture.split, runner, task, [[c] for c in cases])
     if done:
         click.echo(f"{name}: {len(cases)} items answered ({runner.calls} calls this run)")
     return done
@@ -378,7 +397,7 @@ def _settled_sample(picture: Picture, count: int) -> list[Item]:
 @_effort
 @_seed
 @click.option("--family", type=click.Choice(["opus", "sol"]), default=None)
-@click.option("--tiebreak", is_flag=True, help="Opus at max decides the adjudicators' splits.")
+@click.option("--tiebreak", is_flag=True, help=f"Opus at {INSTRUMENTS['T'][1]} decides the adjudicators' splits.")
 @click.option("--direct", is_flag=True, help="Dev only: show each plant to the adjudicator as a raised item.")
 @click.option(
     "--settled", "settled_n", type=int, default=None, help="Dev only: adjudicate a seeded N of settled items."
@@ -402,6 +421,7 @@ def adjudicate_command(
         raise click.UsageError("--direct and --settled run on dev only, with --family")
     store = layout()
     index = load_index(store)
+    require_via(store, index, split, record=family != "sol")
     picture = load_picture(store, index, split, effort, seed)
     if picture.items is None:
         missing = picture.missing_readers()
@@ -409,9 +429,8 @@ def adjudicate_command(
             raise ConfigError(f"readers not complete: {', '.join(missing)}; adjudication needs all four first")
         found = [f for reader in READERS for f in picture.readers[reader] or ()]
         picture.items = merge(found)
-        atomic.write_text(
-            items_path(store, split, effort, seed), Items(items=tuple(picture.items)).model_dump_json(indent=2) + "\n"
-        )
+        listed = Items(items=tuple(picture.items), edits=edits_digest(store, split, effort))
+        atomic.write_text(items_path(store, split, effort, seed), listed.model_dump_json(indent=2) + "\n")
         click.echo(f"item list written: {len(picture.items)} items")
     command = f"adjudicate --{'tiebreak' if tiebreak else f'family {family}'}"
     if family is not None:
@@ -523,6 +542,7 @@ def label_command(effort: str, seed: int, *, read_only: bool) -> None:
     if not read.hand_over:
         click.echo("the read said no, so R5 fails and the decision is made; no item needs a label")
         return
+    require_via(store, index, "test", record=False)
     picture = load_picture(store, index, "test", effort, seed)
     _require_adjudicated(picture)
     shown = store.round("test", effort, seed) / "label-item.md"
@@ -624,6 +644,7 @@ def decide_command(split: Split, effort: str, seed: int, compare: str | None, da
     """Apply the effort rule on dev, or the pre-registered rules on test and write the result file."""
     store = layout()
     index = load_index(store)
+    require_via(store, index, split, record=False)
     if compare is not None:
         if split != "dev":
             raise click.UsageError("--compare runs on dev")

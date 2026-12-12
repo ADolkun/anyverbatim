@@ -12,6 +12,7 @@ Layout::
     edit/work/<effort>/<split>/round-<seed>/         plants.json, items.json, labels.jsonl
     edit/work/<effort>/test/read.json                the owner's read
     edit/stops.jsonl, dev-compare.json               usage-limit stops; the dev effort comparison
+    edit/opus-via.json                               the Opus transport of each split, from its first Opus call
 
 Every cache appends and fsyncs after each call, so an interruption loses at most the call in flight.
 """
@@ -141,6 +142,10 @@ class Layout:
     @property
     def stops(self) -> Path:
         return self.root / "stops.jsonl"
+
+    @property
+    def transports(self) -> Path:
+        return self.root / "opus-via.json"
 
     @property
     def compare(self) -> Path:
@@ -296,6 +301,11 @@ class Pair(_Frozen):
     after: str
     kept: bool
     source: str | None = None
+
+
+def edits_digest(layout: Layout, split: Split, effort: str) -> str:
+    """Return the digest of the stored edit run, which a round's plants and item list record to tie them to it."""
+    return sha256(layout.edits(split, effort))
 
 
 def load_edits(layout: Layout, split: Split, effort: str) -> EditRun:

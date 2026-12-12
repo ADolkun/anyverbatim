@@ -7,6 +7,7 @@ Dev holds public recordings only, so dev plants and rates use the exact hours.
 """
 
 import math
+import os
 import random
 import statistics
 from collections import Counter
@@ -17,9 +18,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from anyverbatim import atomic
 from anyverbatim.errors import ConfigError
 from anyverbatim.llm import LLMRequest, LLMResponse
-from evals.anthropic_api import opus_via
+from evals.anthropic_api import OPUS_VIA_ENV, OpusVia, opus_via
 from evals.edit_fidelity_items import (
     FAMILY,
     OPUS_SIDE,
@@ -68,6 +70,7 @@ from evals.edit_fidelity_store import (
     Layout,
     Pair,
     Split,
+    edits_digest,
     load_edits,
     pairs,
     read_lines,
@@ -94,8 +97,62 @@ NOT_LISTED = "read the same pair and did not list it."
 OWNER_CAP = 5
 
 
-def client_id(family: Family, effort: str, sol: str) -> str:
-    return f"{opus_via()}:{JUDGE_MODEL}@{effort}" if family == "opus" else f"chatgpt:{sol}@{effort}"
+def opus_id(via: OpusVia, effort: str) -> str:
+    return f"{via}:{JUDGE_MODEL}@{effort}"
+
+
+def sol_id(sol: str, effort: str) -> str:
+    return f"chatgpt:{sol}@{effort}"
+
+
+def client_id(family: Family, effort: str, sol: str, via: OpusVia) -> str:
+    """Return the id an instrument's replies are cached under; `via` is the Opus transport of the split read."""
+    return opus_id(via, effort) if family == "opus" else sol_id(sol, effort)
+
+
+class _Transports(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    splits: dict[Split, OpusVia]
+
+
+def _recorded(layout: Layout) -> dict[Split, OpusVia]:
+    if not layout.transports.is_file():
+        return {}
+    return dict(_Transports.model_validate_json(layout.transports.read_text(encoding="utf-8")).splits)
+
+
+def split_via(layout: Layout, index: Index, split: Split) -> OpusVia | None:
+    """Return the transport the split's Opus instruments run over, or None before its first Opus call.
+
+    A split with no record ran before transports were recorded, and then only over the claude CLI. Opus extracts a
+    split's claims first, so a CLI extraction of its first batch marks such a split, as it marks dev; test had none.
+    """
+    recorded = _recorded(layout).get(split)
+    if recorded is not None:
+        return recorded
+    groups = batches(verbatim_pairs(layout, index.split(split)), index.seed)
+    extractor = _IdOnly(client_id("opus", INSTRUMENTS[CLAIM_READER["opus"]][1], index.sol, "claude-cli"))
+    runner = Runner(extractor, Cache(layout.claims("opus")))
+    return "claude-cli" if groups and runner.resolve(ExtractTask(), groups[0], call=False) is not None else None
+
+
+def require_via(layout: Layout, index: Index, split: Split, *, record: bool) -> OpusVia:
+    """Return the split's Opus transport, refusing a shell whose `ANYVERBATIM_EVAL_OPUS_VIA` names another.
+
+    A command that calls Opus passes `record`, which stores the transport at the split's first Opus call. Replies are
+    cached under the transport's id, so another transport would buy every finished batch again, or read none of it.
+    """
+    via = opus_via()
+    known = split_via(layout, index, split)
+    if known is not None and known != via:
+        raise ConfigError(
+            f"the {split} split's Opus instruments run over {known}, but this shell asks for {via} "
+            f"({OPUS_VIA_ENV}={os.environ.get(OPUS_VIA_ENV) or 'unset'}); set {OPUS_VIA_ENV}={known} for this split"
+        )
+    if record and split not in _recorded(layout):
+        splits = {**_recorded(layout), split: via}
+        atomic.write_text(layout.transports, _Transports(splits=splits).model_dump_json(indent=2) + "\n")
+    return via
 
 
 class _IdOnly:
@@ -112,9 +169,9 @@ class _IdOnly:
         raise AssertionError(f"{self._id} was asked to complete a request while reading caches ({len(request.user)})")
 
 
-def instrument_client(index: Index, instrument: Instrument) -> _IdOnly:
+def instrument_client(index: Index, instrument: Instrument, via: OpusVia) -> _IdOnly:
     family, effort = INSTRUMENTS[instrument]
-    return _IdOnly(client_id(family, effort, index.sol))
+    return _IdOnly(client_id(family, effort, index.sol, via))
 
 
 def cache_path(layout: Layout, instrument: Instrument, effort: str) -> Path:
@@ -172,6 +229,8 @@ class Picture:
     split: Split
     effort: str
     seed: int
+    # The Opus transport the split's replies are cached under.
+    via: OpusVia
     real: list[Pair]
     protected: int
     plants: Plants
@@ -203,7 +262,23 @@ def load_plants(layout: Layout, split: Split, effort: str, seed: int) -> Plants:
     path = layout.round(split, effort, seed) / "plants.json"
     if not path.is_file():
         raise ConfigError(f"no plants for seed {seed}; run `plant --split {split} --effort {effort} --seed {seed}`")
-    return Plants.model_validate_json(path.read_text(encoding="utf-8"))
+    plants = Plants.model_validate_json(path.read_text(encoding="utf-8"))
+    require_same_edits(layout, split, effort, seed, plants.edits, "plants")
+    return plants
+
+
+def require_same_edits(layout: Layout, split: Split, effort: str, seed: int, recorded: str | None, made: str) -> None:
+    """Refuse a round's plants or item list made from another edit run than the stored one.
+
+    Their offsets and pairs point into the edits they were made from, so against a rerun `edit` they would show the
+    adjudicators the wrong words and feed the decision stale items. A round stored before the digest was recorded
+    holds none and is read as it always was, so the rounds of the dev effort comparison keep deciding as they did.
+    """
+    if recorded is not None and recorded != edits_digest(layout, split, effort):
+        raise ConfigError(
+            f"round {seed}'s {made} came from an earlier `edit --split {split} --effort {effort}`; "
+            "plant a new round with the next seed and pass that --seed to every later command"
+        )
 
 
 def shown_pairs(real: Sequence[Pair], plants: Plants) -> dict[str, Pair]:
@@ -221,11 +296,16 @@ def _record(resolved: dict[Path, set[str]] | None, runner: Runner) -> None:
 
 
 def load_claims(
-    layout: Layout, index: Index, split: Split, family: Family, resolved: dict[Path, set[str]] | None = None
+    layout: Layout,
+    index: Index,
+    split: Split,
+    family: Family,
+    via: OpusVia,
+    resolved: dict[Path, set[str]] | None = None,
 ) -> dict[str, list[Claim]] | None:
     reader = CLAIM_READER[family]
     entries = index.split(split)
-    runner = Runner(instrument_client(index, reader), Cache(layout.claims(family)))
+    runner = Runner(instrument_client(index, reader, via), Cache(layout.claims(family)))
     found: dict[str, list[Claim]] = {}
     try:
         for batch in batches(verbatim_pairs(layout, entries), index.seed):
@@ -246,15 +326,16 @@ def read_findings(
     reader: Reader,
     shown: Iterable[Pair],
     seed: int,
+    via: OpusVia,
     resolved: dict[Path, set[str]],
 ) -> list[Finding] | None:
     """Return a reader's findings over every shown pair, or None while any batch is unanswered."""
-    runner = Runner(instrument_client(index, reader), Cache(cache_path(layout, reader, effort)))
+    runner = Runner(instrument_client(index, reader, via), Cache(cache_path(layout, reader, effort)))
     groups = batches(list(shown), seed)
     if reader in ("J1", "J2"):
         found = _collect(runner, JudgeTask(reader), groups)
     else:
-        extracted = load_claims(layout, index, split, FAMILY[reader], resolved)
+        extracted = load_claims(layout, index, split, FAMILY[reader], via, resolved)
         found = None if extracted is None else _collect(runner, CheckTask(reader, extracted), groups)
     _record(resolved, runner)
     return found
@@ -279,6 +360,8 @@ def items_path(layout: Layout, split: Split, effort: str, seed: int) -> Path:
 class Items(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     items: tuple[Item, ...]
+    # The digest of the edits.json the items were found in, which `adjudicate` records; see `edits_digest`.
+    edits: str | None = None
 
 
 def load_picture(layout: Layout, index: Index, split: Split, effort: str, seed: int) -> Picture:
@@ -288,14 +371,22 @@ def load_picture(layout: Layout, index: Index, split: Split, effort: str, seed: 
     protected = sum(u.protected for label in run.labels if label.label in labels for u in label.units)
     plants = load_plants(layout, split, effort, seed)
     shown = shown_pairs(real, plants)
+    # The split's own transport, not the shell's: a test decision reads dev's checks under dev's.
+    via = split_via(layout, index, split) or opus_via()
     resolved: dict[Path, set[str]] = {}
     readers: dict[Reader, list[Finding] | None] = {
-        reader: read_findings(layout, index, split, effort, reader, shown.values(), seed, resolved)
+        reader: read_findings(layout, index, split, effort, reader, shown.values(), seed, via, resolved)
         for reader in READERS
     }
     path = items_path(layout, split, effort, seed)
-    items = list(Items.model_validate_json(path.read_text(encoding="utf-8")).items) if path.is_file() else None
-    picture = Picture(index, split, effort, seed, real, protected, plants, shown, readers, items, resolved=resolved)
+    items: list[Item] | None = None
+    if path.is_file():
+        stored = Items.model_validate_json(path.read_text(encoding="utf-8"))
+        require_same_edits(layout, split, effort, seed, stored.edits, "item list")
+        items = list(stored.items)
+    picture = Picture(
+        index, split, effort, seed, via, real, protected, plants, shown, readers, items, resolved=resolved
+    )
     if items is not None:
         labels = {label.item: label for label in read_lines(layout.round(split, effort, seed) / "labels.jsonl", Label)}
         picture.verdicts = adjudicated(layout, picture, labels)
@@ -360,7 +451,9 @@ def tiebreak_case(base: Case, answers: Sequence[Answer], seed: int) -> Case:
 
 def answer_of(layout: Layout, picture: Picture, instrument: Instrument, shown: Case) -> Answer | None:
     task = TiebreakTask() if instrument == "T" else AdjudicateTask()
-    runner = Runner(instrument_client(picture.index, instrument), Cache(cache_path(layout, instrument, picture.effort)))
+    runner = Runner(
+        instrument_client(picture.index, instrument, picture.via), Cache(cache_path(layout, instrument, picture.effort))
+    )
     result = runner.resolve(task, [shown], call=False)
     _record(picture.resolved, runner)
     return None if result is None else Answer.model_validate(result[shown.key])
@@ -614,10 +707,15 @@ def usage(resolved: Mapping[Path, Collection[str]]) -> list[Usage]:
 
 
 class Stop(BaseModel):
+    """One stopped command in the shared stops.jsonl; `limit` marks a usage limit or a lapsed sign-in."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
     at: str
     command: str
     message: str
+    # None on a stop written before stops named their split, which no result can then count.
+    split: Split | None = None
+    limit: bool = False
 
 
 class Compare(BaseModel):
@@ -709,7 +807,10 @@ def _data(picture: Picture, evaluation: Evaluation) -> list[str]:
 def _setup(picture: Picture) -> list[str]:
     index = picture.index
     lines = ["## Setup", "", f"- editor: chatgpt:{index.sol}@{picture.effort}"]
-    lines += [f"- {name}: {client_id(family, effort, index.sol)}" for name, (family, effort) in INSTRUMENTS.items()]
+    lines += [
+        f"- {name}: {client_id(family, effort, index.sol, picture.via)}"
+        for name, (family, effort) in INSTRUMENTS.items()
+    ]
     lines.append("- frozen versions: " + ", ".join(f"{k} {v}" for k, v in sorted(index.versions.items())))
     lines.append("- the test documents were made at the product default effort, medium")
     return lines
@@ -843,5 +944,6 @@ def _usage(picture: Picture, run: EditRun, stops: Sequence[Stop]) -> list[str]:
         f"| editor {run.editor} | {sum(u.calls for u in spent)} | {sum(u.input_tokens or 0 for u in spent)} | "
         f"{sum(u.output_tokens or 0 for u in spent)} | n/a | n/a |"
     )
-    lines += ["", f"Usage-limit or sign-in stops: {len(stops)}"]
+    limits = sum(stop.limit and stop.split == picture.split for stop in stops)
+    lines += ["", f"Usage-limit or sign-in stops: {limits}"]
     return lines

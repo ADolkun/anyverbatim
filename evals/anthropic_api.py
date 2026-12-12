@@ -5,7 +5,8 @@
 results of one transport never stand in for the other's. Nothing ever falls back from one transport to the other.
 
 Failures fit the harness's classification. An overload, a server error or a 429 is transient, retried by
-`RetryingClient` and then `with_retries`; its message avoids the stop markers, which on the CLI mean a plan limit. A
+`RetryingClient` and then `with_retries`; its message avoids the stop markers, which on the CLI mean a plan limit, so
+a 429 that outlasts both is a failure that outlived its retries, never a usage-limit stop. A
 rejected key, a missing permission, an unbillable account or any other rejected request is a plain `LLMError`, which
 `with_retries` turns into a `ProviderStopError` at once. A reply cut at `max_tokens` or refused is an
 `LLMOutputError`, which halves the batch. The key is read only from `ANTHROPIC_API_KEY` and never appears in an id, a
@@ -33,6 +34,14 @@ EFFORTS: tuple[Effort, ...] = ("low", "medium", "high", "xhigh", "max")
 # By status for a failed request; by error type for an error event mid-stream, which arrives under HTTP 200.
 _TRANSIENT_HTTP = frozenset({429, 500, 502, 503, 504, 529})
 _TRANSIENT_TYPES = frozenset({"rate_limit_error", "overloaded_error", "api_error", "timeout_error"})
+# What a transient message says instead of the error type, which stays in `code`: "rate_limit_error" holds the stop
+# marker "rate_limit", and a 429 here passes by itself, so it must reach `with_retries` as retryable.
+_TRANSIENT_SAID = {
+    "rate_limit_error": "throttled",
+    "overloaded_error": "overloaded",
+    "api_error": "server error",
+    "timeout_error": "timed out",
+}
 _BILLING_MARKERS = ("credit balance", "billing")
 _REDACTED = "[redacted]"
 
@@ -114,11 +123,14 @@ class AnthropicAPIClient:
     def _failure(self, exc: APIStatusError) -> LLMError:
         kind = exc.type or "unknown error"
         detail = exc.api_message or ""
-        where = f"HTTP {exc.status_code}, {kind}" + (f", request {exc.request_id}" if exc.request_id else "")
+        request = f", request {exc.request_id}" if exc.request_id else ""
+        where = f"HTTP {exc.status_code}, {kind}{request}"
         if exc.status_code in _TRANSIENT_HTTP or exc.type in _TRANSIENT_TYPES:
-            # The message names the status only: "rate limit" is a stop marker, and a 429 here passes by itself.
+            said = f"HTTP {exc.status_code}, {_TRANSIENT_SAID.get(kind, 'transient')}{request}"
             return LLMUnavailableError(
-                self._scrub(f"{self.id}: the API is overloaded or throttling ({where})"), code=exc.type, transient=True
+                self._scrub(f"{self.id}: the API is overloaded or throttling ({said})"),
+                code=exc.type,
+                transient=True,
             )
         if exc.status_code == HTTPStatus.UNAUTHORIZED or exc.type == "authentication_error":
             fix = f"check {KEY_ENV}, or create a key in the Claude Console"

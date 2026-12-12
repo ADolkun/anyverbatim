@@ -150,11 +150,15 @@ def _sleep(seconds: float) -> None:
 
 
 class ProviderStopError(AnyverbatimError):
-    """A usage limit, a lapsed sign-in, or a failure that outlived its retries; `message` is the provider's."""
+    """A usage limit, a lapsed sign-in, or a failure that outlived its retries; `message` is the provider's.
 
-    def __init__(self, message: str) -> None:
+    `limit` says the provider named a usage limit or a lapsed sign-in, which only the owner can clear.
+    """
+
+    def __init__(self, message: str, *, limit: bool) -> None:
         super().__init__(message)
         self.message = message
+        self.limit = limit
 
 
 class OutputStopError(AnyverbatimError):
@@ -165,9 +169,13 @@ class OutOfCalls(Exception):  # noqa: N818 - a quota signal, not a failure
     pass
 
 
-def stops(exc: LLMError) -> bool:
+def limited(exc: LLMError) -> bool:
     message = str(exc).casefold()
-    return not isinstance(exc, LLMUnavailableError) or any(marker in message for marker in STOP_MARKERS)
+    return any(marker in message for marker in STOP_MARKERS)
+
+
+def stops(exc: LLMError) -> bool:
+    return not isinstance(exc, LLMUnavailableError) or limited(exc)
 
 
 def with_retries[T](attempt: Callable[[], T], *, sleep: Callable[[float], None] | None = None) -> T:
@@ -179,9 +187,9 @@ def with_retries[T](attempt: Callable[[], T], *, sleep: Callable[[float], None] 
             raise
         except LLMError as exc:
             if stops(exc):
-                raise ProviderStopError(str(exc)) from exc
+                raise ProviderStopError(str(exc), limit=limited(exc)) from exc
             if tries == RETRIES:
-                raise ProviderStopError(f"{exc} (gave up after {tries + 1} attempts)") from exc
+                raise ProviderStopError(f"{exc} (gave up after {tries + 1} attempts)", limit=False) from exc
             pause(BACKOFF_S[tries])
     raise AssertionError("unreachable")  # pragma: no cover
 

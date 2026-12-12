@@ -416,7 +416,13 @@ def _differences(
     shown: dict[str, str] = {}
     for key, word in (*before, *after):
         shown.setdefault(key, word)
-    dropped = [shown[key] for key in low if final[key] < low[key] and not (droppable and droppable.fullmatch(key))]
+    # A key that neither side spells is such a reading: the edit kept the stutter as said or dropped its numerals, and
+    # each numeral's own cjk| key bounds that, so an unchanged paragraph is not told it dropped a number.
+    dropped = [
+        shown[key]
+        for key in low
+        if key in shown and final[key] < low[key] and not (droppable and droppable.fullmatch(key))
+    ]
     added = [shown[key] for key in final if final[key] > high[key]]
     return dropped, added
 
