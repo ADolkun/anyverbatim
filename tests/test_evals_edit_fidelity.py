@@ -1564,6 +1564,14 @@ def test_a_round_stored_before_digests_were_recorded_decides_as_it_did(store: La
     assert ok("decide", "--split", "dev").output == decided
 
 
+def test_the_help_and_the_method_name_the_tiebreakers_effort() -> None:
+    family, effort = report_mod.INSTRUMENTS["T"]
+    assert family == "opus"
+    assert f"Opus at {effort} decides" in cli("adjudicate", "--help").output
+    method = (Path(ef.__file__).parent / "results" / "README.md").read_text(encoding="utf-8")
+    assert f"Opus at {effort} breaks their splits" in " ".join(method.split())
+
+
 def test_the_tiebreak_waits_for_both_adjudicators(store: Layout, models: Models) -> None:
     through_readers()
     ok("adjudicate", "--split", "test", "--family", "opus")

@@ -183,7 +183,7 @@ uv run python -m evals.edit_fidelity decide --split test --effort medium
 - Readers: two judges (Opus 5.5 and the pinned Sol, both at xhigh) and two claim passes (Opus at xhigh, Sol at max)
   read every pair and every plant blind, 8 per call, in a seeded order. Findings whose quotes overlap on one side of a
   pair form one item. An item both families raised with one kind is settled; every other item goes to one adjudicator
-  per family, and Opus at max breaks their splits. On a plant pair, only items that touch the plant are adjudicated:
+  per family, and Opus at xhigh breaks their splits. On a plant pair, only items that touch the plant are adjudicated:
   the others repeat the real edit's own differences, which the real pair's items already count. The owner labels
   tie-broken items only while they could change the decision.
 - On dev, `adjudicate --direct` and `--settled N` check the adjudicators, and `decide --split dev --compare

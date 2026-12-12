@@ -391,7 +391,7 @@ def _settled_sample(picture: Picture, count: int) -> list[Item]:
 @_effort
 @_seed
 @click.option("--family", type=click.Choice(["opus", "sol"]), default=None)
-@click.option("--tiebreak", is_flag=True, help="Opus at max decides the adjudicators' splits.")
+@click.option("--tiebreak", is_flag=True, help=f"Opus at {INSTRUMENTS['T'][1]} decides the adjudicators' splits.")
 @click.option("--direct", is_flag=True, help="Dev only: show each plant to the adjudicator as a raised item.")
 @click.option(
     "--settled", "settled_n", type=int, default=None, help="Dev only: adjudicate a seeded N of settled items."
