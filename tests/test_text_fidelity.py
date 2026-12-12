@@ -262,6 +262,12 @@ def test_a_doubled_cjk_numeral_the_edit_drops_or_changes_is_named(verbatim: str,
     assert named in problems(verbatim, edited)
 
 
+def test_a_doubled_cjk_numeral_beside_the_same_number_spelled_is_a_known_false_alarm() -> None:
+    # Pinned as it is: fixing it changes a result, which needs a fidelity.VERSION bump.
+    verbatim = "两个苹果和两两个梨"
+    assert problems(verbatim, verbatim) == ("dropped the number 两个",)
+
+
 def test_a_cjk_numeral_repeat_across_a_space_stays() -> None:
     assert any("number" in problem for problem in problems("三 三个人来了", "三个人来了"))
 

@@ -416,8 +416,10 @@ def _differences(
     shown: dict[str, str] = {}
     for key, word in (*before, *after):
         shown.setdefault(key, word)
-    # A key that neither side spells is such a reading: the edit kept the stutter as said or dropped its numerals, and
-    # each numeral's own cjk| key bounds that, so an unchanged paragraph is not told it dropped a number.
+    # A key that neither side spells is such a reading, and each numeral's own cjk| key bounds what the edit did to
+    # the stutter, so this skips it. When the text also spells that number elsewhere (两个苹果和两两个梨), the reading
+    # still counts, and an unchanged paragraph is told it dropped the number: a false alarm in the safe direction,
+    # costing a retry or a paragraph kept as transcribed. Fixing it changes a result, so it waits for a VERSION bump.
     dropped = [
         shown[key]
         for key in low
