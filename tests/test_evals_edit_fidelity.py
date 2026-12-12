@@ -64,10 +64,12 @@ from evals.edit_fidelity_report import (
     Stop,
     Verdict,
     apply_owner_cap,
+    bounds,
     client_id,
     confusion,
     hours,
     is_real,
+    label_order,
     load_picture,
     opus_id,
     past_cap,
@@ -83,6 +85,7 @@ from evals.edit_fidelity_stats import (
     MAX_D_RATE_LANG,
     MAX_D_UPPER,
     EffortRun,
+    Evaluation,
     Kind,
     Lang,
     Recall,
@@ -1649,6 +1652,20 @@ def test_a_round_made_from_an_earlier_edit_run_is_refused_by_every_later_command
     ok("judge", *common, "--seed", str(SEED + 1), "--reader", "opus")
 
 
+def test_a_round_with_its_item_list_is_never_re_planted(store: Layout, models: Models) -> None:
+    through_adjudication("dev")
+    folder = store.round("dev", "medium", SEED)
+    stored = {name: (folder / name).read_bytes() for name in ("plants.json", "items.json")}
+    _rewrite_the_edits(store)
+
+    refused = _refused("plant", "--split", "dev")
+    assert f"round {SEED} already has its item list; plant a new round with the next seed" in refused
+    assert {name: (folder / name).read_bytes() for name in stored} == stored
+    ok("plant", "--split", "dev", "--seed", str(SEED + 1))
+    planted = json.loads((store.round("dev", "medium", SEED + 1) / "plants.json").read_text(encoding="utf-8"))
+    assert planted["edits"] != json.loads(stored["plants.json"])["edits"], "the next round plants the current edit"
+
+
 def test_a_round_stored_before_digests_were_recorded_decides_as_it_did(store: Layout, models: Models) -> None:
     through_adjudication("dev")
     decided = ok("decide", "--split", "dev").output
@@ -1880,6 +1897,43 @@ def test_past_the_owner_cap_every_open_item_counts_as_an_error(store: Layout, mo
     assert apply_owner_cap(shown, read=True) == 2
     assert evaluate(rule_inputs(shown, read=True)).outcome == "opt-in"
     assert past_cap(shown, read=True) == [], "counted items are no longer open"
+
+
+def test_label_order_puts_the_items_that_alone_could_change_the_decision_first_in_a_seeded_order(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _all_dismissed(models)
+    through_adjudication()
+    shown = picture()
+    added = _tiebroken(shown, 7, labelled=0)
+    live = {added[n].item.id for n in (1, 4, 6)}
+    for verdict in added:
+        if verdict.item.id in live:
+            drop = (verdict.answers[0], Answer(verdict="error", kind="D", reason="r"))
+            shown.verdicts[verdict.item.id] = replace(verdict, answers=drop)
+    real = report_mod.evaluate
+
+    def any_drop_decides(inputs: RuleInputs) -> Evaluation:
+        drops = sum(n for (kind, _lang), n in inputs.errors.items() if kind == "D")
+        return replace(real(inputs), outcome="opt-in" if drops else "inconclusive")
+
+    monkeypatch.setattr(report_mod, "evaluate", any_drop_decides)
+
+    order = [v.item.id for v in label_order(shown, read=True)]
+    assert set(order[: len(live)]) == live
+    assert sorted(order) == sorted(v.item.id for v in added)
+    assert order == [v.item.id for v in label_order(shown, read=True)], "seeded, so a rerun asks the same next item"
+    assert order != [v.item.id for v in label_order(replace(shown, seed=SEED + 1), read=True)]
+
+    # What `label` does: the owner answers the first item until the decision is closed or the cap is reached.
+    seen: list[str] = []
+    while len({e.outcome for e in bounds(shown, read=True)}) > 1:
+        assert len(seen) < report_mod.OWNER_CAP, f"the cap came with the decision open after {seen}"
+        verdict = label_order(shown, read=True)[0]
+        seen.append(verdict.item.id)
+        shown.verdicts[verdict.item.id] = replace(verdict, label=Label(item=verdict.item.id, answer="not_error"))
+    assert set(seen) == live
+    assert past_cap(shown, read=True) == [], "no item is counted as an error"
 
 
 def test_the_owner_is_asked_about_none_when_the_decision_is_clear(store: Layout, models: Models) -> None:
