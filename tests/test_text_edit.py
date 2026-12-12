@@ -429,9 +429,14 @@ def test_the_checkpoint_key_covers_the_client_the_prompt_and_the_neighbours(
     run([SPOKEN], bumped, tmp_path)
     assert len(bumped.requests) == 1
     monkeypatch.undo()
-    neighbour = FakeClient([reply((0, WRITTEN), (1, "Okay."))])
+    # One paragraph a batch: the first batch asks for SPOKEN alone, as before, but now with a neighbour after it.
+    monkeypatch.setattr(edit, "BATCH_CHARS", 1)
+    neighbour = FakeClient(respond=echo)
     run([SPOKEN, "Okay."], neighbour, tmp_path)
-    assert len(neighbour.requests) == 1
+    assert [(asked(r)[0]["text"], "after" in payload(r)) for r in neighbour.requests] == [
+        (SPOKEN, True),
+        ("Okay.", False),
+    ]
 
 
 def test_an_unreadable_or_mismatched_checkpoint_is_asked_again(tmp_path: Path) -> None:
