@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 from anyverbatim import atomic, store
 from anyverbatim.contract import ContextDocument, LLMUsage
 from anyverbatim.llm.protocol import LLMClient, LLMRequest, LLMResponse
+from anyverbatim.llm.retry import RetryingClient
 from anyverbatim.render import EDITED_MD, Unit, escape, render_edited, units
 from anyverbatim.store import StageStore, input_hash
 from anyverbatim.text import edit, fidelity, guards, numbers
@@ -82,13 +83,21 @@ def make(
         {"units": digest, "language": transcript.language, "languages": list(transcript.languages), "llm": client.id},
     )
     stages = StageStore(directory)
-    announced = _Announced(client, started)
+    asking: LLMClient
+    if isinstance(client, RetryingClient):
+        # Beneath the retries, where the edit's `UsageMeter.metered` puts its meter: hidden above them, the meter
+        # would miss a billed reply that came with a failed attempt.
+        announced = _Announced(client.inner, started)
+        asking = client.around(lambda _inner: announced)
+    else:
+        announced = _Announced(client, started)
+        asking = announced
 
     def compute() -> _Record:
         result = edit.edit_paragraphs(
             [unit.text for unit in found],
             speakers=[unit.speaker for unit in found],
-            client=announced,
+            client=asking,
             language=transcript.language,
             languages=transcript.languages,
             checkpoint_dir=stages.work_dir(STAGE),

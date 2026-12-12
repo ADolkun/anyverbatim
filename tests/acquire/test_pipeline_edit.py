@@ -34,9 +34,10 @@ from anyverbatim.acquire import session
 from anyverbatim.acquire.session import BatchReport
 from anyverbatim.cli import main
 from anyverbatim.contract import load_document
-from anyverbatim.errors import AnyverbatimError, ConfigError, LLMError
+from anyverbatim.errors import AnyverbatimError, ConfigError, LLMError, LLMUnavailableError
 from anyverbatim.index import INDEX_MD
 from anyverbatim.llm.protocol import LLMClient, LLMRequest, LLMResponse, Usage
+from anyverbatim.llm.retry import RetryingClient
 from anyverbatim.pipeline import ProgressEvent, VideoResult, process, process_files, process_many
 from anyverbatim.render import EDITED_MD, render_edited, units
 from anyverbatim.store import input_hash
@@ -321,6 +322,48 @@ def test_a_rerun_asks_nothing_and_a_deleted_file_comes_back_from_the_record(
     youtube(session_kit, yt, llm, edited_on=False)
     assert text(vdir) == written
     assert llm.requests == []
+
+
+@dataclass
+class FailsOnce:
+    """`inner`, whose first edit request raises `failure` instead of answering."""
+
+    inner: EditLLM
+    failure: LLMError
+    failed: bool = False
+
+    @property
+    def id(self) -> str:
+        return self.inner.id
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        if not self.failed and "PARAGRAPHS:" in request.user:
+            self.failed = True
+            raise self.failure
+        return self.inner.complete(request)
+
+
+def _no_sleep(_seconds: float) -> None:
+    pass
+
+
+def test_a_billed_attempt_a_retry_replaced_is_counted_in_the_edit_usage(
+    session_kit: SessionKit, worker: Worker, vdir: Path
+) -> None:
+    document = youtube(session_kit, session_kit.yt(), EditLLM(), edited_on=False).result.document
+    assert document is not None
+    llm = EditLLM()
+    failure = LLMUnavailableError("overloaded", transient=True, responded=True, usage=Usage(7, 3))
+    started: list[None] = []
+
+    made = edited.make(
+        vdir, document, RetryingClient(FailsOnce(llm, failure), sleep=_no_sleep), started=lambda: started.append(None)
+    )
+
+    assert len(llm.edits) == 1
+    (usage,) = made.usage
+    assert (usage.client, usage.calls, usage.input_tokens, usage.output_tokens) == (llm.id, 2, 7 + 10, 3 + 2)
+    assert (len(started), made.reused) == (1, False), "announced once, before the first attempt"
 
 
 def test_a_current_document_is_edited_with_edit_requests_only_even_in_a_cooldown(
