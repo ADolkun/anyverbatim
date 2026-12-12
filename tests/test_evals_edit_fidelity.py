@@ -34,6 +34,7 @@ from anyverbatim.text import fidelity
 from evals import edit_fidelity as ef
 from evals import edit_fidelity_plant as plant_mod
 from evals import edit_fidelity_report as report_mod
+from evals.anthropic_api import OPUS_VIA_ENV, opus_via
 from evals.edit_fidelity_items import Finding, Item, Span, collapse, finding, locate, merge, occurrences
 from evals.edit_fidelity_readers import (
     ADJUDICATE_SYSTEM,
@@ -57,9 +58,11 @@ from evals.edit_fidelity_report import (
     hours,
     is_real,
     load_picture,
+    opus_id,
     past_cap,
     recall_table,
     rule_inputs,
+    sol_id,
     usage,
 )
 from evals.edit_fidelity_stats import (
@@ -91,9 +94,10 @@ from evals.manifest import EVAL_DIR_ENV
 
 SOL = "gpt-6.2-sol"
 SEED = 20261207
-OPUS_X = client_id("opus", "xhigh", SOL)
-SOL_X = client_id("sol", "xhigh", SOL)
-SOL_MAX = client_id("sol", "max", SOL)
+# Constants, never read from the shell: the commands under test resolve the transport themselves.
+OPUS_X = opus_id("claude-cli", "xhigh")
+SOL_X = sol_id(SOL, "xhigh")
+SOL_MAX = sol_id(SOL, "max")
 
 # Obviously fake content: nonsense nouns, no names, no real numbers.
 EN_NOUNS = (
@@ -307,7 +311,9 @@ class Models:
     editors: dict[str, Fake]
 
     def by_id(self) -> dict[str, Fake]:
-        return {**self.editors, OPUS_X: self.opus, SOL_X: self.sol, SOL_MAX: self.sol_max}
+        # The same scripted Opus over the API transport, named as that transport's client is.
+        api = replace(self.opus, model=opus_id("anthropic-api", "xhigh"))
+        return {**self.editors, OPUS_X: self.opus, api.id: api, SOL_X: self.sol, SOL_MAX: self.sol_max}
 
 
 def _tiebreaks(fake: Fake) -> list[LLMRequest]:
@@ -329,13 +335,11 @@ def models(monkeypatch: pytest.MonkeyPatch) -> Models:
         opus=Fake(OPUS_X),
         sol=Fake(SOL_X, edit=marked_edit, judge=_misses_marked),
         sol_max=Fake(SOL_MAX, adjudicate=answer("not_error")),
-        editors={
-            client_id("sol", e, SOL): Fake(client_id("sol", e, SOL), edit=marked_edit) for e in ("medium", "high")
-        },
+        editors={sol_id(SOL, e): Fake(sol_id(SOL, e), edit=marked_edit) for e in ("medium", "high")},
     )
 
     def build(family: str, effort: str, sol: str) -> Fake:
-        return found.by_id()[client_id("opus" if family == "opus" else "sol", effort, sol)]
+        return found.by_id()[client_id("opus" if family == "opus" else "sol", effort, sol, opus_via())]
 
     monkeypatch.setattr(ef, "build_client", build)
     monkeypatch.setattr(ef, "PLANT_TARGET", 12)
@@ -744,11 +748,11 @@ def test_edit_goes_through_the_pipeline_entry_point_and_each_effort_has_its_own_
     run = load_edits(store, "test", "medium")
     changed = [u for label in run.labels for u in label.units if u.edited != u.verbatim]
     assert len(changed) == 1
-    medium_calls = len(models.editors[client_id("sol", "medium", SOL)].requests)
+    medium_calls = len(models.editors[sol_id(SOL, "medium")].requests)
     ok("edit", "--split", "test")
-    assert len(models.editors[client_id("sol", "medium", SOL)].requests) == medium_calls, "a rerun reuses the edit"
+    assert len(models.editors[sol_id(SOL, "medium")].requests) == medium_calls, "a rerun reuses the edit"
     ok("edit", "--split", "dev", "--effort", "high")
-    assert models.editors[client_id("sol", "high", SOL)].requests, "another effort is a separate run"
+    assert models.editors[sol_id(SOL, "high")].requests, "another effort is a separate run"
     assert (store.edit_dir("high", index.split("dev")[0].label) / ".stages" / "edit.json").is_file()
 
 
@@ -764,7 +768,7 @@ def test_the_test_split_waits_for_the_dev_effort_comparison(store: Layout, model
 
 def test_an_editor_usage_limit_stops_the_edit_with_the_providers_message(store: Layout, models: Models) -> None:
     ok("freeze", "--sol", SOL)
-    editor = models.editors[client_id("sol", "medium", SOL)]
+    editor = models.editors[sol_id(SOL, "medium")]
     message = f"{editor.id}: plan usage or rate limit reached (HTTP 429); wait, then retry"
     editor.failures = [LLMUnavailableError(message)]
     result = cli("edit", "--split", "test")
@@ -1139,7 +1143,7 @@ def test_dev_plants_and_rates_use_exact_hours(store: Layout, models: Models) -> 
         if entry["split"] == "dev" and entry["language"] == "en":
             entry["seconds"] = 0.42 * 3600
     store.index.write_text(json.dumps(data), encoding="utf-8")
-    models.editors[client_id("sol", "medium", SOL)].edit = _slower_when_she_said
+    models.editors[sol_id(SOL, "medium")].edit = _slower_when_she_said
     assert hours(load_index(store), "dev")["en"] == pytest.approx(0.42)
     assert hours(load_index(store), "test")["en"] == 2.0
     through_adjudication("dev")
@@ -1225,6 +1229,66 @@ def test_a_rounds_usage_counts_only_the_calls_its_own_pictures_read(store: Layou
     assert {row.client: row.calls for row in rows} == {client: n for client, n in spent.items() if n}
     every = usage({path: Cache(path).entries.keys() for path in store.root.rglob("*.jsonl")})
     assert sum(row.calls for row in every) > sum(row.calls for row in rows), "the dev calls are in the caches"
+
+
+def _transports(store: Layout) -> dict[str, str]:
+    return json.loads(store.transports.read_text(encoding="utf-8"))["splits"]
+
+
+def test_a_split_records_its_opus_transport_at_its_first_opus_call_and_refuses_another(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok("freeze", "--sol", SOL)
+    ok("claims", "--split", "dev", "--family", "sol", "--step", "extract")
+    assert not store.transports.exists(), "a Sol call records nothing"
+    through_adjudication("dev")
+    assert _transports(store) == {"dev": "claude-cli"}
+
+    monkeypatch.setenv(OPUS_VIA_ENV, "anthropic-api")
+    common = ("--split", "dev")
+    for command in (
+        ("claims", *common, "--family", "opus", "--step", "extract"),
+        ("judge", *common, "--reader", "opus"),
+        ("adjudicate", *common, "--family", "sol"),
+        ("adjudicate", *common, "--tiebreak"),
+        ("decide", *common),
+        ("decide", *common, "--compare", "medium"),
+    ):
+        refused = cli(*command)
+        assert isinstance(refused.exception, ConfigError), command
+        message = str(refused.exception)
+        assert "the dev split's Opus instruments run over claude-cli, but this shell asks for anthropic-api" in message
+        assert f"set {OPUS_VIA_ENV}=claude-cli" in message
+    ok("judge", *common, "--reader", "sol")
+
+    through_readers("test")
+    assert _transports(store) == {"dev": "claude-cli", "test": "anthropic-api"}
+    clients = {entry.client for entry in Cache(store.claims("opus")).entries.values()}
+    assert clients == {OPUS_X, opus_id("anthropic-api", "xhigh")}
+    dev = picture("dev")
+    assert (dev.via, dev.missing_readers()) == ("claude-cli", []), "dev is read under its own transport"
+    assert picture().via == "anthropic-api"
+    monkeypatch.delenv(OPUS_VIA_ENV)
+    assert "the test split's Opus instruments run over anthropic-api" in str(
+        cli("judge", "--split", "test", "--reader", "opus").exception
+    )
+
+
+def test_a_split_that_ran_before_transports_were_recorded_is_claude_cli(
+    store: Layout, models: Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    through_readers("dev")
+    store.transports.unlink()
+    monkeypatch.setenv(OPUS_VIA_ENV, "anthropic-api")
+
+    assert "run over claude-cli" in str(cli("judge", "--split", "dev", "--reader", "opus").exception)
+    assert not store.transports.exists()
+    assert picture("dev").via == "claude-cli"
+    monkeypatch.delenv(OPUS_VIA_ENV)
+    ok("adjudicate", "--split", "dev", "--family", "sol")
+    assert not store.transports.exists(), "a command that calls no Opus records nothing"
+    ok("adjudicate", "--split", "dev", "--family", "opus")
+    assert _transports(store) == {"dev": "claude-cli"}
 
 
 def test_extraction_never_shows_the_edit_and_is_reused_across_edit_runs(store: Layout, models: Models) -> None:
@@ -1536,7 +1600,7 @@ def test_the_dev_effort_comparison_counts_splits_as_errors(store: Layout, models
     def two_errors(text: str) -> str:
         return text.replace("it was slow", "it is slow") if any(n in text for n in ("blorp", "zindle")) else text
 
-    models.editors[client_id("sol", "medium", SOL)].edit = two_errors
+    models.editors[sol_id(SOL, "medium")].edit = two_errors
     models.sol.judge = _misses_slow
     through_adjudication("dev", "medium")
     through_adjudication("dev", "high")

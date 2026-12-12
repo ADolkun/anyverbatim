@@ -12,6 +12,7 @@ Layout::
     edit/work/<effort>/<split>/round-<seed>/         plants.json, items.json, labels.jsonl
     edit/work/<effort>/test/read.json                the owner's read
     edit/stops.jsonl, dev-compare.json               usage-limit stops; the dev effort comparison
+    edit/opus-via.json                               the Opus transport of each split, from its first Opus call
 
 Every cache appends and fsyncs after each call, so an interruption loses at most the call in flight.
 """
@@ -141,6 +142,10 @@ class Layout:
     @property
     def stops(self) -> Path:
         return self.root / "stops.jsonl"
+
+    @property
+    def transports(self) -> Path:
+        return self.root / "opus-via.json"
 
     @property
     def compare(self) -> Path:

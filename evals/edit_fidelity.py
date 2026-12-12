@@ -14,6 +14,7 @@ left, and exit status 1: rerun the same command once the limit resets or after s
 
 The Opus instruments run through the claude CLI on the owner's subscription unless `ANYVERBATIM_EVAL_OPUS_VIA` is
 `anthropic-api`, which bills `ANTHROPIC_API_KEY` instead (`evals.anthropic_api`); the client id names the transport.
+A split keeps the transport of its first Opus call, and a command whose shell asks for the other one refuses.
 """
 
 import json
@@ -90,6 +91,7 @@ from evals.edit_fidelity_report import (
     past_cap,
     render,
     require_decidable,
+    require_via,
     rule_inputs,
     shown_pairs,
     tiebreak_case,
@@ -307,6 +309,8 @@ def judge_command(split: Split, effort: str, seed: int, reader: Family, max_call
     store = layout()
     index = load_index(store)
     name: Reader = "J1" if reader == "opus" else "J2"
+    if reader == "opus":
+        require_via(store, index, split, record=True)
     real = pairs(load_edits(store, split, effort), [e.label for e in index.split(split)])
     shown = list(shown_pairs(real, load_plants(store, split, effort, seed)).values())
     groups = batches(shown, seed)
@@ -327,13 +331,15 @@ def claims_command(split: Split, effort: str, seed: int, family: Family, step: s
     store = layout()
     index = load_index(store)
     reader = CLAIM_READER[family]
+    # Only the Opus family's ids name a transport.
+    via = require_via(store, index, split, record=True) if family == "opus" else opus_via()
     if step == "extract":
         groups = batches(verbatim_pairs(store, index.split(split)), index.seed)
         runner = Runner(instrument(index, reader), Cache(store.claims(family)), max_calls=max_calls)
         if _drive(f"claims --family {family} --step extract", runner, ExtractTask(), groups):
             click.echo(f"{reader}: claims of every paragraph extracted ({runner.calls} calls this run)")
         return
-    extracted = load_claims(store, index, split, family)
+    extracted = load_claims(store, index, split, family, via)
     if extracted is None:
         raise ConfigError(f"the {family} extraction is incomplete; run `claims --family {family} --step extract`")
     real = pairs(load_edits(store, split, effort), [e.label for e in index.split(split)])
@@ -399,6 +405,7 @@ def adjudicate_command(
         raise click.UsageError("--direct and --settled run on dev only, with --family")
     store = layout()
     index = load_index(store)
+    require_via(store, index, split, record=family != "sol")
     picture = load_picture(store, index, split, effort, seed)
     if picture.items is None:
         missing = picture.missing_readers()
@@ -519,6 +526,7 @@ def label_command(effort: str, seed: int, *, read_only: bool) -> None:
     if not read.hand_over:
         click.echo("the read said no, so R5 fails and the decision is made; no item needs a label")
         return
+    require_via(store, index, "test", record=False)
     picture = load_picture(store, index, "test", effort, seed)
     _require_adjudicated(picture)
     shown = store.round("test", effort, seed) / "label-item.md"
@@ -620,6 +628,7 @@ def decide_command(split: Split, effort: str, seed: int, compare: str | None, da
     """Apply the effort rule on dev, or the pre-registered rules on test and write the result file."""
     store = layout()
     index = load_index(store)
+    require_via(store, index, split, record=False)
     if compare is not None:
         if split != "dev":
             raise click.UsageError("--compare runs on dev")

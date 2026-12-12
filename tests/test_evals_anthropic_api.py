@@ -258,13 +258,13 @@ def test_the_key_never_appears_in_a_message_or_repr(status: int, kind: str) -> N
 def test_the_transport_defaults_to_the_claude_cli(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(OPUS_VIA_ENV, raising=False)
     assert opus_via() == "claude-cli"
-    assert client_id("opus", "xhigh", "gpt-sol-fake") == "claude-cli:claude-opus-5-5@xhigh"
+    assert client_id("opus", "xhigh", "gpt-sol-fake", opus_via()) == "claude-cli:claude-opus-5-5@xhigh"
 
 
 def test_the_api_transport_names_itself_in_every_opus_id(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(OPUS_VIA_ENV, "anthropic-api")
-    assert client_id("opus", "xhigh", "gpt-sol-fake") == "anthropic-api:claude-opus-5-5@xhigh"
-    assert client_id("sol", "max", "gpt-sol-fake") == "chatgpt:gpt-sol-fake@max"
+    assert client_id("opus", "xhigh", "gpt-sol-fake", opus_via()) == "anthropic-api:claude-opus-5-5@xhigh"
+    assert client_id("sol", "max", "gpt-sol-fake", opus_via()) == "chatgpt:gpt-sol-fake@max"
 
 
 def test_an_unknown_effort_is_an_error() -> None:
