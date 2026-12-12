@@ -563,6 +563,33 @@ def test_an_edit_failure_that_is_no_llm_error_keeps_the_stage_and_the_fix(
     assert later.result.outcome.reused == ("context",)
 
 
+def test_a_recomputed_edit_its_checkpoints_answer_asks_nothing_and_is_already_done(
+    session_kit: SessionKit, worker: Worker, vdir: Path, monkeypatch: pytest.MonkeyPatch, scripted_cli: EditLLM
+) -> None:
+    yt = session_kit.yt()
+    first = run_cli(session_kit, yt, monkeypatch, VIDEO, "--edited")
+    assert first.exit_code == 0, first.output
+    assert f"… {VIDEO}  edit" in first.output
+    asked = len(scripted_cli.requests)
+    written = text(vdir)
+    # What a version bump of the checks does: the stored edit no longer answers, every checkpoint still does.
+    record = vdir / ".stages" / "edit.json"
+    raw = json.loads(record.read_text(encoding="utf-8"))
+    raw["stage_version"] = "an older version"
+    record.write_text(json.dumps(raw), encoding="utf-8")
+
+    again = run_cli(session_kit, yt, monkeypatch, VIDEO, "--edited")
+
+    assert again.exit_code == 0, again.output
+    assert len(scripted_cli.requests) == asked
+    assert json.loads(record.read_text(encoding="utf-8"))["stage_version"] == edited.VERSION
+    assert text(vdir) == written
+    assert f"… {VIDEO}  edit" not in again.output
+    ok = next(line for line in again.output.splitlines() if line.startswith("✓"))
+    assert "already done" in ok
+    assert "    stages: edit stored" in again.output
+
+
 def test_the_cli_reports_a_failed_edit_on_stderr_with_nothing_on_stdout(
     session_kit: SessionKit, worker: Worker, monkeypatch: pytest.MonkeyPatch, scripted_cli: EditLLM
 ) -> None:

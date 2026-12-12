@@ -48,7 +48,7 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `asr`, `diarize`, `second_opinion` | Speech recognition; speaker diarization, which runs after the decode unless diarization is off (see `DiarizeOptions`); and the second engine's reading of numbers. |
 | `normalize`, `punctuate`, `correct`, `numeric`, `numerals` | The text stages. |
 | `write` | The document is being built and written. |
-| `edit` | Only with `TextOptions(edited=True)`: the finished document's paragraphs are being edited for reading into `edited.md`. Not emitted when a stored edit answers. |
+| `edit` | Only with `TextOptions(edited=True)`: the finished document's paragraphs are being edited for reading into `edited.md`. Emitted just before the first LLM request, so not when a stored edit or its stored replies answer. |
 
 ### `Result`
 
