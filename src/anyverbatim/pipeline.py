@@ -937,6 +937,16 @@ _EDIT_FIX = (
 )
 
 
+class _EditError(AnyverbatimError):
+    """A `ValueError` or `OSError` of the edit, which keeps its own error kind in the outcome."""
+
+    def __init__(self, cause: ValueError | OSError) -> None:
+        super().__init__(f"{type(cause).__name__}: {cause}")
+        self.cause = cause
+        self.stage = "edit"
+        self.fix = _EDIT_FIX
+
+
 def _with_edit(sdir: Path, result: VideoResult, settings: _Settings, trace: _Trace) -> VideoResult:
     """Write `edited.md` for the finished document of `result`; a failed edit leaves the document as it is."""
     document, llm = result.document, settings.llm
@@ -954,10 +964,7 @@ def _with_edit(sdir: Path, result: VideoResult, settings: _Settings, trace: _Tra
     except (ValueError, OSError) as exc:
         # Only an AnyverbatimError carries a stage and a fix, and a caller needs both after a full disk as after a
         # failed call: the document is written and a rerun with --edited finishes the file.
-        error = AnyverbatimError(f"{type(exc).__name__}: {exc}")
-        error.stage = "edit"
-        error.fix = _EDIT_FIX
-        raise error from exc
+        raise _EditError(exc) from exc
     timing = StageTiming("edit", time.monotonic() - began, reused=made.reused)
     return replace(result, edited=made, notices=(*result.notices, *made.notices), timings=(*result.timings, timing))
 
@@ -1026,6 +1033,8 @@ def _reused_video(
 
 def _error_kind(exc: Exception) -> str:
     match exc:
+        case _EditError():
+            return _error_kind(exc.cause)
         case BusyError():
             return "busy"
         case EngineError():

@@ -534,14 +534,19 @@ def test_a_failed_edit_keeps_the_fix_the_llm_error_had(session_kit: SessionKit, 
 
 
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "kind"),
     [
-        pytest.param(OSError(errno.ENOSPC, "No space left on device"), id="full-disk"),
-        pytest.param(ValueError("synthetic failure"), id="value-error"),
+        pytest.param(OSError(errno.ENOSPC, "No space left on device"), "os_error", id="full-disk"),
+        pytest.param(ValueError("synthetic failure"), "invalid_value", id="value-error"),
     ],
 )
-def test_an_edit_failure_that_is_no_llm_error_keeps_the_stage_and_the_fix(
-    session_kit: SessionKit, worker: Worker, vdir: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+def test_an_edit_failure_that_is_no_llm_error_keeps_the_stage_the_fix_and_its_kind(
+    session_kit: SessionKit,
+    worker: Worker,
+    vdir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    kind: str,
 ) -> None:
     def fail(*_args: object) -> None:
         raise failure
@@ -555,6 +560,7 @@ def test_an_edit_failure_that_is_no_llm_error_keeps_the_stage_and_the_fix(
     assert isinstance(error, AnyverbatimError)
     assert error.stage == "edit"
     assert error.__cause__ is failure
+    assert run.result.outcome.error == kind, "the kind a failure outside the edit would have"
     assert run.result.outcome.detail == f"{type(failure).__name__}: {failure}"
     assert run.result.outcome.fix == (
         "the verbatim text is in transcript.md; run again with --edited to finish edited.md (finished batches are kept)"
