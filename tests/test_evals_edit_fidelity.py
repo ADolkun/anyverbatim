@@ -1800,6 +1800,44 @@ def test_test_runs_refuse_an_effort_other_than_the_dev_winner(store: Layout, mod
     ok("edit", "--split", "dev")
 
 
+def _refused(*args: str) -> str:
+    result = cli(*args)
+    assert isinstance(result.exception, ConfigError), (args, result.output, result.exception)
+    return str(result.exception)
+
+
+def test_decide_and_label_refuse_until_every_item_is_adjudicated(store: Layout, models: Models) -> None:
+    models.sol.judge = _misses_slow
+    through_readers("dev")
+    through_readers()
+    ok("label", "--read", input_text="y\n0\n")
+    splits = ("test", "dev")
+    decides = (
+        ("decide", "--split", "test"),
+        ("decide", "--split", "dev"),
+        ("decide", "--split", "dev", "--compare", "medium"),
+    )
+
+    def refused_as(said: dict[str, str]) -> None:
+        for command in decides:
+            assert said[command[2]] in _refused(*command), command
+        assert "adjudication is incomplete" in _refused("label")
+
+    refused_as(dict.fromkeys(splits, "readers or the item list are incomplete"))
+    for step in (("--family", "opus"), ("--family", "sol")):
+        for split in splits:
+            ok("adjudicate", "--split", split, *step)
+        waiting = {split: sum(v.status == "pending" for v in picture(split).verdicts.values()) for split in splits}
+        assert all(waiting.values()), "Sol missed the real error and the adjudicators split on it, so it waits"
+        refused_as({split: f"{n} item(s) lack an adjudication or a tie-break" for split, n in waiting.items()})
+    for split in splits:
+        ok("adjudicate", "--split", split, "--tiebreak")
+    assert "has no label; run `label`" in _refused("decide", "--split", "test")
+    ok("decide", "--split", "dev")
+    ok("decide", "--split", "dev", "--compare", "medium")
+    ok("label", input_text="n\n")
+
+
 def test_unsure_counts_as_an_error(store: Layout, models: Models) -> None:
     through_adjudication()
     ok("label", "--read", input_text="y\n0\n")
