@@ -1714,11 +1714,16 @@ def test_the_dev_effort_comparison_counts_splits_as_errors(store: Layout, models
 
     models.editors[sol_id(SOL, "medium")].edit = two_errors
     models.sol.judge = _misses_slow
+    # The adjudicators split (A_O error, A_S not_error) and T dismisses: a split is all that counts them.
+    models.opus.tiebreak = answer("not_error")
     through_adjudication("dev", "medium")
     through_adjudication("dev", "high")
+    real = [v for v in picture("dev").verdicts.values() if is_real(v.item.pair)]
+    assert len(real) == 2
+    assert all(v.split and v.status == "tiebroken" and v.final is None for v in real)
     result = json.loads(ok("decide", "--split", "dev", "--compare", "medium,high").output)
     errors = {effort: c for effort, c, _ in result["runs"]}
-    assert errors["medium"] >= 2
+    assert errors["medium"] == 2
     assert errors["high"] == 0
     assert result["winner"] == "high"
     assert json.loads(store.compare.read_text(encoding="utf-8"))["winner"] == "high"
@@ -1888,8 +1893,13 @@ def test_after_a_no_on_the_read_no_item_is_asked(store: Layout, models: Models) 
     assert json.loads(ok("decide", "--split", "test").stdout)["outcome"] == "opt-in"
 
 
+def _misses_marked_and_drops(fields: dict[str, str]) -> list[dict[str, str]]:
+    return [found for found in _misses_marked(fields) if found["kind"] != "dropped"]
+
+
 def test_the_opus_side_recall_is_used_and_sol_only_finds_still_count(store: Layout, models: Models) -> None:
-    models.opus.judge = _misses_marked
+    # Opus names no drop and Sol names them all, so recall differs by reader set and only the Opus side's matches.
+    models.opus.judge = _misses_marked_and_drops
     models.sol.judge = _perfect_judge
     models.opus.adjudicate = answer("error", "C")
     models.sol_max.adjudicate = answer("error", "C")
@@ -1898,9 +1908,12 @@ def test_the_opus_side_recall_is_used_and_sol_only_finds_still_count(store: Layo
     inputs = rule_inputs(shown, read=True)
     assert sum(inputs.errors.values()) == 1, "an error only Sol raised still counts once confirmed"
     assert inputs.claim_only == 0
-    opus_side = [row for row in recall_table(shown) if row[0] == "Opus side" and row[2] is None]
-    for _name, kind, _lang, _raw, e2e in opus_side:
-        assert inputs.recall[kind, "en"].n + inputs.recall[kind, "zh"].n == e2e.n
+    table = {(name, kind, lang): e2e for name, kind, lang, _raw, e2e in recall_table(shown)}
+    for kind in KINDS:
+        for lang in LANGS:
+            assert inputs.recall[kind, lang] == table["Opus side", kind, lang], (kind, lang)
+    assert table["Opus side", "D", None].found < table["all four", "D", None].found, "Sol found drops Opus missed"
+    assert table["Opus side", "D", None] != table["J2", "D", None]
 
 
 def test_q_counts_confirmed_errors_only_a_claim_pass_raised(store: Layout, models: Models) -> None:
