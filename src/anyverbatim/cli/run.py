@@ -13,10 +13,11 @@ from anyverbatim.auth.source import resolve_source
 from anyverbatim.cli import interactive
 from anyverbatim.cli.fetch import EXIT_AUTH, EXIT_FAILED, EXIT_STOPPED
 from anyverbatim.contract import ContextDocument, LLMUsage, RecordingSource
+from anyverbatim.edited import Edited
 from anyverbatim.errors import AnyverbatimError, AuthError, BatchStopError, EngineMemoryError
 from anyverbatim.index import INDEX_MD
 from anyverbatim.llm import apply_spec
-from anyverbatim.render import render_transcript
+from anyverbatim.render import EDITED_MD, render_transcript
 from anyverbatim.ytdlp.runner import redact
 
 
@@ -67,6 +68,15 @@ from anyverbatim.ytdlp.runner import redact
     ),
 )
 @click.option(
+    "--edited/--no-edited",
+    default=None,
+    help=(
+        "Also write edited.md: every paragraph edited for reading by the LLM (hesitations, false starts and "
+        "repetitions removed, grammar lightly fixed), checked against the transcript; not verbatim, and the text is "
+        "sent to the LLM again. Default: off, or [text] edited."
+    ),
+)
+@click.option(
     "--glossary",
     metavar="TERMS",
     help=(
@@ -99,8 +109,8 @@ from anyverbatim.ytdlp.runner import redact
     "to_stdout",
     is_flag=True,
     help=(
-        "Print each finished source's text without timestamps (transcript.md) on stdout; everything else goes to "
-        "stderr."
+        "Print each finished source's text without timestamps (transcript.md, or edited.md with --edited) on "
+        "stdout; everything else goes to stderr."
     ),
 )
 @click.option(
@@ -123,6 +133,7 @@ def run_command(  # noqa: PLR0913
     llm_spec: str | None,
     *,
     correct: bool | None,
+    edited: bool | None,
     diarize: bool | None,
     captions: bool | None,
     force: bool,
@@ -139,7 +150,9 @@ def run_command(  # noqa: PLR0913
     per video id; recordings to one folder per id derived from their audio, so a
     renamed or re-saved file is still recognised, with an index.md listing them all. Every stage is stored, so a
     rerun redoes only what changed options reach; a source whose context.json is current is skipped unless --force
-    is given. With --stdout, the text of each source (transcript.md) is the only thing printed on stdout.
+    is given. With --edited each source also gets edited.md, its paragraphs edited for reading by the LLM; it is not
+    verbatim, and a current source gets it without being transcribed again. With --stdout, the text of each source
+    (transcript.md, or edited.md with --edited) is the only thing printed on stdout.
     Exit codes: 0 ok, 1 some sources failed, 2 auth error, 3 batch stopped (cooldown).
     """
     printer = _Printer(to_stdout=to_stdout)
@@ -156,6 +169,7 @@ def run_command(  # noqa: PLR0913
         "text": {
             "correct": correct,
             "chapters": chapters,
+            "edited": edited,
             "glossary": None if glossary is None else tuple(term.strip() for term in glossary.split(",")),
         },
         "diarize": {"mode": None if diarize is None else ("on" if diarize else "off")},
@@ -177,6 +191,7 @@ def run_command(  # noqa: PLR0913
     try:
         source = resolve_source(auth_spec)
         options = _options(overrides, llm_spec)
+        printer.edited = options.text.edited
         root = out if out is not None else paths.default_output_root()
         report = pipeline.process_many(
             raw_targets,
@@ -235,6 +250,7 @@ def _run_files(
     root = out if out is not None else paths.recordings_root()
     try:
         options = _options(overrides, llm_spec)
+        printer.edited = options.text.edited
         media = targets.expand(files, exclude=root)
         if files and not media:
             _fail("no audio or video files found in the folders given")
@@ -339,20 +355,31 @@ def _timing(timing: pipeline.StageTiming) -> str:
 
 @dataclass
 class _Printer:
-    """Lines that go to stdout without `--stdout` go through `say`, which moves them to stderr under it."""
+    """Lines that go to stdout without `--stdout` go through `say`, which moves them to stderr under it.
+
+    `edited` is whether the run makes `edited.md`, which `--stdout` then prints instead of `transcript.md`.
+    """
 
     to_stdout: bool = False
+    edited: bool = False
     _printed: int = 0
 
     def say(self, message: str) -> None:
         click.echo(message, err=self.to_stdout)
 
-    def _transcript(self, document: ContextDocument) -> None:
+    def _text(self, name: str, document: ContextDocument, made: Edited | None) -> None:
         if not self.to_stdout:
             return
+        if not self.edited:
+            text = render_transcript(document)
+        elif made is not None:
+            text = made.text
+        else:
+            # Never the verbatim text in its place: a reader of stdout would take it for the edit.
+            raise AnyverbatimError(f"internal error: {name} finished without {EDITED_MD} although --edited was given")
         if self._printed:
             click.echo()
-        click.echo(render_transcript(document), nl=False)
+        click.echo(text, nl=False)
         self._printed += 1
 
     def result(self, result: pipeline.VideoResult, *, quiet: bool = False) -> None:
@@ -380,7 +407,7 @@ class _Printer:
             count = len(document.speakers)
             facts.append(f"{count} speaker{'s' if count > 1 else ''}")
         facts += [f"{flags} flags", f"punctuation: {document.transcript.punctuation}"]
-        if outcome.reused and "context" in outcome.reused:
+        if "context" in outcome.reused and (result.edited is None or result.edited.reused):
             facts.append("already done")
         else:
             facts.append(f"{result.elapsed_s:.0f}s")
@@ -392,7 +419,10 @@ class _Printer:
         if document.llm_usage:
             # What the document cost in total, batches reused from earlier runs included; not what this run spent.
             self.say(f"    document LLM tokens: {' · '.join(_usage(u) for u in document.llm_usage)}")
-        self._transcript(document)
+        if result.edited is not None and result.edited.usage:
+            # Kept out of `document.llm_usage`: that document is the verbatim record, which the edit never changes.
+            self.say(f"    edited text LLM tokens: {' · '.join(_usage(u) for u in result.edited.usage)}")
+        self._text(name, document, result.edited)
 
     def summary(self, report: BatchReport, root: Path) -> None:
         duplicates = sum(pipeline.DUPLICATE in v.reused for v in report.videos)

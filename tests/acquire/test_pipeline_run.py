@@ -703,7 +703,8 @@ def test_the_undiarized_run_key_is_the_one_made_before_the_creator_note_existed(
             "captions": True,
             "engine": pipeline._engine_key(default.known),
             "second_opinion": None,
-            "text": pipeline._plain({k: v for k, v in asdict(default.text).items() if k != "glossary"}),
+            # Neither option existed then, and neither is in the key while at its default (`edited` never is).
+            "text": pipeline._plain({k: v for k, v in asdict(default.text).items() if k not in {"glossary", "edited"}}),
             "llm": None,
         },
     )

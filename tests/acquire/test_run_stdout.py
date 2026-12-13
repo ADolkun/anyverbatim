@@ -1,4 +1,5 @@
-"""`run --stdout`: only transcript text on stdout, every other line on stderr, for YouTube and local targets."""
+"""`run --stdout`: only transcript text on stdout (edited.md with --edited), every other line on stderr, for YouTube
+and local targets."""
 
 # The fixtures are imported from the sibling modules, so every test argument that names one looks like a redefinition.
 # ruff: noqa: F811
@@ -11,6 +12,7 @@ import pytest
 from acquire_fixture import SessionKit, undiarized_youtube  # noqa: F401
 from click.testing import CliRunner
 from click.testing import Result as CliResult
+from test_pipeline_edit import EditLLM, scripted_cli  # noqa: F401
 from test_pipeline_files import (  # noqa: F401
     Media,
     Worker,
@@ -22,11 +24,12 @@ from test_pipeline_files import (  # noqa: F401
 from test_pipeline_run import NOW, PUBLIC, FakeWorker, invoke
 from test_run_memos import library, memo_row
 
+from anyverbatim import pipeline
 from anyverbatim.acquire import session
 from anyverbatim.asr import runner as asr_runner
 from anyverbatim.cli import main
 from anyverbatim.contract import load_document
-from anyverbatim.render import render_transcript
+from anyverbatim.render import EDITED_MD, render_transcript
 from anyverbatim.store import lock as video_lock
 from anyverbatim.ytdlp.types import Signal
 
@@ -229,3 +232,59 @@ def test_stdout_is_listed_in_the_help() -> None:
     help_text = CliRunner().invoke(main, ["run", "--help"]).output
     assert "--stdout" in help_text
     assert "transcript.md" in help_text
+    assert "--edited / --no-edited" in help_text
+    assert "edited.md" in help_text
+
+
+EDITING = ("--llm", "claude-cli:fake-model", "--edited", "--stdout")
+
+
+def test_a_video_with_edited_prints_edited_md_and_the_note_says_it_is_not_verbatim(
+    session_kit: SessionKit, youtube_worker: FakeWorker, monkeypatch: pytest.MonkeyPatch, scripted_cli: EditLLM
+) -> None:
+    result = invoke(session_kit, session_kit.yt(), monkeypatch, PUBLIC, *EDITING)
+
+    only_text(result, (session_kit.out / PUBLIC / EDITED_MD).read_text(encoding="utf-8"))
+    assert result.stdout != transcript(session_kit, PUBLIC)
+    assert "Not verbatim: quote transcript.md or context.md." in result.stdout
+    assert "edited text LLM tokens: edit" in result.stderr
+
+
+def test_a_recording_with_edited_prints_edited_md(
+    session_kit: SessionKit, media: Media, local_worker: Worker, tmp_path: Path, scripted_cli: EditLLM
+) -> None:
+    path = media.add(tmp_path / "in" / "meeting.m4a")
+    result = CliRunner().invoke(main, ["run", "--out", str(session_kit.out), *EDITING, str(path)])
+
+    only_text(result, (session_kit.out / rec_id() / EDITED_MD).read_text(encoding="utf-8"))
+
+
+def test_edited_never_prints_the_transcript_in_place_of_a_missing_edit(
+    session_kit: SessionKit, youtube_worker: FakeWorker, monkeypatch: pytest.MonkeyPatch, scripted_cli: EditLLM
+) -> None:
+    def no_edit(_sdir: Path, result: pipeline.VideoResult, _settings: object, _trace: object) -> pipeline.VideoResult:
+        return result
+
+    monkeypatch.setattr(pipeline, "_with_edit", no_edit)
+    result = invoke(session_kit, session_kit.yt(), monkeypatch, PUBLIC, *EDITING)
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "internal error" in result.stderr
+    assert EDITED_MD in result.stderr
+
+
+def test_no_edited_beats_the_config_and_prints_the_transcript(
+    session_kit: SessionKit, youtube_worker: FakeWorker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with session_kit.config_file.open("a", encoding="utf-8") as config_file:
+        config_file.write("\n[text]\nedited = true\n")
+
+    refused = invoke(session_kit, session_kit.yt(), monkeypatch, PUBLIC, "--stdout")
+    assert refused.exit_code == 1
+    assert refused.stdout == ""
+    assert "needs an LLM" in refused.stderr
+
+    result = invoke(session_kit, session_kit.yt(), monkeypatch, PUBLIC, "--stdout", "--no-edited")
+    only_text(result, transcript(session_kit, PUBLIC))
+    assert not (session_kit.out / PUBLIC / EDITED_MD).exists()

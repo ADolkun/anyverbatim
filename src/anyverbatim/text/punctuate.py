@@ -42,6 +42,7 @@ from anyverbatim.errors import LLMOutputError
 from anyverbatim.llm.jsonio import complete_json
 from anyverbatim.llm.protocol import LLMClient, LLMRequest
 from anyverbatim.llm.usage import UsageMeter
+from anyverbatim.text.batching import index_batches
 from anyverbatim.text.segment import closes_sentence, is_punctuated, uses_zh_rules
 
 _log = logging.getLogger(__name__)
@@ -336,7 +337,7 @@ def punctuate(
     for i in pending(texts, language, languages):
         by_style["zh" if uses_zh_rules(texts[i], run.language_of(i)) else "en"].append(i)
     for style, indices in by_style.items():
-        for batch in _batches(texts, indices, BATCH_CHARS):
+        for batch in index_batches(texts, indices, BATCH_CHARS):
             run.punctuate_batch(style, batch)
     result = PunctuationResult(
         texts=tuple(run.texts),
@@ -540,20 +541,3 @@ def _prompt(pieces: list[_Piece], asked: list[int], previous: dict[int, _Rejecte
         "punctuation. Redo each one from its original `text`: touch only punctuation, spacing and sentence-initial "
         "capitals. " + _SCHEMA_HINT + "\n\nSEGMENTS:\n" + json.dumps(items, ensure_ascii=False)
     )
-
-
-def _batches(texts: Sequence[str], indices: list[int], batch_chars: int) -> list[list[int]]:
-    """Group indices into batches of about ``batch_chars`` characters; one oversized text is a batch on its own."""
-    batches: list[list[int]] = []
-    current: list[int] = []
-    running = 0
-    for i in indices:
-        current.append(i)
-        running += len(texts[i])
-        if running >= batch_chars:
-            batches.append(current)
-            current = []
-            running = 0
-    if current:
-        batches.append(current)
-    return batches

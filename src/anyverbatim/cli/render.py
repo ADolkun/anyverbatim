@@ -21,6 +21,8 @@ def render_command(context: Path, *, to_stdout: bool, transcript: bool) -> None:
     """Render a context.json (contract 1.0, 1.1 or 2.x) as markdown, written beside it.
 
     The file is context.md, or transcript.md with --transcript. Nothing is requested, decoded or sent to an LLM.
+    edited.md is not rendered here, because context.json does not hold the edit: `run --edited` writes it beside
+    context.json, and keeps it in line with every later run and speaker rename; read it from that folder.
     """
     try:
         document = load_document(context)
