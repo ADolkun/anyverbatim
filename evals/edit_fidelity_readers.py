@@ -9,6 +9,7 @@ Failures are classified by the provider's message. A usage or plan limit, or a l
 broken stream, an unusable CLI result) is retried three more times with backoff, which `RetryingClient` deliberately
 does not do. A repeatable `LLMOutputError` (invalid JSON after `complete_json`'s re-ask, a wrong set of answers, or a
 quote that cannot be located) halves the batch, 8 → 4 → 2 → 1, and at one pair stops, naming where, never the text.
+A stored failed reply is parsed again before any new call, so a parser fixed since accepts it at no cost.
 """
 
 import random
@@ -20,9 +21,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
 from anyverbatim.errors import AnyverbatimError, LLMError, LLMOutputError, LLMUnavailableError
-from anyverbatim.llm import LLMClient, LLMRequest, LLMResponse, complete_json
+from anyverbatim.llm import LLMClient, LLMRequest, LLMResponse, complete_json, extract_json_object
 from anyverbatim.text.guards import is_predominantly_cjk
-from evals.edit_fidelity_items import Finding, FindingKind, Reader, Side, finding, locate
+from evals.edit_fidelity_items import Finding, FindingKind, Reader, Side, finding, locate_claims
 from evals.edit_fidelity_stats import Kind
 from evals.edit_fidelity_store import Cache, CacheEntry, Pair, request_key
 
@@ -373,8 +374,7 @@ class ExtractTask(Task[Pair, _ExtractReply]):
         out: dict[str, JsonValue] = {}
         for label, pair in shown.items():
             claims = answered[label].claims
-            for claim in claims:
-                locate(claim.quote, pair.verbatim, "verbatim")
+            locate_claims([c.quote for c in claims], pair.verbatim)
             out[pair.key] = [Claim(quote=c.quote, claim=c.claim).model_dump(mode="json") for c in claims]
         return out
 
@@ -409,17 +409,23 @@ class CheckTask(Task[Pair, _CheckReply]):
         answered = _answered(reply.pairs, lambda p: p.pair, shown, "pairs")
         out: dict[str, JsonValue] = {}
         for label, pair in shown.items():
-            claims = {f"c{n}": c for n, c in enumerate(self.claims(pair), start=1)}
+            listed = self.claims(pair)
+            claims = {f"c{n}": c for n, c in enumerate(listed, start=1)}
+            spans = dict(zip(claims, locate_claims([c.quote for c in listed], pair.verbatim), strict=True))
             checks = _answered(answered[label].claims, lambda c: c.claim, claims, "claims")
             texts = (pair.verbatim, pair.edited)
             found: list[Finding] = []
             for number, check in checks.items():
-                quote = claims[number].quote
+                quote, at = claims[number].quote, spans[number]
                 if check.status == "dropped":
-                    found.append(finding(self.reader, pair.key, "dropped", check.why, (quote, ""), texts))
+                    found.append(
+                        finding(self.reader, pair.key, "dropped", check.why, (quote, ""), texts, verbatim_at=at)
+                    )
                 elif check.status == "changed":
                     kind: FindingKind = "attribution" if check.change == "attribution" else "changed"
-                    found.append(finding(self.reader, pair.key, kind, check.why, (quote, check.edited), texts))
+                    found.append(
+                        finding(self.reader, pair.key, kind, check.why, (quote, check.edited), texts, verbatim_at=at)
+                    )
             found.extend(
                 finding(self.reader, pair.key, "added", a.why, ("", a.edited), texts) for a in answered[label].added
             )
@@ -520,6 +526,9 @@ class Runner:
             self.keys.add(key)
         if entry is not None and entry.ok:
             return _object(entry.result)
+        reread = self._reread(task, batch, key, entry or self.cache.get(f"failed:{key}"))
+        if reread is not None:
+            return reread
         if entry is None:
             if not call:
                 return None
@@ -551,6 +560,25 @@ class Runner:
         if left is None or right is None:
             return None
         return {**left, **right}
+
+    def _reread[S, R: BaseModel](
+        self, task: Task[S, R], batch: Sequence[S], key: str, failed: CacheEntry | None
+    ) -> dict[str, JsonValue] | None:
+        """Return the result of a stored failed reply the current parser accepts; None when it still rejects it.
+
+        The last reply is the one `task.parse` saw, after any corrective retry. An accepted one is stored under `key`
+        with the failed entry's spend, which usage never counted while it sat under a `failed:` key.
+        """
+        if failed is None or not failed.replies:
+            return None
+        try:
+            reply = task.reply_type.model_validate(extract_json_object(failed.replies[-1]))
+            result = task.parse(reply, batch)
+        except ValueError, LLMOutputError:
+            return None
+        self.cache.append(failed.model_copy(update={"key": key, "ok": True, "result": result}))
+        self.keys.add(key)
+        return result
 
 
 _RESULTS = TypeAdapter(dict[str, JsonValue])

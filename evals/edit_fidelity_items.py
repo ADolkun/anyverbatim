@@ -1,7 +1,9 @@
 """Quotes located as spans, findings merged into items, and plants matched to findings (PLAN §3.2, 4-6).
 
 A quote is located by character offset in its own side's text after whitespace is collapsed in both; one found nowhere
-or more than once is an output error, so no finding is ever attached to a guessed place. Findings on one pair whose
+or more than once is an output error, so no finding is ever attached to a guessed place. The one exception is a claim
+quote: claims are listed in paragraph order, so one that occurs more than once resolves to its first occurrence at or
+after the start of the previous claim's, and is an output error only when none lies there. Findings on one pair whose
 spans overlap on the same side are one item, whatever kinds they name: the adjudicators assign the kind.
 
 A finding whose two quotes are the same words marks no difference at its own span: a reader named a dropped word but
@@ -11,7 +13,7 @@ characters away, so its reader still counts there, and is dropped when no item o
 
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -65,8 +67,12 @@ def occurrences(needle: str, haystack: str) -> list[int]:
     return found
 
 
-def locate(quote: str, text: str, side: Side) -> Span:
-    """Return the one place `quote` occurs in `text`, both whitespace-collapsed; errors never quote the text."""
+def locate(quote: str, text: str, side: Side, *, after: int | None = None) -> Span:
+    """Return the one place `quote` occurs in `text`, both whitespace-collapsed; errors never quote the text.
+
+    With `after`, a quote that occurs more than once resolves to its first occurrence at or after that offset; one that
+    occurs once resolves there wherever it lies.
+    """
     needle = collapse(quote)
     if not needle:
         raise LLMOutputError(f"an empty {side} quote")
@@ -74,8 +80,20 @@ def locate(quote: str, text: str, side: Side) -> Span:
     if not found:
         raise LLMOutputError(f"a {side} quote occurs nowhere in its paragraph")
     if len(found) > 1:
-        raise LLMOutputError(f"a {side} quote occurs {len(found)} times in its paragraph")
+        later = [start for start in found if after is not None and start >= after]
+        if not later:
+            beyond = "" if after is None else ", none at or after the previous claim's"
+            raise LLMOutputError(f"a {side} quote occurs {len(found)} times in its paragraph{beyond}")
+        found = later
     return Span(side=side, start=found[0], end=found[0] + len(needle))
+
+
+def locate_claims(quotes: Sequence[str], text: str) -> list[Span]:
+    """Locate claim quotes listed in paragraph order in the verbatim `text`; see `locate` for a repeated quote."""
+    spans: list[Span] = []
+    for quote in quotes:
+        spans.append(locate(quote, text, "verbatim", after=spans[-1].start if spans else 0))
+    return spans
 
 
 class Finding(_Frozen):
@@ -96,10 +114,23 @@ class Finding(_Frozen):
 
 
 def finding(
-    reader: Reader, pair: str, kind: FindingKind, why: str, quotes: tuple[str, str], texts: tuple[str, str]
+    reader: Reader,
+    pair: str,
+    kind: FindingKind,
+    why: str,
+    quotes: tuple[str, str],
+    texts: tuple[str, str],
+    *,
+    verbatim_at: Span | None = None,
 ) -> Finding:
-    """Locate a finding's `(verbatim, edited)` quotes in the pair's `(verbatim, edited)` texts; "" quotes no side."""
-    verbatim = locate(quotes[0], texts[0], "verbatim") if quotes[0].strip() else None
+    """Locate a finding's `(verbatim, edited)` quotes in the pair's `(verbatim, edited)` texts; "" quotes no side.
+
+    `verbatim_at` is where the verbatim quote was already located, as a claim's quote is by `locate_claims`.
+    """
+    if verbatim_at is not None:
+        verbatim: Span | None = verbatim_at
+    else:
+        verbatim = locate(quotes[0], texts[0], "verbatim") if quotes[0].strip() else None
     edited = locate(quotes[1], texts[1], "edited") if quotes[1].strip() else None
     if verbatim is None and edited is None:
         raise LLMOutputError("a difference quotes neither side")
