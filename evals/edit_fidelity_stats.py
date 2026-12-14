@@ -2,8 +2,8 @@
 
 Thresholds are inclusive. On test every rate divides by the rounded hours (`rounded_hours`), never the exact ones, so
 no printed number gives back the stored videos' length; dev is all public and uses the exact hours. Recall is always
-the Opus side's: the editor is Sol, so a Sol reader's recall on mechanical plants says nothing about its blind spot for
-its own family's changes.
+the Opus side's: the editor is Sol, so a ChatGPT reader's recall on mechanical plants says nothing about its blind spot
+for its own family's changes.
 """
 
 import math

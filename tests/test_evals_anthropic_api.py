@@ -319,5 +319,5 @@ def test_build_client_keeps_the_claude_cli_by_default(monkeypatch: pytest.Monkey
 
 
 def test_every_instrument_and_the_max_editor_has_a_measured_timeout() -> None:
-    for family, effort in {*INSTRUMENTS.values(), ("sol", "max")}:
-        assert (family, effort) in ef.TIMEOUTS_S
+    for key in {*((seat.model or seat.family, seat.effort) for seat in INSTRUMENTS.values()), ("sol", "max")}:
+        assert key in ef.TIMEOUTS_S
