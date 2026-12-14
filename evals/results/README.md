@@ -153,7 +153,8 @@ Each `edit-<date>.md` here is written by `uv run python -m evals.edit_fidelity d
 whether the opt-in LLM edit (`edited.md`) changes what a speaker said. It holds aggregates only: public hours per
 corpus rounded to 0.1 h, per-language hours rounded down to 0.5 h (every rate and bound uses those), the stored
 videos as a count, recall and error counts per kind and language, and the rule table with the decision. It never
-holds transcript text, document labels, ids or titles.
+holds transcript text, document labels, ids or titles. `edit-2026-12-14.md` is the exception: the test run was stopped, so it reports the dev
+split's `decide --compare`, written by hand under the same rules.
 
 ## How a result is produced
 
