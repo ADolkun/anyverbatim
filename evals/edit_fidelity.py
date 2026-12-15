@@ -61,6 +61,7 @@ from evals.edit_fidelity_readers import (
 )
 from evals.edit_fidelity_report import (
     ADJUDICATOR,
+    ASTRA,
     CLAIM_READER,
     INSTRUMENTS,
     JUDGE_MODEL,
@@ -123,13 +124,16 @@ from evals.manifest import eval_dir
 RESULTS_DIR = Path(__file__).parent / "results"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_TIMEOUT_S = 900.0
+# Keyed by the family, or by the ChatGPT model an instrument pins over the frozen Sol, and the effort.
 # Twice E6's dev p95 per client: Sol at max 576 s (the edit; extraction 301 s), Sol at xhigh 374 s (the dev edit; J2 is
 # 32 s), Opus at xhigh 27 s over the CLI. Opus gets 120 s because the API transport has no dev measurement and a
-# stream can pause while the model thinks. A client not listed keeps the default.
-TIMEOUTS_S: dict[tuple[Family, str], float] = {
+# stream can pause while the model thinks. Astra at low is unmeasured; 300 s stands until a dev p95 exists. A client
+# not listed keeps the default.
+TIMEOUTS_S: dict[tuple[str, str], float] = {
     ("sol", "max"): 1200.0,
     ("sol", "xhigh"): 750.0,
     ("opus", "xhigh"): 120.0,
+    (ASTRA, "low"): 300.0,
 }
 READ_WORDS = 2200
 # The read is of the stored interview: the one stored English document with two or more speakers.
@@ -145,9 +149,12 @@ def versions() -> dict[str, str]:
     return {"edit": edit.PROMPT_VERSION, "fidelity": fidelity.VERSION, "plant": PLANT_VERSION, **VERSIONS}
 
 
-def build_client(family: Family, effort: str, sol: str) -> LLMClient:
-    """Build a real client, checked for readiness first; chatgpt never opens a browser, so a lapsed sign-in raises."""
-    timeout = TIMEOUTS_S.get((family, effort), DEFAULT_TIMEOUT_S)
+def build_client(family: Family, effort: str, sol: str, model: str | None = None) -> LLMClient:
+    """Build a real client, checked for readiness first; chatgpt never opens a browser, so a lapsed sign-in raises.
+
+    `model` pins a ChatGPT model other than the frozen Sol, as `Seat.model` does.
+    """
+    timeout = TIMEOUTS_S.get((model or family, effort), DEFAULT_TIMEOUT_S)
     inner: LLMClient
     if family == "opus" and opus_via() == "anthropic-api":
         inner = AnthropicAPIClient.from_env(model=JUDGE_MODEL, effort=effort, timeout_s=timeout)
@@ -157,7 +164,7 @@ def build_client(family: Family, effort: str, sol: str) -> LLMClient:
             raise ConfigError(readiness.detail)
         inner = ClaudeCLIClient(model=JUDGE_MODEL, effort=effort, timeout_s=timeout)
     else:
-        options = LLMOptions(provider="chatgpt", model=sol, effort=effort, timeout_s=timeout)
+        options = LLMOptions(provider="chatgpt", model=model or sol, effort=effort, timeout_s=timeout)
         check_ready(options)
         inner = client_from_options(options)
     return RetryingClient(inner)
@@ -165,9 +172,9 @@ def build_client(family: Family, effort: str, sol: str) -> LLMClient:
 
 def instrument(store: Layout, index: Index, split: Split, name: Instrument) -> LLMClient:
     """Build the instrument's client; an Opus one records the split's transport at its first reply."""
-    family, effort = INSTRUMENTS[name]
-    client = build_client(family, effort, index.sol)
-    if family != "opus":
+    seat = INSTRUMENTS[name]
+    client = build_client(seat.family, seat.effort, index.sol, seat.model)
+    if seat.family != "opus":
         return client
     return _Recording(client, partial(record_via, store, split, opus_via()))
 
@@ -433,7 +440,7 @@ def _settled_sample(picture: Picture, count: int) -> list[Item]:
 @_effort
 @_seed
 @click.option("--family", type=click.Choice(["opus", "sol"]), default=None)
-@click.option("--tiebreak", is_flag=True, help=f"Opus at {INSTRUMENTS['T'][1]} decides the adjudicators' splits.")
+@click.option("--tiebreak", is_flag=True, help=f"Opus at {INSTRUMENTS['T'].effort} decides the adjudicators' splits.")
 @click.option("--direct", is_flag=True, help="Dev only: show each plant to the adjudicator as a raised item.")
 @click.option(
     "--settled", "settled_n", type=int, default=None, help="Dev only: adjudicate a seeded N of settled items."

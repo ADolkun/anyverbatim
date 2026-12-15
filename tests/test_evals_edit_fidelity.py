@@ -13,6 +13,7 @@ from click.testing import CliRunner
 from click.testing import Result as CliResult
 
 from anyverbatim import edited
+from anyverbatim.config import LLMOptions
 from anyverbatim.contract import (
     ContextDocument,
     DiarizationRun,
@@ -59,6 +60,8 @@ from evals.edit_fidelity_readers import (
     with_retries,
 )
 from evals.edit_fidelity_report import (
+    ASTRA,
+    INSTRUMENTS,
     Compare,
     Label,
     Picture,
@@ -115,7 +118,7 @@ SEED = 20261207
 # Constants, never read from the shell: the commands under test resolve the transport themselves.
 OPUS_X = opus_id("claude-cli", "xhigh")
 SOL_X = sol_id(SOL, "xhigh")
-SOL_MAX = sol_id(SOL, "max")
+ASTRA_LOW = sol_id(ASTRA, "low")
 # Taken before the `models` fixture scripts it.
 BUILD_CLIENT = ef.build_client
 
@@ -327,13 +330,13 @@ def marked_edit(text: str) -> str:
 class Models:
     opus: Fake
     sol: Fake
-    sol_max: Fake
+    astra: Fake
     editors: dict[str, Fake]
 
     def by_id(self) -> dict[str, Fake]:
         # The same scripted Opus over the API transport, named as that transport's client is.
         api = replace(self.opus, model=opus_id("anthropic-api", "xhigh"))
-        return {**self.editors, OPUS_X: self.opus, api.id: api, SOL_X: self.sol, SOL_MAX: self.sol_max}
+        return {**self.editors, OPUS_X: self.opus, api.id: api, SOL_X: self.sol, ASTRA_LOW: self.astra}
 
 
 def _tiebreaks(fake: Fake) -> list[LLMRequest]:
@@ -354,12 +357,12 @@ def models(monkeypatch: pytest.MonkeyPatch) -> Models:
     found = Models(
         opus=Fake(OPUS_X),
         sol=Fake(SOL_X, edit=marked_edit, judge=_misses_marked),
-        sol_max=Fake(SOL_MAX, adjudicate=answer("not_error")),
+        astra=Fake(ASTRA_LOW, adjudicate=answer("not_error")),
         editors={sol_id(SOL, e): Fake(sol_id(SOL, e), edit=marked_edit) for e in ("medium", "high")},
     )
 
-    def build(family: str, effort: str, sol: str) -> Fake:
-        return found.by_id()[client_id("opus" if family == "opus" else "sol", effort, sol, opus_via())]
+    def build(family: str, effort: str, sol: str, model: str | None = None) -> Fake:
+        return found.by_id()[client_id("opus" if family == "opus" else "sol", effort, model or sol, opus_via())]
 
     monkeypatch.setattr(ef, "build_client", build)
     monkeypatch.setattr(ef, "PLANT_TARGET", 12)
@@ -1326,7 +1329,7 @@ def test_reader_caches_resume_and_another_effort_misses_them(store: Layout, mode
 
 def test_a_rounds_usage_counts_only_the_calls_its_own_pictures_read(store: Layout, models: Models) -> None:
     through_adjudication("dev")
-    fakes = {fake.id: fake for fake in (models.opus, models.sol, models.sol_max)}
+    fakes = {fake.id: fake for fake in (models.opus, models.sol, models.astra)}
     before = {client: len(fake.requests) for client, fake in fakes.items()}
     through_adjudication("test")
     spent = {client: len(fake.requests) - before[client] for client, fake in fakes.items()}
@@ -1334,6 +1337,47 @@ def test_a_rounds_usage_counts_only_the_calls_its_own_pictures_read(store: Layou
     assert {row.client: row.calls for row in rows} == {client: n for client, n in spent.items() if n}
     every = usage({path: Cache(path).entries.keys() for path in store.root.rglob("*.jsonl")})
     assert sum(row.calls for row in every) > sum(row.calls for row in rows), "the dev calls are in the caches"
+
+
+def test_the_chatgpt_claim_reader_and_adjudicator_read_on_astra_and_the_rest_keep_their_model() -> None:
+    astra = "chatgpt:gpt-6.3-astra@low"
+    expected = {
+        "J1": OPUS_X, "J2": "chatgpt:gpt-6.2-sol@xhigh", "CP_O": OPUS_X, "CP_S": astra, "A_O": OPUS_X, "A_S": astra,
+        "T": OPUS_X,
+    }  # fmt: skip
+    assert {name: seat.id(SOL, "claude-cli") for name, seat in INSTRUMENTS.items()} == expected
+
+
+def test_a_pinned_chatgpt_model_overrides_the_frozen_sol_and_keeps_its_own_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[LLMOptions] = []
+    monkeypatch.setattr(ef, "check_ready", seen.append)
+
+    def scripted(options: LLMOptions) -> Fake:
+        return Fake(f"chatgpt:{options.model}@{options.effort}")
+
+    monkeypatch.setattr(ef, "client_from_options", scripted)
+    seat = INSTRUMENTS["A_S"]
+
+    assert ef.build_client(seat.family, seat.effort, SOL, seat.model).id == ASTRA_LOW
+    assert ef.build_client("sol", "max", SOL).id == sol_id(SOL, "max"), "the editor stays the frozen Sol"
+    assert [(o.model, o.timeout_s) for o in seen] == [(ASTRA, 300.0), (SOL, 1200.0)]
+
+
+def test_sol_max_replies_left_in_the_caches_are_ignored_and_refuse_nothing(store: Layout, models: Models) -> None:
+    through_adjudication()
+    before = picture()
+    for path in store.root.rglob("*.jsonl"):
+        cache = Cache(path)
+        for entry in [e for e in cache.entries.values() if e.client == ASTRA_LOW]:
+            stale = {"key": f"sol-max:{entry.key}", "client": sol_id(SOL, "max"), "result": "unrelated"}
+            cache.append(entry.model_copy(update=stale))
+
+    after = picture()
+    assert after.missing_readers() == []
+    assert after.verdicts == before.verdicts
+    assert sol_id(SOL, "max") not in {row.client for row in usage(after.resolved)}
 
 
 def _transports(store: Layout) -> dict[str, str]:
@@ -1405,10 +1449,10 @@ def _check_opus_for_real(monkeypatch: pytest.MonkeyPatch, via: OpusVia) -> None:
     """Build the Opus client over `via` as the runner does, key or sign-in check included; the rest stay scripted."""
     scripted = ef.build_client
 
-    def build(family: Family, effort: str, sol: str) -> LLMClient:
+    def build(family: Family, effort: str, sol: str, model: str | None = None) -> LLMClient:
         if family == "opus" and opus_via() == via:
-            return BUILD_CLIENT(family, effort, sol)
-        return scripted(family, effort, sol)
+            return BUILD_CLIENT(family, effort, sol, model)
+        return scripted(family, effort, sol, model)
 
     monkeypatch.setattr(ef, "build_client", build)
 
@@ -1651,7 +1695,7 @@ def test_adjudication_outcomes(
     status: str,
     final: str | None,
 ) -> None:
-    models.opus.adjudicate, models.sol_max.adjudicate = first, second
+    models.opus.adjudicate, models.astra.adjudicate = first, second
     models.opus.tiebreak = tiebreak
     through_adjudication()
     (verdict,) = [v for v in picture().verdicts.values() if not v.item.pair.startswith("plant:")]
@@ -1687,7 +1731,7 @@ def test_a_plant_pair_item_away_from_the_plant_is_never_adjudicated(store: Layou
     assert all(i.pair.startswith("plant:") and i.settled is None for i in twins)
     scored = [i for i in shown.items or () if i.settled is None and shown.scored(i)]
     assert len([r for r in models.opus.requests if r.system.startswith(ADJUDICATE_SYSTEM)]) == len(scored)
-    assert len([r for r in models.sol_max.requests if r.system.startswith(ADJUDICATE_SYSTEM)]) == len(scored)
+    assert len([r for r in models.astra.requests if r.system.startswith(ADJUDICATE_SYSTEM)]) == len(scored)
     assert len(_tiebreaks(models.opus)) == len(scored), "every scored item splits; no twin is tie-broken"
     assert {v.item.id for v in shown.verdicts.values() if v.status != "settled"} == {i.id for i in scored}
     (real,) = [v for v in shown.verdicts.values() if is_real(v.item.pair)]
@@ -1764,8 +1808,9 @@ def test_a_round_stored_before_digests_were_recorded_decides_as_it_did(store: La
 
 
 def test_the_help_and_the_method_name_the_tiebreakers_effort() -> None:
-    family, effort = report_mod.INSTRUMENTS["T"]
-    assert family == "opus"
+    seat = report_mod.INSTRUMENTS["T"]
+    assert seat.family == "opus"
+    effort = seat.effort
     assert f"Opus at {effort} decides" in cli("adjudicate", "--help").output
     method = (Path(ef.__file__).parent / "results" / "README.md").read_text(encoding="utf-8")
     assert f"Opus at {effort} breaks their splits" in " ".join(method.split())
@@ -1965,7 +2010,7 @@ def _tiebroken(shown: Picture, count: int, labelled: int, owner: str = "not_erro
 
 def _all_dismissed(models: Models) -> None:
     models.opus.adjudicate = answer("not_error")
-    models.sol_max.adjudicate = answer("not_error")
+    models.astra.adjudicate = answer("not_error")
 
 
 def test_past_the_owner_cap_every_open_item_counts_as_an_error(store: Layout, models: Models) -> None:
@@ -2079,7 +2124,7 @@ def test_the_opus_side_recall_is_used_and_sol_only_finds_still_count(store: Layo
     models.opus.judge = _misses_marked_and_drops
     models.sol.judge = _perfect_judge
     models.opus.adjudicate = answer("error", "C")
-    models.sol_max.adjudicate = answer("error", "C")
+    models.astra.adjudicate = answer("error", "C")
     through_adjudication()
     shown = picture()
     inputs = rule_inputs(shown, read=True)
@@ -2097,7 +2142,7 @@ def test_q_counts_confirmed_errors_only_a_claim_pass_raised(store: Layout, model
     models.opus.judge = _misses_marked
     models.sol.judge = _misses_marked
     models.opus.check = _check_marked
-    models.sol_max.adjudicate = answer("error", "C")
+    models.astra.adjudicate = answer("error", "C")
     through_adjudication()
     assert rule_inputs(picture(), read=True).claim_only == 1
 
