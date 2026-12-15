@@ -179,12 +179,13 @@ memory_cap_gib = 8
 Edited for reading by chatgpt:gpt-6.2-sol@medium: hesitations, false starts and repetitions removed, grammar lightly fixed. Not verbatim: quote transcript.md or context.md. 2 of 166 passages are as transcribed: their edit failed a fidelity check.
 ```
 
-- **Off by default, and not yet measured.** How faithful the edit is has not been measured yet, so quote `transcript.md` or `context.md`, never `edited.md`.
+- **Off by default, because it is not faithful enough to quote.** In the [edit evaluation](evals/results/edit-2026-12-14.md) it changed or added meaning 0.7 to 1.4 times per audio hour, depending on the effort, so quote `transcript.md` or `context.md`, never `edited.md`.
+- **Effort.** The edit runs at the LLM's `effort`. At xhigh it made about half medium's errors (9 against 17 on 1.46 h) for about 20 minutes of LLM time per audio hour against 5. Max made a few fewer (6) but took about 64 minutes per audio hour, and slows punctuation and correction about tenfold too, so it is not worth it.
 - **The verbatim files never change.** `context.json`, `context.md` and `transcript.md` are the same with or without `--edited`, and turning it on never makes a finished document stale. A current source gets `edited.md` with no ASR and no YouTube request, even during a cooldown.
 - **It needs an LLM.** `--edited` with `--llm none` is refused before any work.
 - **Stored.** The edit is stored under `.stages/`, so a rerun asks nothing. When a later run changes the transcript's text, `edited.md` is removed with a notice until a run with `--edited` edits it again. Naming speakers rewrites it under the new names. `--force` removes it.
 - **A failed edit fails the source** (exit 1), but the verbatim files are already written and stay current. Run again with `--edited` to finish it; finished batches are kept.
-- **Cost.** About one LLM call per 3,000 characters of text, plus a retry for paragraphs that failed the check: an estimated 20 calls per hour of English conversation and 8 per hour of Mandarin, not yet measured. The run prints what it cost on its own line; it is not in `llm_usage`.
+- **Cost.** About one LLM call per 3,000 characters of text, plus a retry for paragraphs that failed the check: about 15 calls per hour of audio in the evaluation (22 calls for 1.46 h of English and Mandarin meetings at medium). The run prints what it cost on its own line; it is not in `llm_usage`.
 
 ## Speakers
 
@@ -362,13 +363,13 @@ Shipped:
 - A versioned JSON contract plus a markdown rendering
 - LLM punctuation and correction, with a glossary, and per-stretch language handling for mixed-language recordings
 - Login and status commands that explain problems with a fix (`login`, `status`, `auth doctor`)
-- An opt-in edited text for reading (`--edited`), checked paragraph by paragraph but not yet measured
+- An opt-in edited text for reading (`--edited`), checked paragraph by paragraph and [measured](evals/results/edit-2026-12-14.md)
 
 Not yet:
 
 - Separate tracks for each participant of a call, and importing the transcripts meeting apps produce (with their speaker names)
 - Chapters for recordings
-- The edited text as a default, which waits for a measurement of how faithful it is
+- The edited text as a default: in the [edit evaluation](evals/results/edit-2026-12-14.md) it still changed or added meaning 0.7 to 1.4 times per audio hour, and a default needs at most 0.5
 - A speaker count hint for the diarizer
 - Voice Memos listing, speaker naming and folder expansion in the library; they stay CLI features
 - A fix for short stretches of a mixed Mandarin and English recording that come out translated: decoding each run with both language tokens [did not clear its pre-registered rule](evals/results/two-token-2026-11-16.md)
