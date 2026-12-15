@@ -79,15 +79,32 @@ from evals.edit_fidelity_store import (
 
 JUDGE_MODEL = "claude-opus-5-5"
 type Instrument = Literal["J1", "J2", "CP_O", "CP_S", "A_O", "A_S", "T"]
-# Who each instrument is: a family and an effort, fixed by the plan.
-INSTRUMENTS: dict[Instrument, tuple[Family, str]] = {
-    "J1": ("opus", "xhigh"),
-    "J2": ("sol", "xhigh"),
-    "CP_O": ("opus", "xhigh"),
-    "CP_S": ("sol", "max"),
-    "A_O": ("opus", "xhigh"),
-    "A_S": ("sol", "max"),
-    "T": ("opus", "xhigh"),
+ASTRA = "gpt-6.3-astra"
+
+
+@dataclass(frozen=True)
+class Seat:
+    """Who an instrument is: a family and an effort, and on the ChatGPT side a model pinned over the frozen Sol."""
+
+    family: Family
+    effort: str
+    model: str | None = None
+
+    def id(self, sol: str, via: OpusVia) -> str:
+        """Return the id the instrument's replies are cached under; `via` is the Opus transport of the split read."""
+        return client_id(self.family, self.effort, self.model or sol, via)
+
+
+# Fixed by the plan. CP_S and A_S read on Astra at low because the ChatGPT plan limits made Sol at max far too slow;
+# J2 stays Sol, and the editor under test is always the frozen Sol.
+INSTRUMENTS: dict[Instrument, Seat] = {
+    "J1": Seat("opus", "xhigh"),
+    "J2": Seat("sol", "xhigh"),
+    "CP_O": Seat("opus", "xhigh"),
+    "CP_S": Seat("sol", "low", ASTRA),
+    "A_O": Seat("opus", "xhigh"),
+    "A_S": Seat("sol", "low", ASTRA),
+    "T": Seat("opus", "xhigh"),
 }
 CLAIM_READER: dict[Family, Reader] = {"opus": "CP_O", "sol": "CP_S"}
 ADJUDICATOR: dict[Family, Instrument] = {"opus": "A_O", "sol": "A_S"}
@@ -101,13 +118,13 @@ def opus_id(via: OpusVia, effort: str) -> str:
     return f"{via}:{JUDGE_MODEL}@{effort}"
 
 
-def sol_id(sol: str, effort: str) -> str:
-    return f"chatgpt:{sol}@{effort}"
+def sol_id(model: str, effort: str) -> str:
+    return f"chatgpt:{model}@{effort}"
 
 
-def client_id(family: Family, effort: str, sol: str, via: OpusVia) -> str:
-    """Return the id an instrument's replies are cached under; `via` is the Opus transport of the split read."""
-    return opus_id(via, effort) if family == "opus" else sol_id(sol, effort)
+def client_id(family: Family, effort: str, model: str, via: OpusVia) -> str:
+    """Return the id of a client: Opus over `via`, or the ChatGPT `model`."""
+    return opus_id(via, effort) if family == "opus" else sol_id(model, effort)
 
 
 class _Transports(BaseModel):
@@ -131,7 +148,7 @@ def split_via(layout: Layout, index: Index, split: Split) -> OpusVia | None:
     if recorded is not None:
         return recorded
     groups = batches(verbatim_pairs(layout, index.split(split)), index.seed)
-    extractor = _IdOnly(client_id("opus", INSTRUMENTS[CLAIM_READER["opus"]][1], index.sol, "claude-cli"))
+    extractor = _IdOnly(INSTRUMENTS[CLAIM_READER["opus"]].id(index.sol, "claude-cli"))
     runner = Runner(extractor, Cache(layout.claims("opus")))
     return "claude-cli" if groups and runner.resolve(ExtractTask(), groups[0], call=False) is not None else None
 
@@ -178,8 +195,7 @@ class _IdOnly:
 
 
 def instrument_client(index: Index, instrument: Instrument, via: OpusVia) -> _IdOnly:
-    family, effort = INSTRUMENTS[instrument]
-    return _IdOnly(client_id(family, effort, index.sol, via))
+    return _IdOnly(INSTRUMENTS[instrument].id(index.sol, via))
 
 
 def cache_path(layout: Layout, instrument: Instrument, effort: str) -> Path:
@@ -815,10 +831,7 @@ def _data(picture: Picture, evaluation: Evaluation) -> list[str]:
 def _setup(picture: Picture) -> list[str]:
     index = picture.index
     lines = ["## Setup", "", f"- editor: chatgpt:{index.sol}@{picture.effort}"]
-    lines += [
-        f"- {name}: {client_id(family, effort, index.sol, picture.via)}"
-        for name, (family, effort) in INSTRUMENTS.items()
-    ]
+    lines += [f"- {name}: {seat.id(index.sol, picture.via)}" for name, seat in INSTRUMENTS.items()]
     lines.append("- frozen versions: " + ", ".join(f"{k} {v}" for k, v in sorted(index.versions.items())))
     lines.append("- the test documents were made at the product default effort, medium")
     return lines
