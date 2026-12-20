@@ -34,3 +34,17 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 
 ## Shared checkouts
 Several agents may share one checkout. Never run `git reset`, `git stash`, `git checkout --`, `git restore`, or `git clean`; they silently destroy other agents' uncommitted work. Read an earlier version with `git show <rev>:<path>`. Edits in files outside your assignment belong to someone else: leave them and scope your checks to your own files.
+
+<!-- stack-intel:begin agents -->
+
+## Which tool answers what
+
+- Which classes implement a Python Protocol, and the near misses: stack-intel `protocol_implementers`.
+- Whether docs and agent files still match the code: `uvx -p 3.14 'stack-intel[locked]@latest' doc-check`.
+- What a change touches in docs and agent files: `uvx -p 3.14 'stack-intel[locked]@latest' doc-impact`.
+- Definitions, references and callers of a Python name in repository files: stack-intel `symbol_resolve`, `symbol_refs`. Rename impact, types of expressions, errors while editing, every other language and installed packages: LSP.
+- LSP needs the Claude Code code-intelligence plugins for Python; confirm a no-references answer with `rg`.
+- If uv finds no solution for `stack-intel[locked]`, use `uvx -p 3.14 stack-intel@latest`.
+- A known identifier or literal: `rg` with a path.
+
+<!-- stack-intel:end agents -->
