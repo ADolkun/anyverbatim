@@ -1,0 +1,5 @@
+[docs]
+scope = ["README.md", "docs/**/*.md", "evals/results/README.md"]
+
+[agents]
+launcher = "uvx -p 3.14 'stack-intel[locked]@latest'"

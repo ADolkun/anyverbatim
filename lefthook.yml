@@ -1,0 +1,7 @@
+extends:
+  - .stack-intel/lefthook.yml
+output: [failure, execution_out]
+pre-commit:
+  commands:
+    check-private:
+      run: uv run python scripts/check_private.py --staged

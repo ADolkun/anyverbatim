@@ -1,0 +1,6 @@
+{
+  "hookSpecificOutput": {
+    "hookEventName": "SubagentStart",
+    "additionalContext": "Use stack-intel MCP tools; commands: `uvx -p 3.14 'stack-intel[locked]@latest' <command>`:\n- Protocol implementers: `protocol_implementers`.\n- Docs and agent files vs code: `doc-check`.\n- Docs a change touches: `doc-impact`.\n- Definitions, references, callers (Python): `symbol_resolve`, `symbol_refs`.\n- Else: LSP (other languages, packages); names or strings: `rg`."
+  }
+}
