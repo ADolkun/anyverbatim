@@ -50,11 +50,11 @@ def read_cooldown() -> Cooldown | None:
     except FileNotFoundError:
         return None
     if not isinstance(raw, dict):
-        raise ValueError("cooldown.json is not an object")  # noqa: TRY004 -- callers catch ValueError only
+        raise ValueError("cooldown.json is not an object")  # noqa: TRY004 -- callers catch ValueError, not TypeError
     fields = cast("dict[str, object]", raw)
     until_raw, signal_raw, hours = fields.get("until"), fields.get("signal"), fields.get("hours")
     if not isinstance(until_raw, str) or not isinstance(signal_raw, str):
-        raise ValueError("cooldown.json needs 'until' and 'signal' strings")  # noqa: TRY004 -- callers catch ValueError only
+        raise ValueError("cooldown.json needs 'until' and 'signal' strings")  # noqa: TRY004 -- callers catch ValueError, not TypeError
     if not isinstance(hours, int | float) or isinstance(hours, bool) or hours <= 0:
         raise ValueError("cooldown.json needs a positive 'hours' number")
     until = datetime.fromisoformat(until_raw)

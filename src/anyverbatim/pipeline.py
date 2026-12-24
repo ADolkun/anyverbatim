@@ -447,7 +447,7 @@ def _failure(result: VideoResult) -> Exception:
     return result.error if result.error is not None else _error_for(result.outcome)
 
 
-def process_many(  # noqa: PLR0913 -- public API, one keyword per caller option
+def process_many(  # noqa: PLR0913 -- one keyword per batch option and test seam
     targets: Sequence[str],
     options: config.Options | None = None,
     *,
