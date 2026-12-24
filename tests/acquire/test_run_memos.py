@@ -1,8 +1,5 @@
 """`run memos:…` over a synthetic Core Data-shaped library, with fake ffprobe/ffmpeg, worker and no LLM."""
 
-# The fixtures are imported from test_pipeline_files, so every test argument that names one looks like a redefinition.
-# ruff: noqa: F811
-
 import json
 from datetime import UTC, datetime
 from pathlib import Path

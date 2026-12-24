@@ -1,0 +1,13 @@
+[[off]]
+rules = ["S311"]
+paths = ["evals/**"]
+reason = "Eval sampling is seeded so that a run repeats."
+
+[[off]]
+rules = ["F811"]
+paths = [
+    "tests/acquire/test_pipeline_edit.py",
+    "tests/acquire/test_run_memos.py",
+    "tests/acquire/test_run_stdout.py",
+]
+reason = "Fixtures imported from sibling modules look like redefinitions."

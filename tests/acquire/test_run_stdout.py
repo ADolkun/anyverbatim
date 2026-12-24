@@ -1,9 +1,6 @@
 """`run --stdout`: only transcript text on stdout (edited.md with --edited), every other line on stderr, for YouTube
 and local targets."""
 
-# The fixtures are imported from the sibling modules, so every test argument that names one looks like a redefinition.
-# ruff: noqa: F811
-
 from pathlib import Path
 
 import pytest

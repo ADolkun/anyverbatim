@@ -10,33 +10,51 @@ no_auto_install: true
 
 check:
   parallel: true
+  fail_on_changes: always
   jobs:
+    - name: new-lines
+      fail_text: 'Fix each line it names, or keep it with its code and a reason.'
+      run: uv run --locked python .standards/new_lines.py
+    - name: shared-copy
+      fail_text: 'Do not edit .standards/: change the source and sync it.'
+      run: cd .standards && shasum -a 256 -c --quiet SHA256
     - name: ruff-check
+      fail_text: 'Fix each finding at its line; to keep one, add `# noqa: CODE -- why`.'
       run: uv run --locked ruff check .
     - name: ruff-format
+      fail_text: 'Run `make format`, then commit the result.'
       run: uv run --locked ruff format --check .
     - name: pyrefly
+      fail_text: 'Fix the type; to keep one, add `# pyrefly: ignore[name] -- why`.'
       run: uv run --locked pyrefly check --min-severity warn
     - name: suppressions
+      fail_text: 'Name the error kind, as in `# pyrefly: ignore[name] -- why`.'
       run: uv run --locked python scripts/check_suppressions.py --all-tracked
     - name: imports
+      fail_text: 'Imports point down the layers: move shared code lower; only cli imports click; a new module needs a layer.'
       run: uv run --locked lint-imports --no-cache
     - name: dependencies
+      fail_text: 'Make pyproject.toml declare what is imported: add, move or remove the dependency it names.'
       run: uv run --locked deptry src
     - name: zizmor
+      fail_text: 'Fix the workflow finding it names.'
       # --offline keeps a GH_TOKEN in the shell from turning on the online audits; CI runs those in its own step.
       run: uv run --locked zizmor --quiet --offline .github
     - name: private
+      fail_text: 'Remove the private data it names; never commit it.'
       run: uv run --locked python scripts/check_private.py --all-tracked
     - name: package
+      fail_text: 'Make the built wheel import cleanly, as scripts/check_package.py expects.'
       run: |
         dist=$(mktemp -d) && trap 'rm -rf "$dist"' EXIT &&
         uv build --quiet --out-dir "$dist" &&
         uv run --isolated --no-project --with "$dist"/*.whl python -I scripts/check_package.py
     - name: lock
+      fail_text: 'Run `uv lock` and commit uv.lock.'
       run: uv lock --check
     # Called directly: the hooks `stack-intel init` writes pass when the tool cannot start.
     - name: docs
+      fail_text: 'Update the doc or agent file it names to match the code.'
       run: uvx -p 3.14 'stack-intel[locked]@latest' doc-check
 
 pre-commit:
@@ -44,20 +62,25 @@ pre-commit:
   commands:
     stack-intel-doc-impact:
       skip: [merge, rebase]
+      fail_text: 'Update the doc or agent file it names.'
   jobs:
     # Runs on merges and rebases too: the push check and CI see only the final tree, so private data added in a
     # conflict resolution and removed by a later commit would reach public history.
     - name: private
+      fail_text: 'Remove the private data it names; never commit it.'
       run: uv run --locked python scripts/check_private.py --staged
     - name: ruff-check
+      fail_text: 'Fix each finding at its line; to keep one, add `# noqa: CODE -- why`.'
       glob: "*.{py,pyi}"
       run: uv run --locked ruff check --force-exclude {staged_files}
       skip: [merge, rebase]
     - name: ruff-format
+      fail_text: 'Run `make format`, then commit the result.'
       glob: "*.{py,pyi}"
       run: uv run --locked ruff format --check --force-exclude {staged_files}
       skip: [merge, rebase]
     - name: suppressions
+      fail_text: 'Name the error kind, as in `# pyrefly: ignore[name] -- why`.'
       glob: "*.{py,pyi}"
       run: uv run --locked python scripts/check_suppressions.py {staged_files}
       skip: [merge, rebase]
@@ -69,5 +92,6 @@ pre-push:
       skip: true
   jobs:
     - name: check
-      script: check.sh
+      script: ../../.standards/pre-push.sh
       runner: sh
+      use_stdin: true

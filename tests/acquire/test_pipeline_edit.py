@@ -1,9 +1,6 @@
 """`TextOptions.edited` through `process_many`, `process_files`, `process`, `run` and `speakers`: `edited.md`, stored
 outside the run key, kept in line with the document, and never changing the verbatim files."""
 
-# The fixtures are imported from the sibling modules, so every test argument that names one looks like a redefinition.
-# ruff: noqa: F811
-
 import errno
 import json
 from dataclasses import dataclass, field

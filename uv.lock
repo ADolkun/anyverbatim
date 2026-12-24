@@ -86,6 +86,7 @@ whisper = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "ast-grep-cli" },
     { name = "deptry" },
     { name = "import-linter" },
     { name = "lefthook" },
@@ -127,6 +128,7 @@ provides-extras = ["asr", "whisper"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "ast-grep-cli", specifier = ">=0.51" },
     { name = "deptry", specifier = ">=0.25.1" },
     { name = "import-linter", specifier = ">=2.18" },
     { name = "lefthook", specifier = ">=2.3.3" },
@@ -146,6 +148,15 @@ eval = [
     { name = "whisper-normalizer", specifier = ">=1.0.1" },
 ]
 local-llm = [{ name = "mlx-lm", specifier = "==0.32.2" }]
+
+[[package]]
+name = "ast-grep-cli"
+version = "0.51.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/89/5a/5f2261324cab95a3d04c93cde3b33dfb234475509ea8b98c717c681134a0/ast_grep_cli-0.51.4.tar.gz", hash = "sha256:2b45f5aee3da8ea7c7bac8e9660e2403adc96b0679c6490dd0852ac59cd15142", size = 306838, upload-time = "2026-12-12T20:47:22.185Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/50/c0/fcda5b59c8aa31f12c3530dadc9a91137de6da27231056ca693ed8c6ad8f/ast_grep_cli-0.51.4-py3-none-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:098193446ef131615a59f08bdc1f354803785c6b1737f8c6c0fe90bf2e49a0e0", size = 17682430, upload-time = "2026-12-12T20:47:07.372Z" },
+]
 
 [[package]]
 name = "brotli"

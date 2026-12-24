@@ -19,12 +19,12 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 ## Toolchain
 - Use `uv`; run everything as `uv run ...`. Do not assume a bare `python`.
 - Python 3.14. Ruff checks every rule (each opt-out in `pyproject.toml` says why) and formats; pyrefly runs strict on source and tests, and its warnings fail too. Pytest runs in strict mode with warnings as errors.
-- Fix a finding rather than silence it. When a suppression is right, say why if it isn't obvious.
+- Fix a finding rather than silence it. A suppression names its rule and says why in the same comment (`# noqa: CODE -- why`).
 - macOS has no `timeout` or `gtimeout`; do not use them.
 - Source lives in `src/anyverbatim/`; the public API must stay typed (`py.typed`).
 
 ## Verification
-`make check` must pass before a task is done: the `check` group in `lefthook.yml`, which the pre-push hook also runs, then pytest in parallel with a 96% coverage floor. CI runs the same target on macOS behind one required check, `CI gate`. Run the narrowest checks while iterating.
+`make check` must pass before a task is done: the `check` group in `lefthook.yml`, which the pre-push hook also runs, then pytest in parallel with a 96% coverage floor. CI runs the same target on macOS behind one required check, `CI gate`. Lines a branch adds must also pass the strict rules (`uv run --locked python .standards/new_lines.py`); never edit `.standards/`, its opt-outs go in `.standards.toml`. Run the narrowest checks while iterating.
 
 ## Conventions
 - Conventional commits. No AI attribution and no `Co-Authored-By` trailers.
