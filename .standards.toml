@@ -4,10 +4,10 @@ paths = ["evals/**"]
 reason = "Eval sampling is seeded so that a run repeats."
 
 [[off]]
-rules = ["file-suppression"]
+rules = ["F811"]
 paths = [
     "tests/acquire/test_pipeline_edit.py",
     "tests/acquire/test_run_memos.py",
     "tests/acquire/test_run_stdout.py",
 ]
-reason = "F811 for imported fixtures; a conftest.py would turn their autouse fixtures on for other files."
+reason = "Fixtures imported from sibling modules look like redefinitions."

@@ -142,6 +142,10 @@ max-statements = 80
 "tests/**" = ["ARG", "D", "FBT", "INP001", "PLR2004", "S101", "S105", "S108", "S311", "S607", "SLF001"]
 # Eval sampling is seeded for reproducibility, not security.
 "evals/**" = ["S311"]
+# These import fixtures from sibling modules, so each test argument that names one looks like a redefinition.
+"tests/acquire/test_pipeline_edit.py" = ["F811"]
+"tests/acquire/test_run_memos.py" = ["F811"]
+"tests/acquire/test_run_stdout.py" = ["F811"]
 # Command-line tools that print and run outside the package.
 "scripts/**" = ["INP001", "T201"]
 

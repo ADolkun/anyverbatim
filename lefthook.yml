@@ -31,10 +31,10 @@ check:
       fail_text: 'Name the error kind, as in `# pyrefly: ignore[name] -- why`.'
       run: uv run --locked python scripts/check_suppressions.py --all-tracked
     - name: imports
-      fail_text: 'Move the import down a layer, or place the new module in the layers in pyproject.toml.'
+      fail_text: 'Imports point down the layers: move shared code lower; only cli imports click; a new module needs a layer.'
       run: uv run --locked lint-imports --no-cache
     - name: dependencies
-      fail_text: 'Declare the library in pyproject.toml where its import needs it, or drop the import.'
+      fail_text: 'Make pyproject.toml declare what is imported: add, move or remove the dependency it names.'
       run: uv run --locked deptry src
     - name: zizmor
       fail_text: 'Fix the workflow finding it names.'
