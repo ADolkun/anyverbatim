@@ -96,6 +96,9 @@ import contextlib, socket
 def test_swallows():
     with contextlib.suppress(Exception):
         socket.create_connection(("192.0.2.1", 9), timeout=1)
+
+def test_innocent():
+    pass
 """
 IN_A_WIDER_TEARDOWN = """
 import contextlib, socket, pytest
@@ -107,6 +110,9 @@ def farewell():
         socket.create_connection(("192.0.2.1", 9), timeout=1)
 
 def test_uses_it(farewell):
+    pass
+
+def test_innocent():
     pass
 """
 AT_IMPORT = """
@@ -120,16 +126,34 @@ def test_innocent():
 """
 
 
-@pytest.mark.parametrize("planted", [SWALLOWED, IN_A_WIDER_TEARDOWN, AT_IMPORT], ids=["test", "teardown", "import"])
+# Each names what made the attempt, not whichever test ran next: that pins which of the guard's checks caught it.
+@pytest.mark.parametrize(
+    ("planted", "blamed"),
+    [
+        (SWALLOWED, "ERROR *::test_swallows - *"),
+        (IN_A_WIDER_TEARDOWN, "ERROR *::test_innocent - *"),
+        (AT_IMPORT, "while importing test_a_swallowed_refusal_*"),
+    ],
+    ids=["test", "teardown", "import"],
+)
 @pytest.mark.parametrize("workers", [[], ["-n", "1"]], ids=["serial", "xdist"])
 def test_a_swallowed_refusal_still_fails_the_run(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, planted: str, workers: list[str]
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, planted: str, blamed: str, workers: list[str]
 ) -> None:
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parent))
-    pytester.makeconftest(
-        "from no_network import install, offline, offline_to_the_end, pytest_make_collect_report\ninstall()\n"
-    )
+    pytester.makeconftest("from no_network import offline, offline_to_the_end, pytest_make_collect_report\n")
     pytester.makepyfile(planted)
-    result = pytester.runpytest_subprocess(*workers)
+    result = pytester.runpytest_subprocess("-p", "no:randomly", "-rE", *workers)
     assert result.ret != 0
     result.stdout.fnmatch_lines(["*tried to reach 192.0.2.1*"])
+    result.stdout.fnmatch_lines([blamed])
+
+
+def test_the_suite_has_the_guard_on(request: pytest.FixtureRequest) -> None:
+    # The tests above build their own conftest; this pins that the real one still imports each part.
+    assert {"offline", "offline_to_the_end"} <= set(request.fixturenames)
+    plugins = request.config.pluginmanager.get_plugins()
+    assert any(
+        getattr(plugin, "pytest_make_collect_report", None) is no_network.pytest_make_collect_report
+        for plugin in plugins
+    )

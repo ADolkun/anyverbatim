@@ -3,7 +3,6 @@ import urllib.request
 
 import pytest
 from no_network import (  # noqa: F401 -- pytest finds hooks and fixtures by imported name
-    install,
     offline,
     offline_to_the_end,
     pytest_make_collect_report,
@@ -11,8 +10,6 @@ from no_network import (  # noqa: F401 -- pytest finds hooks and fixtures by imp
 
 from anyverbatim import legacy
 from anyverbatim.llm import chatgpt_http
-
-install()
 
 
 @pytest.fixture(autouse=True)
