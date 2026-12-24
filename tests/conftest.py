@@ -1,10 +1,28 @@
 import os
 import urllib.request
+from collections.abc import Iterator
 
+import no_network
 import pytest
 
 from anyverbatim import legacy
 from anyverbatim.llm import chatgpt_http
+
+no_network.install()
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail the test that tried to reach another host, also when the code under test swallowed the refusal."""
+    # A proxy on this machine would carry a request out through a loopback connection.
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("no_proxy", "*")
+    yield
+    if hosts := sorted(set(no_network.blocked)):
+        no_network.blocked.clear()
+        pytest.fail(f"the test tried to reach {', '.join(hosts)}")
 
 
 @pytest.fixture(autouse=True)

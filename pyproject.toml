@@ -54,6 +54,7 @@ dev = [
     "pyrefly>=1.5.0",
     "pytest>=9.2",
     "pytest-cov>=7.1.0",
+    "pytest-randomly>=5.1.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.17.5",
     "zizmor>=1.32.0",
@@ -236,6 +237,8 @@ python_files = ["test_*.py"]
 pythonpath = [".", "scripts"]
 addopts = "-p no:cacheprovider"
 strict = true
+# Order is random, and the header prints the seed. Without the plugin the run fails instead of going back to file order.
+required_plugins = ["pytest-randomly"]
 filterwarnings = ["error"]
 
 [tool.coverage.run]

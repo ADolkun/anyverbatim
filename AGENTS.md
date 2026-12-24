@@ -30,7 +30,8 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 - Conventional commits. No AI attribution and no `Co-Authored-By` trailers.
 - Comments explain why, never what.
 - The public API is `anyverbatim.__all__` plus `anyverbatim.errors|contract|config` ([docs/library.md](docs/library.md)); `tests/test_public_api.py` pins it, so change it deliberately and list a break in the docs.
-- Tests are offline: stub yt-dlp, network, and models. Use temporary directories.
+- Tests are offline: stub yt-dlp, network, and models. Use temporary directories. A test that connects or looks up a name beyond loopback fails and names the host (`tests/no_network.py`, which cannot see child processes or C libraries such as libcurl).
+- Tests run in random order. The header prints the seed; `uv run --locked pytest --randomly-seed=N`, without `-n`, repeats that order.
 
 ## Shared checkouts
 Several agents may share one checkout. Never run `git reset`, `git stash`, `git checkout --`, `git restore`, or `git clean`; they silently destroy other agents' uncommitted work. Read an earlier version with `git show <rev>:<path>`. Edits in files outside your assignment belong to someone else: leave them and scope your checks to your own files.
