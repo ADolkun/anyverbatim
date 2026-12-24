@@ -1,4 +1,4 @@
-"""Refuse a Pyrefly suppression comment that does not name its error kinds.
+"""Refuse a Pyrefly suppression comment that names no error kind, and any file-wide `ignore-errors`.
 
 Pyrefly reads a bare one, or one followed by words, as covering every error on the line or, at the top of a file, the
 whole file. Neither Pyrefly nor Ruff reports it.
@@ -44,7 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for path in _tracked_files() if args.all_tracked else args.paths:
         for number, comment in blanket_suppressions(path.read_bytes()):
             found = True
-            print(f"{path}:{number}: name the error kinds, as in `pyrefly: ignore[kind]`: {comment}")
+            print(f"{path}:{number}: ignore on the line, by kind, as in `pyrefly: ignore[kind]`: {comment}")
     return 1 if found else 0
 
 

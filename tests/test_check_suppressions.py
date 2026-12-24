@@ -18,6 +18,7 @@ import pytest
         "x = 1  # pyrefly: ignore-errors\n",
         "x = 1  # pyrefly: ignore-errors[bad-return]\n",
         "# pyrefly: ignore\nx = 1\n",
+        "# pyrefly: ignore-errors\nx = 1\n",
         "def f() -> None:\n    x = 1  # pyrefly: ignore\n",
         "values = [\n    1,  # pyrefly: ignore\n]\n",
     ],
@@ -36,6 +37,9 @@ def test_flags_a_suppression_without_a_kind(source: str) -> None:
         'x = "# pyrefly: ignore"\n',
         'x = """\n# pyrefly: ignore\n"""\n',
         "x = 1  # a pyrefly: ignore that Pyrefly does not read\n",
+        "x = 1  # pyrefly : ignore\n",
+        "x = 1  # PYREFLY: IGNORE\n",
+        "x = 1  #: pyrefly: ignore\n",
     ],
 )
 def test_passes_named_kinds_and_text_that_suppresses_nothing(source: str) -> None:
@@ -47,7 +51,7 @@ def test_main_reports_the_line_and_fails(tmp_path: Path, capsys: pytest.CaptureF
     path.write_text("x = 1\ny = 2  # pyrefly: ignore\n", encoding="utf-8")
 
     assert check_suppressions.main([str(path)]) == 1
-    assert f"{path}:2: name the error kinds" in capsys.readouterr().out
+    assert f"{path}:2: ignore on the line, by kind" in capsys.readouterr().out
 
 
 def test_all_tracked_scans_what_git_tracks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

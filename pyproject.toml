@@ -135,9 +135,9 @@ max-statements = 80
 # pytest asserts; fake secrets, temp paths and seeded randomness in fixtures; stand-ins keep the parameter names of what
 # they replace; tests call private helpers and take parametrized booleans; tests are not a package.
 "tests/**" = ["ARG", "D", "FBT", "INP001", "PLR2004", "S101", "S105", "S108", "S311", "S607", "SLF001"]
-# Command-line tools that print and run outside the package.
 # Eval sampling is seeded for reproducibility, not security.
 "evals/**" = ["S311"]
+# Command-line tools that print and run outside the package.
 "scripts/**" = ["INP001", "T201"]
 
 [tool.pyrefly]
