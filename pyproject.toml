@@ -46,6 +46,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "ast-grep-cli>=0.51",
     "deptry>=0.25.1",
     "import-linter>=2.18",
     "lefthook>=2.3.3",
@@ -80,6 +81,8 @@ environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 line-length = 120
 indent-width = 4
 target-version = "py314"
+# A copy of shared files, which its SHA256 file pins.
+extend-exclude = [".standards"]
 
 [tool.ruff.lint]
 # Every rule, so new ruff releases tighten the bar by default. Each opt-out names why it doesn't fit this project.
