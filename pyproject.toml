@@ -46,6 +46,8 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "deptry>=0.25.1",
+    "import-linter>=2.18",
     "lefthook>=2.3.3",
     "numpy",
     "pyrefly>=1.5.0",
@@ -139,6 +141,66 @@ max-statements = 80
 "evals/**" = ["S311"]
 # Command-line tools that print and run outside the package.
 "scripts/**" = ["INP001", "T201"]
+
+[tool.importlinter]
+root_package = "anyverbatim"
+# click is only checked when external packages are in the graph.
+include_external_packages = true
+# The layers are about what runs; a type-only import creates no dependency at run time.
+exclude_type_checking_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Each layer imports only the ones below it"
+type = "layers"
+containers = ["anyverbatim"]
+# A new module has to be placed in a layer.
+exhaustive = true
+layers = [
+    "__main__",
+    "cli",
+    "pipeline",
+    "targets | stages",
+    "edited | index | speakers",
+    "render",
+    "text | diarize",
+    "asr | llm",
+    "acquire",
+    "auth | config",
+    "ytdlp",
+    "store",
+    "mlx_worker",
+    "paths | proc",
+    "legacy | sysmem",
+    "atomic | contract | ids",
+    "errors",
+]
+ignored_imports = [
+    # The public errors carry the auth state and the yt-dlp signal they were raised for; both are plain types.
+    "anyverbatim.errors -> anyverbatim.auth.state",
+    "anyverbatim.errors -> anyverbatim.ytdlp.types",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only the command line imports click"
+type = "forbidden"
+source_modules = ["anyverbatim"]
+forbidden_modules = ["click"]
+# Reaching click through the command line, as __main__ does, is fine.
+allow_indirect_imports = true
+ignored_imports = ["anyverbatim.cli.** -> click", "anyverbatim.cli -> click"]
+
+[tool.deptry]
+known_first_party = ["anyverbatim"]
+
+[tool.deptry.package_module_name_map]
+huggingface-hub = "huggingface_hub"
+mlx-audio = "mlx_audio"
+mlx-lm = "mlx_lm"
+mlx-whisper = "mlx_whisper"
+
+[tool.deptry.per_rule_ignores]
+# Loaded with importlib so a core install runs without them, which deptry does not see as a use.
+DEP002 = ["huggingface-hub", "mlx-audio", "mlx-whisper", "scipy"]
 
 [tool.pyrefly]
 preset = "strict"
