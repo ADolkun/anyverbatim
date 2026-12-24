@@ -39,9 +39,9 @@ pre-commit:
     stack-intel-doc-impact:
       skip: [merge, rebase]
   jobs:
+    # Runs on merges and rebases too: a conflict resolution is checked nowhere else before it is in public history.
     - name: private
       run: uv run --locked python scripts/check_private.py --staged
-      skip: [merge, rebase]
     - name: ruff-check
       glob: "*.{py,pyi}"
       run: uv run --locked ruff check --force-exclude {staged_files}
@@ -52,6 +52,10 @@ pre-commit:
       skip: [merge, rebase]
 
 pre-push:
+  commands:
+    # The `docs` job is this check, and fails where this one says "skipped".
+    stack-intel-doc-check:
+      skip: true
   jobs:
     - name: check
       script: check.sh
