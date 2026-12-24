@@ -4,8 +4,10 @@ Two guards, loaded by conftest.py. An audit hook refuses connections and name lo
 loopback that refuses everything covers child processes and C libraries such as libcurl. Both record the host, so a
 swallowed refusal still fails the test.
 
-Not covered: a child that drops or ignores the proxy variables, and the lookup Python makes for a host name passed
-straight to socket.connect or sendto, which happens before the hook is called.
+Not covered: a child or C library that drops or ignores the proxy variables, a thread still running after the last test,
+and the lookup Python makes for a host name passed straight to socket.connect or sendto, which happens before the hook
+is called. urllib sends an http://[::1] URL to the proxy, which refuses it: serve on 127.0.0.1. (`[::1]` in no_proxy
+would make httpx fail.)
 """
 
 import ipaddress
@@ -81,8 +83,7 @@ class _RefusingProxy(socketserver.StreamRequestHandler):
         self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 
 
-def install() -> None:
-    """Call before anything builds a URL opener, which keeps the proxies it saw."""
+def _install() -> None:
     sys.addaudithook(_refuse)
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _RefusingProxy)
     server.daemon_threads = True
@@ -92,6 +93,10 @@ def install() -> None:
             del os.environ[name]
     proxy = f"http://127.0.0.1:{server.server_address[1]}"
     os.environ.update(http_proxy=proxy, https_proxy=proxy, all_proxy=proxy, no_proxy="localhost,127.0.0.1,::1")
+
+
+# On import, so that nothing imported after this module can build a URL opener that keeps the machine's own proxies.
+_install()
 
 
 def _complaint() -> str:
