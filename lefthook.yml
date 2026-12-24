@@ -1,7 +1,63 @@
+# The `check` group is the only list of checks: pre-push and `make check` run it, and CI runs `make check`.
 extends:
   - .stack-intel/lefthook.yml
 output: [failure, execution_out]
+# Without this an installed hook can fall back to a plain `uv run lefthook`, which rewrites a stale uv.lock before
+# any check sees it.
+lefthook: uv run --locked lefthook
+assert_lefthook_installed: true
+no_auto_install: true
+
+check:
+  parallel: true
+  jobs:
+    - name: ruff-check
+      run: uv run --locked ruff check .
+    - name: ruff-format
+      run: uv run --locked ruff format --check .
+    - name: pyrefly
+      run: uv run --locked pyrefly check --min-severity warn
+    - name: zizmor
+      # --offline keeps a GH_TOKEN in the shell from turning on the online audits; CI runs those in its own step.
+      run: uv run --locked zizmor --quiet --offline .github
+    - name: private
+      run: uv run --locked python scripts/check_private.py --all-tracked
+    - name: package
+      run: |
+        dist=$(mktemp -d) && trap 'rm -rf "$dist"' EXIT &&
+        uv build --quiet --out-dir "$dist" &&
+        uv run --isolated --no-project --with "$dist"/*.whl python -I scripts/check_package.py
+    - name: lock
+      run: uv lock --check
+    # Called directly: the hooks `stack-intel init` writes pass when the tool cannot start.
+    - name: docs
+      run: uvx -p 3.14 'stack-intel[locked]@latest' doc-check
+
 pre-commit:
+  parallel: true
   commands:
-    check-private:
-      run: uv run python scripts/check_private.py --staged
+    stack-intel-doc-impact:
+      skip: [merge, rebase]
+  jobs:
+    # Runs on merges and rebases too: the push check and CI see only the final tree, so private data added in a
+    # conflict resolution and removed by a later commit would reach public history.
+    - name: private
+      run: uv run --locked python scripts/check_private.py --staged
+    - name: ruff-check
+      glob: "*.{py,pyi}"
+      run: uv run --locked ruff check --force-exclude {staged_files}
+      skip: [merge, rebase]
+    - name: ruff-format
+      glob: "*.{py,pyi}"
+      run: uv run --locked ruff format --check --force-exclude {staged_files}
+      skip: [merge, rebase]
+
+pre-push:
+  commands:
+    # The `docs` job is this check, and fails where this one says "skipped".
+    stack-intel-doc-check:
+      skip: true
+  jobs:
+    - name: check
+      script: check.sh
+      runner: sh

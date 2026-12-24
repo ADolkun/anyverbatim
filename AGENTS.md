@@ -13,7 +13,7 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 ## Privacy (public repo)
 - Never commit personal data, absolute home paths, cookies, media, transcripts, or the IDs or titles of members-only videos.
 - Eval data lives outside the repo at `ANYVERBATIM_EVAL_DIR` (default `~/.local/share/anyverbatim/eval`).
-- Run `make install-hooks` once per clone. The pre-commit hook and `make privacy-check` run `scripts/check_private.py`, which also reads extra local patterns from the untracked `.git/info/private-patterns`.
+- Run `make install-hooks` once per clone; it installs the lefthook hooks from `lefthook.yml`. The pre-commit hook and `make privacy-check` run `scripts/check_private.py`, which also reads extra local patterns from the untracked `.git/info/private-patterns`.
 - Use obviously fake fixtures and placeholder paths.
 
 ## Toolchain
@@ -24,7 +24,7 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 - Source lives in `src/anyverbatim/`; the public API must stay typed (`py.typed`).
 
 ## Verification
-`make check` must pass before a task is done: ruff lint, the zizmor workflow audit, ruff format check, pyrefly strict with zero errors, pytest in parallel with a 96% coverage floor, the privacy check, and a smoke test of the built wheel. CI runs the same target on macOS behind one required check, `CI gate`. Run the narrowest checks while iterating.
+`make check` must pass before a task is done: the `check` group in `lefthook.yml`, which the pre-push hook also runs, then pytest in parallel with a 96% coverage floor. CI runs the same target on macOS behind one required check, `CI gate`. Run the narrowest checks while iterating.
 
 ## Conventions
 - Conventional commits. No AI attribution and no `Co-Authored-By` trailers.

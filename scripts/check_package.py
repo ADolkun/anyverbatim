@@ -1,7 +1,8 @@
 """Smoke-test the built wheel from an environment that holds only its runtime dependencies.
 
-Run by `make package-check` through `uv run --isolated --no-project --with dist/<wheel>`, so an import of a dev-only
-package, a file missing from the wheel or a broken console script fails here instead of for the library's users.
+The `package` check in lefthook.yml builds the wheel and runs this through `uv run --isolated --no-project`, so an
+import of a dev-only package, a file missing from the wheel or a broken console script fails here instead of for the
+library's users.
 """
 
 import importlib
