@@ -2,6 +2,11 @@ import os
 import urllib.request
 
 import pytest
+from no_network import (  # noqa: F401 -- pytest finds hooks and fixtures by imported name
+    offline,
+    offline_to_the_end,
+    pytest_make_collect_report,
+)
 
 from anyverbatim import legacy
 from anyverbatim.llm import chatgpt_http
@@ -28,3 +33,9 @@ def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     for name in list(os.environ):
         if name.startswith(("XDG_", legacy.ENV_PREFIX, legacy.LEGACY_ENV_PREFIX)):
             monkeypatch.delenv(name)
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, exitstatus: int, config: pytest.Config) -> None:
+    # The header that names the seed is not printed under -q.
+    if exitstatus:
+        terminalreporter.write_line(f"random order: --randomly-seed={config.getoption('randomly_seed')}")

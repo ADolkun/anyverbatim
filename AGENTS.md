@@ -19,18 +19,19 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 ## Toolchain
 - Use `uv`; run everything as `uv run ...`. Do not assume a bare `python`.
 - Python 3.14. Ruff checks every rule (each opt-out in `pyproject.toml` says why) and formats; pyrefly runs strict on source and tests, and its warnings fail too. Pytest runs in strict mode with warnings as errors.
-- Fix a finding rather than silence it. A suppression names its rule and says why in the same comment (`# noqa: CODE -- why`).
+- Fix a finding rather than silence it.
 - macOS has no `timeout` or `gtimeout`; do not use them.
 - Source lives in `src/anyverbatim/`; the public API must stay typed (`py.typed`).
 
 ## Verification
-`make check` must pass before a task is done: the `check` group in `lefthook.yml`, which the pre-push hook also runs, then pytest in parallel with a 96% coverage floor. CI runs the same target on macOS behind one required check, `CI gate`. Lines a branch adds must also pass the strict rules (`uv run --locked python .standards/new_lines.py`); never edit `.standards/`, its opt-outs go in `.standards.toml`. Run the narrowest checks while iterating.
+`make check` must pass before a task is done: the `check` group in `lefthook.yml`, which the pre-push hook also runs, then pytest in parallel with a 96% coverage floor. CI runs the same target on macOS behind one required check, `CI gate`. Every line, old ones included, also passes the shared strict rules (`uv run --locked python .standards/new_lines.py`); never edit `.standards/`, its opt-outs go in `.standards.toml`. (That run judges size limits on new lines only; `ruff check` holds them everywhere.) Run the narrowest checks while iterating.
 
 ## Conventions
 - Conventional commits. No AI attribution and no `Co-Authored-By` trailers.
 - Comments explain why, never what.
 - The public API is `anyverbatim.__all__` plus `anyverbatim.errors|contract|config` ([docs/library.md](docs/library.md)); `tests/test_public_api.py` pins it, so change it deliberately and list a break in the docs.
-- Tests are offline: stub yt-dlp, network, and models. Use temporary directories.
+- Tests are offline: stub yt-dlp, network, and models. Use temporary directories. A test that connects or looks up a name beyond loopback fails and names the host, from a child process too if it honours the proxy variables (limits: `tests/no_network.py`).
+- Tests run in random order, and the output names the seed. `uv run --locked pytest --randomly-seed=N`, without `-n`, repeats that order in one process. A failure from a `-n` run may depend on which tests shared a worker: if it does not repeat, run the failing test alone.
 
 ## Shared checkouts
 Several agents may share one checkout. Never run `git reset`, `git stash`, `git checkout --`, `git restore`, or `git clean`; they silently destroy other agents' uncommitted work. Read an earlier version with `git show <rev>:<path>`. Edits in files outside your assignment belong to someone else: leave them and scope your checks to your own files.
