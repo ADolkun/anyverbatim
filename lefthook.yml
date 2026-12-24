@@ -39,7 +39,8 @@ pre-commit:
     stack-intel-doc-impact:
       skip: [merge, rebase]
   jobs:
-    # Runs on merges and rebases too: a conflict resolution is checked nowhere else before it is in public history.
+    # Runs on merges and rebases too: the push check and CI see only the final tree, so private data added in a
+    # conflict resolution and removed by a later commit would reach public history.
     - name: private
       run: uv run --locked python scripts/check_private.py --staged
     - name: ruff-check
