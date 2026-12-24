@@ -1,8 +1,4 @@
 [[off]]
-rules = ["PLR2004", "SIM905"]
-reason = "A constant for `len(x) == 3`, or a word list written out as a literal, reads worse."
-
-[[off]]
 rules = ["S311"]
 paths = ["evals/**"]
 reason = "Eval sampling is seeded so that a run repeats."
@@ -15,3 +11,6 @@ paths = [
     "tests/acquire/test_run_stdout.py",
 ]
 reason = "Fixtures imported from sibling modules look like redefinitions."
+
+[old_lines]
+may_miss = []

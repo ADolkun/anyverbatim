@@ -79,6 +79,12 @@ pre-commit:
       glob: "*.{py,pyi}"
       run: uv run --locked ruff format --check --force-exclude {staged_files}
       skip: [merge, rebase]
+    # The shared comment rules alone: the whole `new-lines` run takes longer than a commit hook may.
+    - name: comments
+      fail_text: 'Delete the banner or marker; a suppression names its rule and says why.'
+      glob: "*.{py,pyi}"
+      run: uv run --locked ast-grep scan -c .standards/sgconfig.yml {staged_files}
+      skip: [merge, rebase]
     - name: suppressions
       fail_text: 'Name the error kind, as in `# pyrefly: ignore[name] -- why`.'
       glob: "*.{py,pyi}"
