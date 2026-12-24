@@ -19,6 +19,10 @@ check:
       run: uv run --locked pyrefly check --min-severity warn
     - name: suppressions
       run: uv run --locked python scripts/check_suppressions.py --all-tracked
+    - name: imports
+      run: uv run --locked lint-imports --no-cache
+    - name: dependencies
+      run: uv run --locked deptry src
     - name: zizmor
       # --offline keeps a GH_TOKEN in the shell from turning on the online audits; CI runs those in its own step.
       run: uv run --locked zizmor --quiet --offline .github
