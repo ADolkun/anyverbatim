@@ -126,7 +126,7 @@ def test_innocent():
 """
 
 
-# Where each report lands pins which of the guard's checks caught it; a wider teardown lands on the module's last test.
+# Where each report lands pins which check caught it; in this one-module run a wider teardown lands on the last test.
 @pytest.mark.parametrize(
     ("planted", "blamed"),
     [

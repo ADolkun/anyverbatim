@@ -572,8 +572,8 @@ def _cpu_seconds_to_align(count: int) -> float:
 
 
 def test_alignment_of_a_long_text_stays_fast() -> None:
-    # Four times the words cost about four times as much, and about sixteen if the diff turns quadratic. A limit on the
-    # ratio of CPU times, best of five taken turn about, holds however busy or slow the machine is.
+    # Four times the words cost about four times as much, and about sixteen if the diff turns quadratic. The ratio of
+    # CPU times, best of five taken turn about, moves far less with load or a slower machine than the limit allows.
     rounds = [(_cpu_seconds_to_align(250), _cpu_seconds_to_align(1000)) for _ in range(5)]
     small, large = (min(times) for times in zip(*rounds, strict=True))
     assert large < 10 * small
