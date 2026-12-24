@@ -62,7 +62,7 @@ pre-commit:
   commands:
     stack-intel-doc-impact:
       skip: [merge, rebase]
-      fail_text: 'Update the doc or agent file it names, or check that uvx can run.'
+      fail_text: 'Update the doc or agent file it names.'
   jobs:
     # Runs on merges and rebases too: the push check and CI see only the final tree, so private data added in a
     # conflict resolution and removed by a later commit would reach public history.
