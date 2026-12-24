@@ -237,7 +237,7 @@ python_files = ["test_*.py"]
 pythonpath = [".", "scripts"]
 addopts = "-p no:cacheprovider"
 strict = true
-# Order is random, and the header prints the seed. Without the plugin the run fails instead of going back to file order.
+# Without the plugin the run fails instead of going back to file order.
 required_plugins = ["pytest-randomly"]
 filterwarnings = ["error"]
 

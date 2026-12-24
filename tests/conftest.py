@@ -1,28 +1,18 @@
 import os
 import urllib.request
-from collections.abc import Iterator
 
-import no_network
 import pytest
+from no_network import (  # noqa: F401 -- pytest finds hooks and fixtures by imported name
+    install,
+    offline,
+    offline_to_the_end,
+    pytest_make_collect_report,
+)
 
 from anyverbatim import legacy
 from anyverbatim.llm import chatgpt_http
 
-no_network.install()
-
-
-@pytest.fixture(autouse=True)
-def offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Fail the test that tried to reach another host, also when the code under test swallowed the refusal."""
-    # A proxy on this machine would carry a request out through a loopback connection.
-    for name in list(os.environ):
-        if name.lower().endswith("_proxy"):
-            monkeypatch.delenv(name)
-    monkeypatch.setenv("no_proxy", "*")
-    yield
-    if hosts := sorted(set(no_network.blocked)):
-        no_network.blocked.clear()
-        pytest.fail(f"the test tried to reach {', '.join(hosts)}")
+install()
 
 
 @pytest.fixture(autouse=True)
@@ -46,3 +36,9 @@ def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     for name in list(os.environ):
         if name.startswith(("XDG_", legacy.ENV_PREFIX, legacy.LEGACY_ENV_PREFIX)):
             monkeypatch.delenv(name)
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, exitstatus: int, config: pytest.Config) -> None:
+    # The header that names the seed is not printed under -q.
+    if exitstatus:
+        terminalreporter.write_line(f"random order: --randomly-seed={config.getoption('randomly_seed')}")

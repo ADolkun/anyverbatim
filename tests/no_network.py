@@ -1,21 +1,33 @@
-"""Refuse connections and name lookups that leave the machine, and remember them.
+"""Refuse whatever would leave the machine, and fail the test that tried, naming the host.
 
-Code under test may swallow the refusal, so conftest.py also fails the test from the record. Only this process is
-covered: not child processes, and not sockets opened by C libraries such as libcurl.
+Two guards, loaded by conftest.py. An audit hook refuses connections and name lookups in the test process. A proxy on
+loopback that refuses everything covers child processes and C libraries such as libcurl. Both record the host, so a
+swallowed refusal still fails the test.
+
+Not covered: a child that drops or ignores the proxy variables, and the lookup Python makes for a host name passed
+straight to socket.connect or sendto, which happens before the hook is called.
 """
 
 import ipaddress
+import os
+import socketserver
 import sys
+import threading
+from collections.abc import Generator, Iterator
+from typing import override
+from urllib.parse import urlsplit
 
-# The audit events that name a peer, and where in their arguments it is.
+import pytest
+
+# The audit events that name a peer: where in their arguments it is, and whether it is a socket address or a host.
 _PEER = {
-    "socket.connect": 1,
-    "socket.sendto": 1,
-    "socket.sendmsg": 1,
-    "socket.getaddrinfo": 0,
-    "socket.gethostbyname": 0,
-    "socket.gethostbyaddr": 0,
-    "socket.getnameinfo": 0,
+    "socket.connect": (1, True),
+    "socket.sendto": (1, True),
+    "socket.sendmsg": (1, True),
+    "socket.getnameinfo": (0, True),
+    "socket.getaddrinfo": (0, False),
+    "socket.gethostbyname": (0, False),
+    "socket.gethostbyaddr": (0, False),
 }
 
 blocked: list[str] = []
@@ -36,21 +48,79 @@ def _is_local(host: str) -> bool:
 
 
 def _refuse(event: str, args: tuple[object, ...]) -> None:
-    index = _PEER.get(event)
-    if index is None:
+    found = _PEER.get(event)
+    if found is None:
         return
+    index, is_address = found
     peer = args[index]
-    # An internet address is a (host, port, ...) tuple; a Unix socket's is a path, which stays on this machine.
-    if event in {"socket.connect", "socket.sendto", "socket.sendmsg", "socket.getnameinfo"}:
+    if is_address:
+        # An internet address is a (host, port, ...) tuple; a Unix socket's is a path, which stays on this machine.
         if not isinstance(peer, tuple):
             return
         peer = peer[0]
-    host = peer.decode("ascii", "replace") if isinstance(peer, bytes) else peer
+    host = peer.decode("ascii", "replace") if isinstance(peer, bytes | bytearray) else peer
     if isinstance(host, str) and not _is_local(host):
         blocked.append(host)
         msg = f"a test tried to reach {host}"
         raise NetworkBlockedError(msg)
 
 
+class _RefusingProxy(socketserver.StreamRequestHandler):
+    @override
+    def handle(self) -> None:
+        words = self.rfile.readline().decode("latin-1").split()
+        if len(words) < 2:
+            return
+        # `CONNECT host:port` names a bare authority; every other method sends the whole URL.
+        host = urlsplit(f"//{words[1]}" if words[0] == "CONNECT" else words[1]).hostname
+        if host and not _is_local(host):
+            blocked.append(host)
+        # Read the headers first: closing with them unread would reset the connection before the reply arrives.
+        while self.rfile.readline().strip():
+            pass
+        self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+
 def install() -> None:
+    """Call before anything builds a URL opener, which keeps the proxies it saw."""
     sys.addaudithook(_refuse)
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _RefusingProxy)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            del os.environ[name]
+    proxy = f"http://127.0.0.1:{server.server_address[1]}"
+    os.environ.update(http_proxy=proxy, https_proxy=proxy, all_proxy=proxy, no_proxy="localhost,127.0.0.1,::1")
+
+
+def _complaint() -> str:
+    hosts = ", ".join(sorted(set(blocked)))
+    blocked.clear()
+    return f"the test tried to reach {hosts}" if hosts else ""
+
+
+@pytest.fixture(autouse=True)
+def offline() -> Iterator[None]:
+    yield
+    if complaint := _complaint():
+        pytest.fail(complaint)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def offline_to_the_end() -> Iterator[None]:
+    """Catch what a wider fixture's teardown tried, after the last test's own check."""
+    yield
+    if complaint := _complaint():
+        pytest.fail(complaint)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(
+    collector: pytest.Collector,
+) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
+    report = yield
+    if complaint := _complaint():
+        report.outcome = "failed"
+        report.longrepr = f"while importing {collector.nodeid}, {complaint}"
+    return report
