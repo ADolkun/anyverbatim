@@ -153,9 +153,6 @@ def test_no_session_keeps_the_control() -> None:
     assert result.engine == {"zh": "w-prod", "en": "w-prod"}
 
 
-# --- report end to end, scanned for transcript text ---
-
-
 def test_the_report_and_results_hold_no_transcript_text_or_ids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout, manifest = make_eval(tmp_path / "eval", monkeypatch)
     write_pair(layout)

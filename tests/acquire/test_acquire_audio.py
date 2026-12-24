@@ -29,9 +29,6 @@ def stage(tmp_path: Path) -> Path:
     return stage_dir
 
 
-# --- validation ---
-
-
 def test_validate_accepts_a_complete_file(tmp_path: Path, fake_proc: FakeProc) -> None:
     media = tmp_path / "audio.webm"
     media.write_bytes(b"x")
@@ -91,9 +88,6 @@ def test_a_missing_ffprobe_is_a_dependency_error_not_a_pass(tmp_path: Path, monk
         audio.validate_audio(media, expected_duration=None)
 
 
-# --- find ---
-
-
 def test_find_audio_prefers_the_largest_native_file(tmp_path: Path) -> None:
     (tmp_path / "audio.m4a").write_bytes(b"x" * 10)
     (tmp_path / "audio.webm").write_bytes(b"x" * 50)
@@ -105,9 +99,6 @@ def test_find_audio_prefers_the_largest_native_file(tmp_path: Path) -> None:
 def test_find_audio_is_none_when_only_wav_exists(tmp_path: Path) -> None:
     (tmp_path / "audio.wav").write_bytes(b"x")
     assert audio.find_audio(tmp_path) is None
-
-
-# --- fetch ---
 
 
 def test_fetch_audio_loads_the_saved_info_and_keeps_the_native_container(
@@ -214,9 +205,6 @@ def test_other_download_failures_propagate_even_with_stale_info(fakes: Fakes, tm
     with pytest.raises(YtDlpError):
         audio.fetch_audio(runner, VIDEO_ID, stage_dir, tmp_path / "out", expected_duration=None)
     assert len(runner.calls) == 1
-
-
-# --- wav ---
 
 
 def converting_ffmpeg(fake_proc: FakeProc, *, returncode: int = 0) -> None:

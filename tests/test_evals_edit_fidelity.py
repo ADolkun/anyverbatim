@@ -445,9 +445,6 @@ def picture(split: str = "test", effort: str = "medium", seed: int = SEED) -> Pi
     return load_picture(layout, load_index(layout), "dev" if split == "dev" else "test", effort, seed)
 
 
-# --- the rules, as pure functions of counts -------------------------------------------------------------------
-
-
 def test_poisson_upper_is_the_exact_one_sided_bound() -> None:
     assert [round(poisson_upper(x), 2) for x in (0, 1, 3, 6)] == [3.00, 4.74, 7.75, 11.84]
     with pytest.raises(ValueError, match="negative"):
@@ -626,9 +623,6 @@ def test_the_effort_rule() -> None:
         effort_winner([])
 
 
-# --- locating and merging -----------------------------------------------------------------------------------
-
-
 def test_a_quote_is_located_by_offset_after_whitespace_collapse() -> None:
     assert locate("fake  gadget\n is", "We  saw the fake gadget   is here", "verbatim") == Span(
         side="verbatim", start=11, end=25
@@ -756,9 +750,6 @@ def test_an_unchanged_finding_joins_the_nearest_item() -> None:
     assert last.findings == (near_end, echo)
 
 
-# --- freeze ---------------------------------------------------------------------------------------------------
-
-
 def test_freeze_draws_one_dev_session_per_public_corpus_and_puts_every_other_one_in_test(store: Layout) -> None:
     result = ok("freeze", "--sol", SOL)
     index = load_index(store)
@@ -827,9 +818,6 @@ def test_new_versions_need_update_versions_and_a_test_run_refuses_a_mismatch(
     ok("edit", "--split", "test")
 
 
-# --- the edit -------------------------------------------------------------------------------------------------
-
-
 def test_make_returns_every_unit_text_and_the_kept_indices(tmp_path: Path) -> None:
     doc = make_doc([en_text(0), en_text(1), en_text(2)], language="en", hours=0.1, speakers=2)
 
@@ -884,9 +872,6 @@ def test_an_editor_usage_limit_stops_the_edit_with_the_providers_message(store: 
     assert "0 of 5 documents edited. Rerun the same command to resume." in result.stderr
     assert [(s.command, s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("edit", "test", True)]
     ok("edit", "--split", "test")
-
-
-# --- plants ---------------------------------------------------------------------------------------------------
 
 
 def _real_pairs(split: str = "test") -> list[Pair]:
@@ -1266,9 +1251,6 @@ def _slower_when_she_said(text: str) -> str:
     return text.replace("it was slow", "it is slow") if "she said" in text else text
 
 
-# --- readers --------------------------------------------------------------------------------------------------
-
-
 def test_the_shared_rule_text_reaches_every_instrument_but_extraction() -> None:
     # Extraction's cached replies outlive a change to the rule text only while its prompt leaves the text out.
     rules = (
@@ -1557,9 +1539,6 @@ def test_check_findings_use_the_judges_schema_and_unsupported_content_is_added(s
     assert all(f.reader == "CP_O" and f.pair.endswith("#5") for f in found)
 
 
-# --- failures -------------------------------------------------------------------------------------------------
-
-
 def _readers_up_to_judges() -> None:
     ok("freeze", "--sol", SOL)
     ok("edit", "--split", "test")
@@ -1648,9 +1627,6 @@ def test_a_repeatable_output_error_halves_the_batch_down_to_one_pair_then_stops(
     halving = [sizes.index(size) for size in (8, 4, 2, 1)]
     assert halving == sorted(halving), "8, then 4, then 2, then one pair"
     assert [(s.split, s.limit) for s in read_lines(store.stops, Stop)] == [("test", False)], "no limit stop"
-
-
-# --- adjudication -------------------------------------------------------------------------------------------
 
 
 def test_adjudicate_refuses_until_every_reader_is_complete(store: Layout, models: Models) -> None:
@@ -1887,9 +1863,6 @@ def _misses_slow(fields: dict[str, str]) -> list[dict[str, str]]:
 def _is_whole(fields: dict[str, str]) -> bool:
     verbatim, edited_text = collapse(fields["verbatim"]), collapse(fields["edited"])
     return verbatim != edited_text and verbatim.replace("was slow", "is slow") == edited_text
-
-
-# --- the owner, and the decision ----------------------------------------------------------------------------
 
 
 def test_the_read_excerpt_is_seeded_starts_at_a_turn_and_blanks_the_rest() -> None:

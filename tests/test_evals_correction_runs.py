@@ -119,9 +119,6 @@ def based(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Layout, Mani
     return layout, manifest
 
 
-# --- base ---
-
-
 def test_base_writes_punctuated_stretches_and_a_rerun_makes_no_calls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -170,9 +167,6 @@ def test_base_needs_a_complete_hypothesis(tmp_path: Path, monkeypatch: pytest.Mo
     write_rows(layout, HYPOTHESIS, whole_file_rows(HYPOTHESIS, ZH, ZH_TEXTS))
     with pytest.raises(ConfigError, match=r"run_asr asr --hyp w-prod"):
         build_base(layout, manifest, HYPOTHESIS, [EN], FakeLLM())
-
-
-# --- correct ---
 
 
 def test_correct_writes_the_whole_result_and_a_resume_makes_no_calls(
@@ -407,9 +401,6 @@ def test_entity_flags_are_stored_with_the_candidate_file(tmp_path: Path, monkeyp
     assert flags
     assert all(isinstance(f, Flag) and f.kind == "entity_corrected" for f in flags)
     assert CandidateFile.model_validate_json(correction.candidate_path(layout, SONNET, ZH).read_text()) == done
-
-
-# --- local server ---
 
 
 class FakeServer:
@@ -650,9 +641,6 @@ def test_the_worker_lock_is_not_shared_with_a_second_holder(rig: Rig) -> None:
         pass
 
 
-# --- cleanup ---
-
-
 def recorder() -> tuple[list[str], Callable[[Path, str], int]]:
     deleted: list[str] = []
 
@@ -692,9 +680,6 @@ def test_cleanup_never_touches_the_default_cache_or_a_claude_candidate(
     with pytest.raises(ConfigError, match="no local weights"):
         cleanup_candidate(layout, manifest, SONNET, tmp_path / "cache", delete=delete)
     assert deleted == []
-
-
-# --- commands ---
 
 
 def test_the_commands_run_base_correct_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

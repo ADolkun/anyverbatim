@@ -45,9 +45,6 @@ def track(kind: CaptionKind, texts: list[str], *, step: float = 10.0) -> Caption
     return CaptionTrack("en", kind, "json3", segments)
 
 
-# --- json3 ---
-
-
 def test_auto_json3_builds_monotonic_word_timings() -> None:
     segments = captions.parse_json3(fixture_text("auto_en_orig.json3"), kind=AUTO)
 
@@ -99,8 +96,6 @@ def test_invalid_json3_raises(content: str) -> None:
     with pytest.raises(ValueError, match=r"json3|events"):
         captions.parse_json3(content, kind=MANUAL)
 
-
-# --- vtt ---
 
 ROLLING_VTT = (
     "WEBVTT\nKind: captions\nLanguage: en\n\n"
@@ -154,9 +149,6 @@ def test_manual_vtt_matches_the_json3_track() -> None:
     assert [s.start for s in from_vtt][:5] == pytest.approx([s.start for s in from_json][:5])
 
 
-# --- quality ---
-
-
 def test_dense_auto_track_is_ok() -> None:
     quality = captions.caption_quality(track(AUTO, ["a reasonably long caption line"] * 30), video_duration=300.0)
     assert quality.ok
@@ -188,9 +180,6 @@ def test_unknown_duration_applies_no_coverage_gate() -> None:
     assert quality.ok
 
 
-# --- language selection ---
-
-
 def test_selection_takes_the_best_manual_variant_per_language_plus_original_auto() -> None:
     meta = make_meta(subtitle_langs=("en-GB", "zh-CN", "zh-TW", "ko"), auto="en-orig")
     assert captions.select_caption_langs(meta) == ("en-GB", "zh-CN", "en-orig")
@@ -200,9 +189,6 @@ def test_selection_skips_an_auto_track_in_an_unwanted_language() -> None:
     meta = make_meta(auto="ko-orig")
     assert captions.select_caption_langs(meta) == ()
     assert captions.select_caption_langs(meta, ("ko",)) == ("ko-orig",)
-
-
-# --- fetch ---
 
 
 def test_fetch_downloads_one_call_and_parses_both_tracks(fakes: Fakes, tmp_path: Path) -> None:
