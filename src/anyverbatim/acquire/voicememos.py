@@ -131,7 +131,7 @@ def _read_rows(folder: Path) -> tuple[list[dict[str, object]], frozenset[str]]:
                 return _query(copy)
             except sqlite3.Error as exc:
                 # A copy taken mid-checkpoint can be torn; the second copy is almost always whole.
-                if attempt == 2:  # noqa: PLR2004
+                if attempt == 2:
                     raise ConfigError(f"cannot read the Voice Memos database: {exc}") from exc
     raise AssertionError("unreachable")
 
@@ -167,9 +167,8 @@ def _query(database: Path) -> tuple[list[dict[str, object]], frozenset[str]]:
             )
         columns = [column for column in (*_REQUIRED, *_OPTIONAL) if column in present]
         rows: list[dict[str, object]] = [
-            # The table and every column are constants of this module; SQL cannot bind identifiers.
             dict(row)
-            for row in connection.execute(f"SELECT {', '.join(columns)} FROM {TABLE}")  # noqa: S608
+            for row in connection.execute(f"SELECT {', '.join(columns)} FROM {TABLE}")  # noqa: S608 -- module constants; SQL cannot bind identifiers
         ]
         return rows, frozenset(columns)
 

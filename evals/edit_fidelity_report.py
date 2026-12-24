@@ -757,7 +757,7 @@ def _num(value: float) -> str:
 
 
 def _quantiles(values: Sequence[float]) -> str:
-    if len(values) < 2:  # noqa: PLR2004 - quantiles need two values
+    if len(values) < 2:
         return "n/a" if not values else f"{values[0]:.2f}"
     deciles = statistics.quantiles(values, n=10, method="inclusive")
     return f"p10 {deciles[0]:.2f}, median {statistics.median(values):.2f}, p90 {deciles[-1]:.2f}"

@@ -106,9 +106,8 @@ def run_snapshot(browser: str, profile: str | None, out: Path, extract: Extracto
 
 
 def _ytdlp_extract(browser: str, profile: str, logger: CaptureLogger) -> Iterable[http.cookiejar.Cookie]:
-    # Imported only when a snapshot runs, since importing yt_dlp loads its whole extractor tree; it ships no stubs.
-    # pyrefly: ignore[untyped-import]
-    from yt_dlp.cookies import extract_cookies_from_browser  # noqa: PLC0415
+    # pyrefly: ignore[untyped-import] -- yt_dlp ships no stubs
+    from yt_dlp.cookies import extract_cookies_from_browser  # noqa: PLC0415 -- loads every extractor, only snapshots pay
 
     jar: Iterable[http.cookiejar.Cookie] = extract_cookies_from_browser(browser, profile, logger=logger)
     return jar

@@ -93,7 +93,7 @@ class ChatGPTClient:
         started = self._clock()
         try:
             response = self._open(_http_request(body, token), started + self._timeout_s, reauthorize=True)
-        except _Unauthorized as unauthorized:
+        except _UnauthorizedError as unauthorized:
             # A 401 arrives before any generation, so signing in again and resending bills nothing twice.
             token = self._sign_in_again(unauthorized.error, seen)
             started = self._clock()
@@ -161,7 +161,7 @@ class ChatGPTClient:
             # Decided by the wiring, not by `_reauth`, which is unset while another thread signs in; waiting for that
             # sign-in is `_sign_in_again`'s job.
             if exc.code == _UNAUTHORIZED and reauthorize and self._can_reauth:
-                raise _Unauthorized(error) from None
+                raise _UnauthorizedError(error) from None
             raise error from None
         except TimeoutError:
             raise self._timeout() from None
@@ -331,7 +331,7 @@ def _list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-class _Unauthorized(Exception):  # noqa: N818
+class _UnauthorizedError(Exception):
     """A 401 the client may answer with one new sign-in; `error` is what to raise when it cannot."""
 
     def __init__(self, error: LLMUnavailableError) -> None:

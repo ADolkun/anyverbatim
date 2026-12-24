@@ -116,9 +116,6 @@ def by_id(spans: Sequence[Span]) -> dict[str, Span]:
     return {s.id: s for s in spans}
 
 
-# --- edit disputes ---
-
-
 def test_unchanged_stretches_give_no_disputes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout, manifest = world(tmp_path / "eval", monkeypatch)
     for file in (ZH, EN):
@@ -208,9 +205,6 @@ def test_word_times_come_from_the_input_hypothesis(tmp_path: Path, monkeypatch: 
     assert (span.reading("c-sonnet").start, span.reading("c-sonnet").end) == pytest.approx((8 / 3, 10 / 3), abs=1e-3)
 
 
-# --- the timing donor ---
-
-
 def untimed_world(root: Path, monkeypatch: pytest.MonkeyPatch, *, donor: bool) -> tuple[Layout, Manifest]:
     layout, manifest = make_eval(root, monkeypatch)
     write_rows(
@@ -281,9 +275,6 @@ def test_a_file_without_edits_needs_no_donor(tmp_path: Path, monkeypatch: pytest
     assert edit_spans(layout, manifest, [SONNET]) == []
 
 
-# --- judge items ---
-
-
 def test_the_judge_never_sees_a_candidate_a_base_or_a_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout, manifest = with_runs(tmp_path, monkeypatch)
     spans = edit_spans(layout, manifest, [SONNET, HAIKU])
@@ -297,9 +288,6 @@ def test_the_judge_never_sees_a_candidate_a_base_or_a_model(tmp_path: Path, monk
     assert options[shared.id] == {"适应率", "市盈率", "适应力"}
     assert options[f"{EN}#2#0"] == {"cat", "cap"}
     assert all(len(item.options) == len(set(item.options)) for item in items)
-
-
-# --- rejected proposals ---
 
 
 def rejected(segment: int, before: str, proposed: str, reason: GuardName | Literal["index"]) -> Rejection:
@@ -366,9 +354,6 @@ def test_no_rejections_gives_an_empty_sample(tmp_path: Path, monkeypatch: pytest
     assert rejection_spans(layout, manifest, [SONNET, HAIKU]) == []
 
 
-# --- the session ---
-
-
 def test_the_session_holds_only_the_picked_candidates_audible_edits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -425,9 +410,6 @@ def test_a_candidate_with_no_audible_edit_has_no_session(tmp_path: Path, monkeyp
         write_run(layout, HAIKU, file, HAIKU_EDITS.get(file, {}))
     with pytest.raises(ConfigError, match="no audible disputes between base and c-sonnet"):
         session_for(layout, manifest, [SONNET, HAIKU], SONNET)
-
-
-# --- the commands ---
 
 
 def test_complete_candidates_lists_only_finished_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

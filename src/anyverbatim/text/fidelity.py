@@ -117,11 +117,11 @@ ENGLISH_NEGATIVE_WORDS = ("nobody", "nothing", "none", "nowhere", "no one")
 
 ENGLISH_FILLER_PHRASES = ("you know", "i mean", "you see", "kind of", "sort of", "kinda", "sorta")
 ENGLISH_FILLER_WORDS = frozenset(
-    "um uh er hmm like basically actually really just well okay ok so right yeah yes oh literally honestly anyway "  # noqa: SIM905 - running text is easier to read and edit than a list
+    "um uh er hmm like basically actually really just well okay ok so right yeah yes oh literally honestly anyway "
     "anyways totally".split()
 )
 ENGLISH_FUNCTION_WORDS = frozenset(
-    "a an the and but or nor if then than that which who whom whose this these those there here it its i me my we "  # noqa: SIM905 - running text is easier to read and edit than a list
+    "a an the and but or nor if then than that which who whom whose this these those there here it its i me my we "
     "us our you your he him his she her they them their be am is are was were been being do does did have has had "
     "will would shall should can could may must to of in on at by for with from into as out off over about also too "
     "very going get got".split()

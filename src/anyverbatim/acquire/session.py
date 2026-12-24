@@ -712,7 +712,7 @@ def _load_prior(vdir: Path, *, need_fresh: bool, creator_note: bool) -> tuple[Vi
 
 
 def sleep_args(video_count: int) -> tuple[str, ...]:
-    return SLEEP_PRESET if video_count >= 2 else SINGLE_VIDEO_SLEEP_ARGS  # noqa: PLR2004
+    return SLEEP_PRESET if video_count >= 2 else SINGLE_VIDEO_SLEEP_ARGS
 
 
 def default_runner(sleep: Sequence[str]) -> YtDlpRunner:

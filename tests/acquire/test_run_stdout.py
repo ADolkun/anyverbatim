@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 
 # Autouse: every run here, YouTube or local, is undiarized, and none can start the real diarization worker.
-from acquire_fixture import SessionKit, undiarized_youtube  # noqa: F401
+from acquire_fixture import SessionKit, undiarized_youtube  # noqa: F401 -- autouse fixture, on by being imported
 from click.testing import CliRunner
 from click.testing import Result as CliResult
-from test_pipeline_edit import EditLLM, scripted_cli  # noqa: F401
-from test_pipeline_files import (  # noqa: F401
+from test_pipeline_edit import EditLLM, scripted_cli  # noqa: F401 -- pytest finds fixtures by imported name
+from test_pipeline_files import (  # noqa: F401 -- pytest finds fixtures by imported name
     Media,
     Worker,
     cli,

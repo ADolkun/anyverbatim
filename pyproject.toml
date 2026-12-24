@@ -90,6 +90,9 @@ select = ["ALL"]
 ignore = [
     # The formatter owns trailing commas.
     "COM812",
+    # A named constant for `len(x) == 3`, or a word list written out as a literal, reads worse than what it replaces.
+    "PLR2004",
+    "SIM905",
     # The MIT licence lives in LICENSE, not in per-file headers.
     "CPY001",
     # Docstrings only where they add what the signature can't; a required docstring just restates it.
@@ -139,7 +142,7 @@ max-statements = 80
 [tool.ruff.lint.per-file-ignores]
 # pytest asserts; fake secrets, temp paths and seeded randomness in fixtures; stand-ins keep the parameter names of what
 # they replace; tests call private helpers and take parametrized booleans; tests are not a package.
-"tests/**" = ["ARG", "D", "FBT", "INP001", "PLR2004", "S101", "S105", "S108", "S311", "S607", "SLF001"]
+"tests/**" = ["ARG", "D", "FBT", "INP001", "S101", "S105", "S108", "S311", "S607", "SLF001"]
 # Eval sampling is seeded for reproducibility, not security.
 "evals/**" = ["S311"]
 # These import fixtures from sibling modules, so each test argument that names one looks like a redefinition.

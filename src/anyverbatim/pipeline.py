@@ -447,7 +447,7 @@ def _failure(result: VideoResult) -> Exception:
     return result.error if result.error is not None else _error_for(result.outcome)
 
 
-def process_many(  # noqa: PLR0913
+def process_many(  # noqa: PLR0913 -- one keyword per batch option and test seam
     targets: Sequence[str],
     options: config.Options | None = None,
     *,
@@ -1088,7 +1088,7 @@ class _Opinion(BaseModel):
     opinion: numeric.SecondOpinion | None
 
 
-class _Unavailable(Exception):  # noqa: N818
+class _UnavailableError(Exception):
     """The source could not give the audio a stage still needs; `outcome` is the adapter's record of why."""
 
     def __init__(self, outcome: VideoOutcome) -> None:
@@ -1337,7 +1337,7 @@ class _YouTubeRun:
         transcription = _Transcription(prepared, settings, self.trace)
         try:
             document = transcription.run()
-        except _Unavailable as exc:
+        except _UnavailableError as exc:
             return VideoResult(exc.outcome)
         return VideoResult(
             self._latest()[0],
@@ -1365,7 +1365,7 @@ class _YouTubeRun:
             return
         outcome = self._fetch(audio=True)
         if not self._accept(outcome):
-            raise _Unavailable(outcome)
+            raise _UnavailableError(outcome)
 
     def _fetch(self, *, audio: bool) -> VideoOutcome:
         self.trace.emit("fetch")

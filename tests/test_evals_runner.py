@@ -167,9 +167,6 @@ def test_vad_writes_a_plan_from_the_speech_regions(tmp_path: Path, monkeypatch: 
     assert all(a[1] == b[0] for a, b in zip(plan.windows, plan.windows[1:], strict=False))
 
 
-# --- disk gate ---
-
-
 def snapshot(cache: Path, repo: str, revision: str) -> None:
     path = disk.repo_dir(cache, repo) / "snapshots" / revision
     path.mkdir(parents=True)
@@ -205,9 +202,6 @@ def test_asr_stops_at_the_disk_gate_before_starting_a_worker(tmp_path: Path, mon
 
     with pytest.raises(ConfigError, match="headroom"):
         run_asr.run_hypothesis(layout, manifest, "f-aed", [], tmp_path / "cache", worker=worker, free=lambda _: GB)
-
-
-# --- cleanup ---
 
 
 def complete(layout: Layout, hypothesis: str, files: tuple[str, ...] = (ZH, EN)) -> None:
@@ -292,9 +286,6 @@ def test_delete_repo_also_frees_shared_blobs(tmp_path: Path) -> None:
     assert not repo.exists()
     assert keep.exists()
     assert disk.delete_repo(cache, "example/missing") == 0
-
-
-# --- captions ---
 
 
 def test_captions_build_the_pseudo_hypothesis_and_the_reference(

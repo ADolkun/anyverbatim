@@ -13,7 +13,7 @@ from types import ModuleType
 import pytest
 
 # Autouse: every YouTube run here is undiarized, and none can start the real diarization worker.
-from acquire_fixture import FakeYtDlp, SessionKit, llm_ready, undiarized_youtube  # noqa: F401
+from acquire_fixture import FakeYtDlp, SessionKit, llm_ready, undiarized_youtube  # noqa: F401 -- autouse fixture, on by being imported
 from chatgpt_fakes import store_account
 from click.testing import CliRunner
 from click.testing import Result as CliResult

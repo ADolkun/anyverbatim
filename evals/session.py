@@ -226,7 +226,7 @@ def session_from_spans(
     shown: list[ShownSpan] = []
     entries: list[KeyEntry] = []
     for number, span in enumerate(picked, start=1):
-        side: Side = 1 if rng.random() < 0.5 else 2  # noqa: PLR2004 - a fair coin
+        side: Side = 1 if rng.random() < 0.5 else 2
         control_text, challenger_text = span.reading(control).text, span.reading(challenger).text
         options = (challenger_text, control_text) if side == 1 else (control_text, challenger_text)
         start, end = clip_window((span.reading(control), span.reading(challenger)), span, durations[span.file])
