@@ -559,15 +559,24 @@ def test_text_without_a_matching_word_is_not_timed() -> None:
     assert timing(tokens) == [("今", True), ("天", True), ("看", True), ("XLP", False)]
 
 
-def test_alignment_of_a_long_text_stays_fast() -> None:
-    text = " ".join(f"word{i % 97} and number {i}." for i in range(1000))
-    parts = [f" {piece}" for piece in text.split()]
-    words = pieces_of(parts, step=0.1)
-    started = time.perf_counter()
+def _cpu_seconds_to_align(count: int) -> float:
+    # Distinct words: repeated ones already make the diff of whole runs grow faster than the text.
+    text = " ".join(f"word{i} x{i}y number{i}." for i in range(count))
+    words = pieces_of([f" {piece}" for piece in text.split()], step=0.1)
+    started = time.process_time()
     tokens, complete = seg.aligned_tokens(text, words, 0.0, 1e6, language="en")
+    spent = time.process_time() - started
     assert complete
     assert all(token.timed for token in tokens)
-    assert time.perf_counter() - started < 2.0
+    return spent
+
+
+def test_alignment_of_a_long_text_stays_fast() -> None:
+    # Four times the words cost about four times as much, and about sixteen if the diff turns quadratic. The ratio of
+    # CPU times, best of five taken turn about, moves far less with load or a slower machine than the limit allows.
+    rounds = [(_cpu_seconds_to_align(250), _cpu_seconds_to_align(1000)) for _ in range(5)]
+    small, large = (min(times) for times in zip(*rounds, strict=True))
+    assert large < 10 * small
 
 
 def test_joined_pieces_never_end_before_they_start() -> None:

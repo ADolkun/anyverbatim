@@ -7,7 +7,7 @@ swallowed refusal still fails the test.
 Not covered: a child or C library that drops or ignores the proxy variables, a thread still running after the last test,
 and the lookup Python makes for a host name passed straight to socket.connect or sendto, which happens before the hook
 is called. urllib sends an http://[::1] URL to the proxy, which refuses it: serve on 127.0.0.1. (`[::1]` in no_proxy
-would make httpx fail.)
+would break the Anthropic SDK's client.)
 """
 
 import ipaddress
