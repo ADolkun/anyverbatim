@@ -1,6 +1,6 @@
 """Types shared by the diarization worker, its parent and the attribution step.
 
-Nothing here imports numpy or MLX: the parent reads the stored float16 probabilities with `struct`.
+Nothing here imports numpy: the parent reads the stored float16 probabilities with `struct`.
 """
 
 import re

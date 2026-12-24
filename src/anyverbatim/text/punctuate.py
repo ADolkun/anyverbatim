@@ -274,7 +274,7 @@ def _reduce(text: str) -> _Reduced:
             cased.append(c if len(lowered) == 1 else lowered)
             positions.extend([position] * len(lowered))
             if len(lowered) > 1:
-                cased.extend(lowered[1:])
+                cased.extend(list(lowered[1:]))
     return _Reduced("".join(kept), "".join(cased), text, tuple(positions))
 
 

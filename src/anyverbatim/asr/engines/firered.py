@@ -60,7 +60,7 @@ class FireRedEngine(Engine):
         except ImportError as exc:
             raise DependencyError("install anyverbatim[asr]") from exc
         try:
-            self._model = cast(_Model, stt.load(spec.repo, revision=spec.revision))
+            self._model = cast("_Model", stt.load(spec.repo, revision=spec.revision))
         except Exception as exc:
             cache = os.environ.get("HF_HUB_CACHE", "the default Hugging Face cache")
             raise EngineError(

@@ -144,7 +144,7 @@ def der(
     truth, guess = _annotation(reference), _annotation(hypothesis)
     uem = Timeline([truth.get_timeline().extent() | guess.get_timeline().extent()])
     metric = _der_metric(collar=2 * collar_s, skip_overlap=skip_overlap)
-    detail = cast(Mapping[str, float], metric(truth, guess, uem=uem, detailed=True))
+    detail = cast("Mapping[str, float]", metric(truth, guess, uem=uem, detailed=True))
     return DerScore(
         total=detail["total"],
         missed=detail["missed detection"],
@@ -276,9 +276,9 @@ def wder(reference: Sequence[Turn], words: Sequence[Word], assigned: Sequence[st
         segment = Segment(word.start, word.start + max(word.end - word.start, _MIN_SPAN_S))
         truth[segment, index] = speaker
         guess[segment, index] = label
-    mapping = cast(Mapping[str, str], cast(Any, _der_metric()).optimal_mapping(truth, guess))
+    mapping = cast("Mapping[str, str]", cast("Any", _der_metric()).optimal_mapping(truth, guess))
     errors = sum(
-        assigned[index] is None or mapping.get(cast(str, assigned[index])) != speaker
+        assigned[index] is None or mapping.get(cast("str", assigned[index])) != speaker
         for index, speaker in eligible.items()
     )
     return WderScore(errors, len(eligible), len(words))
@@ -307,9 +307,9 @@ def align_labels(candidates: Mapping[str, Sequence[Turn]]) -> dict[str, list[Tur
     names = list(candidates)
     base = _annotation(candidates[names[0]])
     mapped: dict[str, list[Turn]] = {names[0]: list(candidates[names[0]])}
-    metric = cast(Any, _der_metric())
+    metric = cast("Any", _der_metric())
     for name in names[1:]:
-        mapping = cast(Mapping[str, str], metric.optimal_mapping(base, _annotation(candidates[name])))
+        mapping = cast("Mapping[str, str]", metric.optimal_mapping(base, _annotation(candidates[name])))
         mapped[name] = [Turn(t.start, t.end, mapping.get(t.speaker, f"{name}:{t.speaker}")) for t in candidates[name]]
     return mapped
 

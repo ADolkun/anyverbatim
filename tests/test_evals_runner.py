@@ -110,7 +110,9 @@ def test_asr_cli_with_a_fake_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     def worker(request: WorkerRequest) -> WorkerResult:
         seen.append(request)
         hypothesis = request.engine.spec.id
-        write_rows(layout, hypothesis, [r for job in request.files for r in chunk_rows(hypothesis, job.id, "abcd")])
+        write_rows(
+            layout, hypothesis, [r for job in request.files for r in chunk_rows(hypothesis, job.id, list("abcd"))]
+        )
         metrics = RunMetrics(
             hypothesis=hypothesis, files=len(request.files), chunks_decoded=8, chunks_skipped=0, load_s=1.0,
             decode_s=4.0, audio_s=30.0, peak_memory_bytes=GB, max_rss_bytes=GB,
@@ -209,7 +211,7 @@ def test_asr_stops_at_the_disk_gate_before_starting_a_worker(tmp_path: Path, mon
 
 
 def complete(layout: Layout, hypothesis: str, files: tuple[str, ...] = (ZH, EN)) -> None:
-    rows = [r for f in files for r in chunk_rows(hypothesis, f, "abcd")]
+    rows = [r for f in files for r in chunk_rows(hypothesis, f, list("abcd"))]
     if registry.get(hypothesis).spec.max_chunk_s is None:
         rows = [r for r in rows if r.chunk == 0]
     write_rows(layout, hypothesis, rows)

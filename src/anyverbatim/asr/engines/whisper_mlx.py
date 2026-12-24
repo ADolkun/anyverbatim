@@ -38,7 +38,7 @@ from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict, cast, override
+from typing import TYPE_CHECKING, Any, Literal, Protocol, Required, TypedDict, cast, override
 
 from pydantic import JsonValue
 
@@ -72,7 +72,7 @@ class _MlxCore(Protocol):
 
 
 class _WhisperWord(TypedDict, total=False):
-    word: str
+    word: Required[str]
     start: float | None
     end: float | None
     probability: float
@@ -138,7 +138,7 @@ def snapshot_path(spec: EngineSpec) -> Path:
     existing 2.9 GB snapshot is reused instead of downloaded again.
     """
     constants = importlib.import_module("huggingface_hub.constants")
-    cache = Path(cast(str, constants.default_cache_path))
+    cache = Path(cast("str", constants.default_cache_path))
     path = cache / f"models--{spec.repo.replace('/', '--')}" / "snapshots" / spec.revision
     if not (path / "config.json").is_file() or not any((path / name).is_file() for name in _WEIGHT_FILES):
         raise DependencyError(
@@ -165,7 +165,7 @@ class WhisperEngine(Engine):
         try:
             whisper = importlib.import_module("mlx_whisper")
             mx = importlib.import_module("mlx.core")
-            holder = cast(_ModelHolder, importlib.import_module("mlx_whisper.transcribe").ModelHolder)
+            holder = cast("_ModelHolder", importlib.import_module("mlx_whisper.transcribe").ModelHolder)
             audio = importlib.import_module("mlx_whisper.audio")
         except ImportError as exc:
             raise DependencyError("install anyverbatim[whisper]") from exc
@@ -173,9 +173,9 @@ class WhisperEngine(Engine):
         # decode and times it as load, and language detection shares the one copy.
         self._model = holder.get_model(str(path), mx.float16)
         self._model_path = str(path)
-        self._whisper = cast(_WhisperModule, whisper)
-        self._mx = cast(_MlxCore, mx)
-        self._audio = cast(_AudioModule, audio)
+        self._whisper = cast("_WhisperModule", whisper)
+        self._mx = cast("_MlxCore", mx)
+        self._audio = cast("_AudioModule", audio)
         self._float16 = mx.float16
 
     def detect_language(self, audio: NDArray[np.float32]) -> dict[str, float]:
@@ -208,7 +208,7 @@ class WhisperEngine(Engine):
     def _raw(self, audio: NDArray[np.float32], result: Mapping[str, Any], flags: tuple[ChunkFlag, ...]) -> RawChunk:
         if self._audio is None:
             raise RuntimeError("load() must be called before transcribe()")
-        segments = cast(Sequence[_WhisperSegment], result.get("segments") or ())
+        segments = cast("Sequence[_WhisperSegment]", result.get("segments") or ())
         text = str(result.get("text", "")).strip()
         decoded = _words(segments)
         words, windows = _merge_seam_echoes(
@@ -257,7 +257,7 @@ def echoes_prompt(result: Mapping[str, Any]) -> bool:
     Only window 0 sees the prompt, so a speaker saying the sentence later is not an echo. A result whose segments
     carry no `seek` is checked whole.
     """
-    segments = cast(Sequence[_WhisperSegment], result.get("segments") or ())
+    segments = cast("Sequence[_WhisperSegment]", result.get("segments") or ())
     if any("seek" in segment for segment in segments):
         text = "".join(segment.get("text", "") for segment in segments if segment.get("seek") == 0)
     else:
@@ -280,8 +280,8 @@ def _normalize_language(code: str | None) -> str | None:
     if not primary:
         return None
     tokenizer = importlib.import_module("mlx_whisper.tokenizer")
-    known = set(cast(Mapping[str, str], tokenizer.LANGUAGES)) | set(
-        cast(Mapping[str, str], tokenizer.TO_LANGUAGE_CODE).values()
+    known = set(cast("Mapping[str, str]", tokenizer.LANGUAGES)) | set(
+        cast("Mapping[str, str]", tokenizer.TO_LANGUAGE_CODE).values()
     )
     if primary not in known:
         log.warning("unknown language %r; letting Whisper auto-detect", code)
@@ -306,16 +306,19 @@ def _windows(
     A window ends where the next one starts, but never after its 30 s or the audio: mlx-whisper leaves no segment
     for a window it judged silent, which must not stretch the window before it.
     """
-    if not segments or not all("seek" in segment for segment in segments):
+    if not segments:
         return ()
     seeks: list[int] = []
     counts: list[int] = []
     for segment in segments:
+        seek = segment.get("seek")
+        if seek is None:
+            return ()
         count = len(_words((segment,)))
-        if seeks and seeks[-1] == segment["seek"]:
+        if seeks and seeks[-1] == seek:
             counts[-1] += count
         else:
-            seeks.append(segment["seek"])
+            seeks.append(seek)
             counts.append(count)
     starts = [seek / frames_per_second for seek in seeks]
     return tuple(

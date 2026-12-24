@@ -12,12 +12,12 @@ from anyverbatim.asr.protocol import EngineDef, EngineSpec
 from anyverbatim.contract.models import Edit, Flag, LLMUsage, Reading, Word
 from anyverbatim.errors import LLMUnavailableError
 from anyverbatim.llm.protocol import LLMRequest, LLMResponse, Usage
+from anyverbatim.text.align import TimedText
 from anyverbatim.text.numeric import (
     Evidence,
     NumericResult,
     NumericStats,
     SecondOpinion,
-    TimedText,
     remap_flags,
     second_opinion_request,
     verify_numbers,

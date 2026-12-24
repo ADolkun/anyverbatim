@@ -108,6 +108,7 @@ from anyverbatim.text import clean, guards, numbers, numerals, numeric
 from anyverbatim.text import correct as correct_module
 from anyverbatim.text import punctuate as punctuate_module
 from anyverbatim.text import segment as seg
+from anyverbatim.text.align import TimedText
 from anyverbatim.text.correct import CorrectionContext, correct_segments
 from anyverbatim.text.punctuate import pending, punctuate
 from anyverbatim.ytdlp.runner import redact
@@ -1869,8 +1870,8 @@ def _text_key(stretches: Sequence[Stretch]) -> str:
     return store.digest(_Stretches(stretches=tuple(stretches)))
 
 
-def _timed(stretches: Sequence[Stretch]) -> list[numeric.TimedText]:
-    return [numeric.TimedText(stretch.text, stretch.start, stretch.end) for stretch in stretches]
+def _timed(stretches: Sequence[Stretch]) -> list[TimedText]:
+    return [TimedText(stretch.text, stretch.start, stretch.end) for stretch in stretches]
 
 
 def _manual_track(tracks: Sequence[CaptionTrack], language: str | None) -> tuple[CaptionTrack | None, str]:

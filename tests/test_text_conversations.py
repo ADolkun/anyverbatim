@@ -11,8 +11,9 @@ import pytest
 
 from anyverbatim.acquire.captions import CaptionKind, CaptionSegment, CaptionTrack
 from anyverbatim.llm.protocol import LLMRequest, LLMResponse, Usage
+from anyverbatim.text.align import TimedText
 from anyverbatim.text.correct import CorrectionContext, correct_segments
-from anyverbatim.text.numeric import Evidence, TimedText, verify_numbers
+from anyverbatim.text.numeric import Evidence, verify_numbers
 from anyverbatim.text.punctuate import punctuate
 
 CLIENT_ID = "fake:conversation"

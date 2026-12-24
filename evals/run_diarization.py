@@ -447,7 +447,7 @@ class ProductionBackend:
         return Run(turns, metrics.diarize_s, metrics.load_s, metrics.peak_footprint_bytes, handle)
 
     def attribute(self, words: Sequence[Word], run: Run, *, smoothing: bool) -> list[str | None]:
-        assigned = assign(list(words), cast(StoredDiarization, run.handle), smoothing=smoothing)
+        assigned = assign(list(words), cast("StoredDiarization", run.handle), smoothing=smoothing)
         return list(assigned.speakers)
 
 
@@ -526,7 +526,7 @@ class ExternalBackend:
         return Run(turns, elapsed, 0.0, peak, attributed)
 
     def attribute(self, words: Sequence[Word], run: Run, *, smoothing: bool) -> list[str | None]:  # noqa: ARG002  # Backend protocol
-        return list(attribute_by_turns(words, cast(Sequence[Turn], run.handle)))
+        return list(attribute_by_turns(words, cast("Sequence[Turn]", run.handle)))
 
 
 def make_backend(diarizer: str, external_command: str | None) -> Backend:

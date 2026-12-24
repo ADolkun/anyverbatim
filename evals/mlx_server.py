@@ -65,7 +65,7 @@ def _exit_with_parent() -> None:
 
 def _import[T](name: str, _kind: type[T]) -> T:
     try:
-        return cast(T, importlib.import_module(name))
+        return cast("T", importlib.import_module(name))
     except ModuleNotFoundError as exc:
         # Only the package itself missing means the group is not installed; a missing dependency of it is a broken
         # install, whose own message says what is wrong.

@@ -18,7 +18,7 @@ def speech_regions(audio: Audio, params: VadParams = DEFAULT_VAD_PARAMS) -> list
         vad = importlib.import_module("mlx_audio.vad")
     except ImportError as exc:
         raise DependencyError("install anyverbatim[asr]") from exc
-    model = cast(_SileroModel, vad.load(SILERO_REPO, revision=SILERO_REVISION))
+    model = cast("_SileroModel", vad.load(SILERO_REPO, revision=SILERO_REVISION))
     stamps = model.get_speech_timestamps(
         audio.slice(),
         sample_rate=SAMPLE_RATE,

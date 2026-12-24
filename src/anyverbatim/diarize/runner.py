@@ -1,7 +1,7 @@
 """Parent side of the diarization worker: same lock, memory watch and failure reporting as the ASR worker.
 
 It takes the machine-wide MLX lock the ASR worker also takes, so a diarizer never runs while an ASR engine does. Nothing
-here imports MLX or numpy.
+here imports numpy.
 
 `python -m anyverbatim.diarize.runner DIARIZER OUT_DIR WAV...` diarizes WAVs outside the pipeline, for smoke runs and
 evals; it prints the metrics and each file's speaker count as JSON.

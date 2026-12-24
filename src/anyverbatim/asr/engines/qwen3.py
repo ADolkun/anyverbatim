@@ -75,7 +75,7 @@ class Qwen3Engine(Engine):
         except ImportError as exc:
             raise DependencyError("install anyverbatim[asr]") from exc
         # The download honors HF_HUB_CACHE, which the worker exports before anything imports huggingface_hub.
-        self._model = cast(_Loader, utils).load(self._spec.repo, revision=self._spec.revision)
+        self._model = cast("_Loader", utils).load(self._spec.repo, revision=self._spec.revision)
 
     @override
     def transcribe(self, audio: NDArray[np.float32], *, language: str | None, context: AsrContext | None) -> RawChunk:

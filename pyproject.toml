@@ -107,8 +107,14 @@ ignore = [
     # Every subprocess call passes an argv list; shell=True stays banned by S602 and S604.
     "S603",
     # Python 3.14 evaluates annotations lazily, and pydantic and click read them at runtime, so imports stay real.
-    "TC",
+    "TC001",
+    "TC002",
+    "TC003",
 ]
+
+# Loaded inside the call that needs them: they take seconds to import and most installs and runs have no engine.
+[tool.ruff.lint.flake8-tidy-imports]
+banned-module-level-imports = ["mlx", "mlx_audio", "mlx_whisper", "torch"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["anyverbatim"]
@@ -128,22 +134,29 @@ max-statements = 80
 [tool.ruff.lint.per-file-ignores]
 # pytest asserts; fake secrets, temp paths and seeded randomness in fixtures; stand-ins keep the parameter names of what
 # they replace; tests call private helpers and take parametrized booleans; tests are not a package.
-"tests/**" = ["ARG", "D", "FBT", "INP001", "PLR2004", "S101", "S105", "S106", "S108", "S311", "S607", "SLF001"]
-# Command-line tools that print, run outside the package, and carry no complexity budget.
+"tests/**" = ["ARG", "D", "FBT", "INP001", "PLR2004", "S101", "S105", "S108", "S311", "S607", "SLF001"]
 # Eval sampling is seeded for reproducibility, not security.
 "evals/**" = ["S311"]
-"scripts/**" = ["D", "INP001", "PLR2004", "C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "T201"]
+# Command-line tools that print and run outside the package.
+"scripts/**" = ["INP001", "T201"]
 
 [tool.pyrefly]
 preset = "strict"
 project-includes = ["src", "tests", "scripts", "evals"]
 python-version = "3.14"
 search-path = [".", "scripts", "tests", "tests/acquire", "tests/asr", "tests/diarize"]
+# Without this a `# type: ignore` with any tag silences every error on its line.
+enabled-ignores = ["pyrefly"]
 
 [tool.pyrefly.errors]
 unannotated-attribute = true
 unannotated-return = true
 unused-ignore = "error"
+implicit-reexport = "error"
+not-required-key-access = "error"
+redundant-cast = "error"
+string-as-iterable = "error"
+unreachable = "error"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

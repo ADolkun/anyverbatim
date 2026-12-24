@@ -125,7 +125,7 @@ def delete_repo(cache: Path, repo: str) -> int:
         manager = importlib.import_module("huggingface_hub")
     except ImportError as exc:
         raise DependencyError("install anyverbatim[asr] to manage the candidate weight cache") from exc
-    info = cast(_CacheInfo, manager.scan_cache_dir(cache))
+    info = cast("_CacheInfo", manager.scan_cache_dir(cache))
     revisions = [r.commit_hash for entry in info.repos if entry.repo_id == repo for r in entry.revisions]
     if not revisions:
         return 0
@@ -139,7 +139,7 @@ def delete_repo(cache: Path, repo: str) -> int:
 def default_cache() -> Path:
     try:
         constants = importlib.import_module("huggingface_hub.constants")
-        return Path(cast(str, constants.default_cache_path)).expanduser().resolve()
+        return Path(cast("str", constants.default_cache_path)).expanduser().resolve()
     except ImportError:
         return (Path.home() / ".cache" / "huggingface" / "hub").resolve()
 

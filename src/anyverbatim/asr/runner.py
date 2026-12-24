@@ -1,6 +1,6 @@
 """Parent side of the ASR worker: one worker at a time per machine, in its own process, with a typed result.
 
-Nothing here imports MLX or numpy; the engine libraries only ever load inside the child.
+Nothing here imports numpy; the engine libraries only ever load inside the child.
 """
 
 import math

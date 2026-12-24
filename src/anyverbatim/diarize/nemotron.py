@@ -68,7 +68,7 @@ class NemotronDiarizer:
         except ImportError as exc:
             raise DependencyError("install anyverbatim[asr]") from exc
         # strict: a weight file that does not cover every parameter must fail here, not diarize from random weights.
-        model = cast(_Loader, vad).load(self._spec.repo, revision=self._spec.revision, strict=True)
+        model = cast("_Loader", vad).load(self._spec.repo, revision=self._spec.revision, strict=True)
         if model.sample_rate != SAMPLE_RATE or model.config.num_speakers != self._spec.max_speakers:
             raise EngineError(
                 f"{self._spec.id} loaded a model for {model.sample_rate} Hz and {model.config.num_speakers} speakers; "
