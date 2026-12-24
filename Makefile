@@ -1,38 +1,39 @@
 .PHONY: lint format format-check typecheck test privacy-check package-check check install-hooks live-smoke
 
+# The commands live in lefthook.yml's `check` group; these targets only call it. One --job per call: lefthook
+# fails on an unknown name only when nothing else matches.
+CHECK := uv run --locked lefthook run check
+
 lint:
-	uv run ruff check .
-	uv run zizmor --quiet .github
+	$(CHECK) --job ruff-check
+	$(CHECK) --job zizmor
 
 format:
-	uv run ruff format .
+	uv run --locked ruff format .
 
 format-check:
-	uv run ruff format --check .
+	$(CHECK) --job ruff-format
 
 typecheck:
-	uv run pyrefly check --min-severity warn
+	$(CHECK) --job pyrefly
 
 test:
-	uv run pytest -n auto --cov
+	uv run --locked pytest -n auto --cov
 
 privacy-check:
-	uv run python scripts/check_private.py --all-tracked
+	$(CHECK) --job private
 
 package-check:
-	rm -rf dist
-	uv build --quiet
-	uv run --isolated --no-project --with dist/*.whl python -I scripts/check_package.py
+	$(CHECK) --job package
 
-check: lint format-check typecheck test privacy-check package-check
+check:
+	$(CHECK)
+	$(MAKE) test
 
 # Opt-in, networked, never in `check` or CI; prints to the terminal only.
 live-smoke:
-	uv run python -P scripts/live_smoke.py
+	uv run --locked python -P scripts/live_smoke.py
 
+# --force: lefthook is the only installer, and without it a leftover pre-commit.old stops the install.
 install-hooks:
-	@hook="$$(git rev-parse --git-path hooks/pre-commit)"; \
-	mkdir -p "$$(dirname "$$hook")"; \
-	printf '%s\n' '#!/bin/sh' 'exec uv run python scripts/check_private.py --staged' > "$$hook"; \
-	chmod +x "$$hook"; \
-	echo "installed $$hook"
+	uv run --locked lefthook install --force
