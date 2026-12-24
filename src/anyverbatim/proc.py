@@ -208,12 +208,11 @@ def background(
     try:
         yield handle
     except BaseException as exc:
-        # `_close` is private to this module: only the context manager that made the handle may end it.
-        error = handle._close(term_grace_s)  # noqa: SLF001
+        error = handle._close(term_grace_s)  # noqa: SLF001 -- only this context manager may end the child
         if error is not None:
             raise error from exc
         raise
-    error = handle._close(term_grace_s)  # noqa: SLF001
+    error = handle._close(term_grace_s)  # noqa: SLF001 -- only this context manager may end the child
     if error is not None:
         raise error
 

@@ -61,7 +61,7 @@ _TURN_OPENERS = frozenset(_OPENERS)
 
 # Lowercase, without the final period. "no" is left out on purpose: it is an ordinary word that ends sentences too.
 _ABBREVIATIONS = frozenset(
-    (  # noqa: SIM905
+    (
         "mr mrs ms dr prof sr jr st vs inc ltd co corp fig eg ie cf al approx est vol ch pp mt gen sen rep gov lt col "
         "capt sgt jan feb mar apr jun jul aug sep sept oct nov dec e.g i.e etc"
     ).split()
@@ -651,7 +651,7 @@ class _Cutter:
         return self._tokens[i].text.rstrip().endswith(tuple(_COMMAS))
 
     def overlong(self, a: int, b: int) -> list[tuple[int, int]]:
-        if self.units(a, b) <= self._overlong_units or b - a < 2:  # noqa: PLR2004
+        if self.units(a, b) <= self._overlong_units or b - a < 2:
             return [(a, b)]
         cut = self._comma_cut(a, b)
         if cut is None:

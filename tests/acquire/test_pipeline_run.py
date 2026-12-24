@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 
 # Autouse: every YouTube run here is undiarized, and none can start the real diarization worker.
-from acquire_fixture import FakeProc, FakeYtDlp, SessionKit, undiarized_youtube  # noqa: F401
+from acquire_fixture import FakeProc, FakeYtDlp, SessionKit, undiarized_youtube  # noqa: F401 -- autouse fixture, on by being imported
 from click.testing import CliRunner
 from click.testing import Result as CliResult
 from pipeline_fixture import FakeLLM

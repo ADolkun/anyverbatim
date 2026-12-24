@@ -185,7 +185,7 @@ def collect_spans(
         if plan is None:
             continue
         rows = available(layout, video, plan, hypotheses)
-        if len(rows) >= 2:  # noqa: PLR2004 - a dispute needs two readings
+        if len(rows) >= 2:
             spans.extend(file_spans(video, plan, rows, pivot))
     return spans
 

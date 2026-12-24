@@ -208,11 +208,10 @@ def download(url: str, destination: Path, *, free: Callable[[Path], int] = disk.
     check_free_disk(destination.parent, free=free)
     part = destination.with_name(destination.name + ".part")
     have = part.stat().st_size if part.exists() else 0
-    # Every caller passes one of this module's fixed https URLs.
-    request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})  # noqa: S310
+    request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})  # noqa: S310 -- callers pass fixed https URLs
     try:
-        with urllib.request.urlopen(request) as response:  # noqa: S310
-            resumed = have > 0 and response.status == 206  # noqa: PLR2004
+        with urllib.request.urlopen(request) as response:  # noqa: S310 -- callers pass fixed https URLs
+            resumed = have > 0 and response.status == 206
             with part.open("ab" if resumed else "wb") as handle:
                 shutil.copyfileobj(response, handle, 1 << 20)
     except urllib.error.URLError as exc:

@@ -51,7 +51,7 @@ class DependencyError(AnyverbatimError):
     pass
 
 
-class ProcTimeout(AnyverbatimError):  # noqa: N818
+class ProcTimeout(AnyverbatimError):  # noqa: N818 -- public name, renaming breaks callers
     def __init__(self, command: str, timeout_s: float) -> None:
         super().__init__(f"{command} did not finish within {timeout_s:g}s and was killed")
         self.command = command
@@ -62,7 +62,7 @@ MemoryTrigger = Literal["footprint", "available"]
 _GIB = 1 << 30
 
 
-class ProcMemoryExceeded(AnyverbatimError):  # noqa: N818
+class ProcMemoryExceeded(AnyverbatimError):  # noqa: N818 -- public name, renaming breaks callers
     """A child killed by the memory watch: its own footprint passed the cap, or the machine ran short of memory."""
 
     def __init__(

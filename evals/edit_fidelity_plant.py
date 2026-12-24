@@ -125,7 +125,7 @@ _EN_NOT_NOUNS = (
     | frozenset({"after", "before", "because", "when", "while", "since", "until", "though", "enough", "now"})
 )
 _EN_ADJECTIVES = frozenset(
-    "bad big busy cheap clean clear close cold cool deep different early easy fast few good hard heavy high hot "  # noqa: SIM905 - running text is easier to read and edit than a list
+    "bad big busy cheap clean clear close cold cool deep different early easy fast few good hard heavy high hot "
     "large late light long loose low mad new nice odd old quick rough safe short simple slow small soft strange "
     "strong thick thin tight tough warm weak weird wide wrong young better worse more less bulky chunky clunky "
     "fancy flimsy funny handy happy messy noisy pricey risky scary shiny silly sticky tiny tricky interesting "
@@ -134,7 +134,7 @@ _EN_ADJECTIVES = frozenset(
 )
 _EN_ADJECTIVE_SUFFIXES = ("ly", "ive", "ous", "able", "ible", "ful", "less", "ical", "ish", "ent", "ant")
 _EN_NOT_ADJECTIVES = frozenset(
-    "family supply reply assembly ally rally belly jelly bully monopoly anomaly only student client parent event "  # noqa: SIM905 - running text is easier to read and edit than a list
+    "family supply reply assembly ally rally belly jelly bully monopoly anomaly only student client parent event "
     "agent assistant restaurant president percent accent talent patient detective executive incentive initiative "
     "objective perspective".split()
 )

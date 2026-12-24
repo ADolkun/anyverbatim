@@ -49,13 +49,12 @@ def read_cooldown() -> Cooldown | None:
         raw: object = json.loads(paths.cooldown_file().read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    # Any malformed file is a ValueError, which every caller catches; a TypeError would escape them.
     if not isinstance(raw, dict):
-        raise ValueError("cooldown.json is not an object")  # noqa: TRY004
+        raise ValueError("cooldown.json is not an object")  # noqa: TRY004 -- callers catch ValueError only
     fields = cast("dict[str, object]", raw)
     until_raw, signal_raw, hours = fields.get("until"), fields.get("signal"), fields.get("hours")
     if not isinstance(until_raw, str) or not isinstance(signal_raw, str):
-        raise ValueError("cooldown.json needs 'until' and 'signal' strings")  # noqa: TRY004
+        raise ValueError("cooldown.json needs 'until' and 'signal' strings")  # noqa: TRY004 -- callers catch ValueError only
     if not isinstance(hours, int | float) or isinstance(hours, bool) or hours <= 0:
         raise ValueError("cooldown.json needs a positive 'hours' number")
     until = datetime.fromisoformat(until_raw)

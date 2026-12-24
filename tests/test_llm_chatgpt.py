@@ -609,7 +609,7 @@ def test_whatever_a_read_the_deadline_interrupts_returns_is_the_timeout(outcome:
         def close(self) -> None:
             pass
 
-    bounded = chatgpt_http.BoundedResponse(Interrupted(), 5.0)  # pyrefly: ignore[bad-argument-type]
+    bounded = chatgpt_http.BoundedResponse(Interrupted(), 5.0)  # pyrefly: ignore[bad-argument-type] -- stand-in response
     with pytest.raises(TimeoutError):
         bounded.readline()
 

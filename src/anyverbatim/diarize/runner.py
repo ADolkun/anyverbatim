@@ -79,7 +79,7 @@ def finished(request: DiarizeRequest) -> Path | None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) < 3:  # noqa: PLR2004
+    if len(args) < 3:
         sys.stderr.write("usage: python -m anyverbatim.diarize.runner DIARIZER OUT_DIR WAV...\n")
         return 2
     definition = registry.get(args[0])

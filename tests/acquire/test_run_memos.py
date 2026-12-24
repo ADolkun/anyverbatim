@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from acquire_fixture import Diarizer, SessionKit, llm_ready
 from click.testing import CliRunner, Result
-from test_pipeline_files import (  # noqa: F401
+from test_pipeline_files import (  # noqa: F401 -- pytest finds fixtures by imported name
     SPOKEN,
     FakeLLM,
     Media,

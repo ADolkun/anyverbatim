@@ -58,7 +58,7 @@ def _check_version(version: object) -> tuple[int, int]:
     if not isinstance(version, str):
         raise ContractError(f"missing or non-string schema_version: {version!r}")
     parts = version.split(".")
-    if len(parts) != 2 or not all(part.isascii() and part.isdigit() for part in parts):  # noqa: PLR2004
+    if len(parts) != 2 or not all(part.isascii() and part.isdigit() for part in parts):
         raise ContractError(f"malformed schema_version {version!r}; expected '<major>.<minor>'")
     major, minor = int(parts[0]), int(parts[1])
     if major != _CURRENT_MAJOR and version not in _UPGRADABLE_1X:

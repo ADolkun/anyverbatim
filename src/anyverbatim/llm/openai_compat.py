@@ -24,8 +24,7 @@ Opener = Callable[[urllib.request.Request, float], bytes]
 
 
 def urlopen(request: urllib.request.Request, timeout_s: float) -> bytes:
-    # Every request is built from a base_url that `_require_safe_transport` limited to http(s).
-    with urllib.request.urlopen(request, timeout=timeout_s) as response:  # noqa: S310
+    with urllib.request.urlopen(request, timeout=timeout_s) as response:  # noqa: S310 -- `_require_safe_transport` allows http(s) only
         body: bytes = response.read()
         return body
 

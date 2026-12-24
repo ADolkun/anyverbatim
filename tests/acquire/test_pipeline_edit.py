@@ -13,7 +13,7 @@ from acquire_fixture import Diarizer, FakeYtDlp, SessionKit
 from click.testing import CliRunner
 from click.testing import Result as CliResult
 from pydantic import JsonValue
-from test_pipeline_files import (  # noqa: F401
+from test_pipeline_files import (  # noqa: F401 -- pytest finds fixtures by imported name
     Media,
     Worker,
     diarizer,

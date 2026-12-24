@@ -192,7 +192,7 @@ def with_retries[T](attempt: Callable[[], T], *, sleep: Callable[[float], None] 
             if tries == RETRIES:
                 raise ProviderStopError(f"{exc} (gave up after {tries + 1} attempts)", limit=False) from exc
             pause(BACKOFF_S[tries])
-    raise AssertionError("unreachable")  # pragma: no cover
+    raise AssertionError("unreachable")  # pragma: no cover -- the loop always returns or raises
 
 
 def cut(text: str, *, tail: bool) -> str:

@@ -121,7 +121,7 @@ from anyverbatim.ytdlp.runner import redact
         "downloaded, sources another run holds), so a cron job sends no mail. Errors and finished work still print."
     ),
 )
-def run_command(  # noqa: PLR0913
+def run_command(  # noqa: PLR0913 -- click passes each option as a parameter
     raw_targets: tuple[str, ...],
     out: Path | None,
     auth_spec: str | None,

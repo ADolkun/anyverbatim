@@ -95,7 +95,7 @@ def parse_youtube(text: str) -> YouTubeRef | None:
         if not video_ids:
             return _playlist(query)
         return None
-    if first in _VIDEO_PATH_PREFIXES and len(segments) == 2 and is_video_id(segments[1]):  # noqa: PLR2004
+    if first in _VIDEO_PATH_PREFIXES and len(segments) == 2 and is_video_id(segments[1]):
         return YouTubeRef(RefKind.VIDEO, segments[1], video_url(segments[1]))
     if first == "playlist" and len(segments) == 1:
         return _playlist(query)
@@ -125,7 +125,7 @@ def _channel(segments: list[str]) -> YouTubeRef | None:
     first = segments[0]
     if first.startswith("@") and len(first) > 1:
         key = first
-    elif first in _CHANNEL_PATH_PREFIXES and len(segments) >= 2:  # noqa: PLR2004
+    elif first in _CHANNEL_PATH_PREFIXES and len(segments) >= 2:
         key = f"{first}/{segments[1]}"
     else:
         return None

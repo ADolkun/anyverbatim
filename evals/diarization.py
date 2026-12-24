@@ -96,9 +96,8 @@ def speaker_count_error(reference: Sequence[Turn], hypothesis: Sequence[Turn]) -
 
 
 def _der_metric(*, collar: float = 0.0, skip_overlap: bool = False) -> DiarizationErrorRate:
-    # Imported on first use: pyannote.metrics pulls in scipy and pandas, seconds on a cold start, and every test worker
-    # would pay that just to collect tests.
-    from pyannote.metrics.diarization import DiarizationErrorRate  # noqa: PLC0415
+    # pyannote.metrics pulls in scipy and pandas, and every test worker would pay those seconds just to collect tests.
+    from pyannote.metrics.diarization import DiarizationErrorRate  # noqa: PLC0415 -- slow import, only scoring needs it
 
     return DiarizationErrorRate(collar=collar, skip_overlap=skip_overlap)
 
