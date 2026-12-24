@@ -3,7 +3,7 @@
 That is the machine-wide MLX lock, the parent's subprocess skeleton, and the child's entry point, output claiming and
 memory bounds.
 
-Nothing here imports MLX or numpy at import time; the child reaches `mlx.core` only through `importlib`.
+Nothing here imports numpy at import time.
 """
 
 import contextlib
@@ -308,7 +308,7 @@ def bound_allocator(
 def mlx_allocator() -> MlxAllocator | None:
     # Without MLX installed no model can allocate through it, and the model's own load reports the missing extra.
     try:
-        return cast(MlxAllocator, importlib.import_module("mlx.core"))
+        return cast("MlxAllocator", importlib.import_module("mlx.core"))
     except ImportError:
         return None
 
@@ -322,7 +322,7 @@ def peak_memory_bytes() -> int | None:
     # The module is loaded only where MLX is installed and `main` bounded it or a model used it; importing it here
     # would fail an in-process run without MLX, which has no peak to report.
     core = sys.modules.get("mlx.core")
-    return None if core is None else cast(_MlxCore, core).get_peak_memory()
+    return None if core is None else cast("_MlxCore", core).get_peak_memory()
 
 
 def run_child[R: Request](

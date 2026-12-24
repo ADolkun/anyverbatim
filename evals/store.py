@@ -4,7 +4,6 @@ Nothing here writes into the repository: plans, runs, screening, judge verdicts,
 in the private eval directory.
 """
 
-import json
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -283,9 +282,3 @@ def dump_jsonl(path: Path, items: Iterable[BaseModel]) -> None:
 def write_json(path: Path, item: BaseModel) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic.write_text(path, item.model_dump_json(indent=2) + "\n")
-
-
-def load_json_lines(path: Path) -> list[dict[str, object]]:
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]

@@ -12,12 +12,11 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from acquire_fixture import FakeYtDlp, SessionKit
+from acquire_fixture import Diarizer, FakeYtDlp, SessionKit
 from click.testing import CliRunner
 from click.testing import Result as CliResult
 from pydantic import JsonValue
 from test_pipeline_files import (  # noqa: F401
-    Diarizer,
     Media,
     Worker,
     diarizer,

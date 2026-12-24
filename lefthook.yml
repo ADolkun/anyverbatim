@@ -17,6 +17,8 @@ check:
       run: uv run --locked ruff format --check .
     - name: pyrefly
       run: uv run --locked pyrefly check --min-severity warn
+    - name: suppressions
+      run: uv run --locked python scripts/check_suppressions.py --all-tracked
     - name: zizmor
       # --offline keeps a GH_TOKEN in the shell from turning on the online audits; CI runs those in its own step.
       run: uv run --locked zizmor --quiet --offline .github
@@ -50,6 +52,10 @@ pre-commit:
     - name: ruff-format
       glob: "*.{py,pyi}"
       run: uv run --locked ruff format --check --force-exclude {staged_files}
+      skip: [merge, rebase]
+    - name: suppressions
+      glob: "*.{py,pyi}"
+      run: uv run --locked python scripts/check_suppressions.py {staged_files}
       skip: [merge, rebase]
 
 pre-push:

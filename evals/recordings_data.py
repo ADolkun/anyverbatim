@@ -139,10 +139,6 @@ def recordings_dir() -> Path:
     return eval_dir() / RECORDINGS
 
 
-def clips_dir() -> Path:
-    return recordings_dir() / CLIPS
-
-
 def load_index(corpus_dir: Path) -> CorpusIndex:
     path = corpus_dir / INDEX
     if not path.is_file():

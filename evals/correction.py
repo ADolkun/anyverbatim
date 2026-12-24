@@ -570,7 +570,7 @@ def _snapshot_download(repo: str, revision: str, cache: Path) -> Path:
         hub = importlib.import_module("huggingface_hub")
     except ImportError as exc:
         raise DependencyError("downloading weights needs huggingface_hub; run `uv sync --group local-llm`") from exc
-    return Path(cast(str, hub.snapshot_download(repo_id=repo, revision=revision, cache_dir=str(cache))))
+    return Path(cast("str", hub.snapshot_download(repo_id=repo, revision=revision, cache_dir=str(cache))))
 
 
 @dataclass(frozen=True)

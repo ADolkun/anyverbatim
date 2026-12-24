@@ -59,7 +59,7 @@ class _Resampler(Protocol):
 
 def resample_to_model_rate(audio: NDArray[np.float32]) -> NDArray[np.float32]:
     try:
-        resample_poly = cast(_Resampler, importlib.import_module("scipy.signal").resample_poly)
+        resample_poly = cast("_Resampler", importlib.import_module("scipy.signal").resample_poly)
     except ImportError as exc:
         raise DependencyError("install anyverbatim[asr]") from exc
     return np.asarray(resample_poly(audio, RESAMPLE_UP, RESAMPLE_DOWN), dtype=np.float32)
@@ -119,7 +119,7 @@ class MimoEngine(Engine):
         try:
             tokenizer_dir = Path(utils.get_model_path(self._tokenizer_repo, revision=self._tokenizer_revision))
             with _pinned_tokenizer(asr.Model, tokenizer_dir) as used:
-                model = cast(_Model, stt.load(spec.repo, revision=spec.revision))
+                model = cast("_Model", stt.load(spec.repo, revision=spec.revision))
         except Exception as exc:
             cache = os.environ.get("HF_HUB_CACHE", "the default Hugging Face cache")
             raise EngineError(
