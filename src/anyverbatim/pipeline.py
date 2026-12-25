@@ -147,7 +147,12 @@ def stage_versions() -> dict[str, str]:
         "captions": [stages.VERSION],
         "second_opinion": [numeric.PROMPT_VERSION, numbers.VERSION],
         "normalize": [clean.VERSION, stages.VERSION],
-        "punctuate": [punctuate_module.PROMPT_VERSION, punctuate_module.SELECTION_VERSION, stages.VERSION],
+        "punctuate": [
+            punctuate_module.PROMPT_VERSION,
+            punctuate_module.SELECTION_VERSION,
+            stages.VERSION,
+            numbers.VERSION,
+        ],
         "correct": [correct_module.PROMPT_VERSION, stages.VERSION, numbers.VERSION, guards.VERSION],
         "numeric": [numeric.PROMPT_VERSION, stages.VERSION, numbers.VERSION, guards.VERSION],
         "numerals": [numerals.VERSION, numbers.VERSION, stages.VERSION],

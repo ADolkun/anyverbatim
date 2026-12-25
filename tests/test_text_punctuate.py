@@ -267,6 +267,8 @@ def test_zh_tagged_text_without_cjk_gets_the_english_style(tmp_path: Path) -> No
         ("prices rose 12 today", "Prices rose 12. Today."),
         ("in 2018 in midterm years", "In 2018, in midterm years."),
         ("上涨了12 今天收盘", "上涨了12，今天收盘。"),
+        ("got 5 10 20 today", "Got 5, 10, 20 today."),
+        ("二零二六 年 我们", "二零二六年，我们。"),
         ("rose 1,000 points", "Rose 1,000 points."),
         ("a 10-K filing", "A 10-K filing."),
     ],
@@ -287,6 +289,12 @@ def test_guard_accepts_punctuation_spacing_and_case_changes(before: str, after: 
         ("S&P 500 rose", "SP 500 rose."),
         ("up 3.5%", "up 3.5."),
         ("今天上涨三个点", "今天上涨3个点。"),
+        ("rose 3.5 now", "Rose 3..5 now."),
+        ("got 15000 today", "Got 150 00 today."),
+        ("got 15000 today", "Got 15, 000 today."),
+        ("got 5 10 today", "Got 510 today."),
+        ("we saw 10 m people", "We saw 10M people."),
+        ("一共三千 万人", "一共三千万人。"),
     ],
 )
 def test_guard_rejects_changed_letters_characters_and_digits(before: str, after: str) -> None:
