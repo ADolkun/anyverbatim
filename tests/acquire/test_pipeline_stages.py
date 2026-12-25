@@ -1030,7 +1030,8 @@ def test_a_tokenizer_or_guard_bump_rechecks_the_stored_replies(
     assert stored(results[0]) == {
         "asr": True,
         "normalize": True,
-        "punctuate": True,
+        # The punctuation guard reads quantities, and is applied again to the stored replies.
+        "punctuate": module is guards,
         "correct": False,
         "numeric": False,
         # The numerals stage reads quantities too; the guards are not part of it.

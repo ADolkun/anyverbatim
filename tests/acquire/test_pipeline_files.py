@@ -501,23 +501,23 @@ def test_other_languages_replace_the_default_set(session_kit: SessionKit) -> Non
 # each stage version bump. YouTube's run key never held its declared language, so one value serves both cases.
 BEFORE_DEFAULT = {
     "recording_forced_zh": (
-        "d081ac2bbe795d7b6f1c4c30ba0b751dd0c6a17ffdd13b7a2eff6eb9583ff2ca",
+        "cfa21b19bdf07c1c8bd3fc6db03c1a7040b43357b4a426af8c22ed833952c6b0",
         "e7b0e89ff3f494bd7c089dd7cd9dc8a5b96d7c5b692fb59c95f9bbc43b4a595e",
     ),
     "recording_any": (
-        "aa7bdf63ce5d4757d99beec9f44384fd9124347e7cebb746b4b6279dd7e5b853",
+        "8b09ed7f58a6a26242ab96b1693963b4b6e39ffcbaf1d17754a1d1bae415f1f5",
         "3e9cf3c4ff243b74c482b4b1d96b0853b89db87ae2718487c4d2439b2ff393cf",
     ),
     "recording_zh_en": (
-        "817baf3a770ff7e89a442258229dd4f0619681b26c9e935a391e23b54e8180a0",
+        "93d380d383f27f088d238988620f2d365f58ec3cd0a8bd74fc5d4e2854c56362",
         "a35d47f0d2c378cde8b75987c115174124ef3e563858a0859c8805216d9f773d",
     ),
     "youtube_undeclared": (
-        "f244e69dbe149354bd9ad5406478261fedb88dd5d7d18e7da5d815966ea782c1",
+        "278f50417bc26ec69dac7ef1ce16b3fc6e6ae9e4c4d40e5a2d4e879c3f41cbcf",
         "3e9cf3c4ff243b74c482b4b1d96b0853b89db87ae2718487c4d2439b2ff393cf",
     ),
     "youtube_declared_en": (
-        "f244e69dbe149354bd9ad5406478261fedb88dd5d7d18e7da5d815966ea782c1",
+        "278f50417bc26ec69dac7ef1ce16b3fc6e6ae9e4c4d40e5a2d4e879c3f41cbcf",
         "662dc11ae87ec8c9861b6675dd237f8e04efd9c5009ea99a44c9139e0a035e0d",
     ),
 }
@@ -1584,10 +1584,10 @@ def test_an_empty_glossary_keeps_the_youtube_run_key_and_a_glossary_changes_it(s
             clock=lambda: NOW,
         ).run_key("en")
 
-    # An empty glossary adds nothing to the key; the pin moves with each stage version bump (selection-v2 last).
+    # An empty glossary adds nothing to the key; the pin moves with each stage version bump (punctuation-v5 last).
     # It is the key of an undiarized document made when fillers were kept by default, which the new defaults no longer
     # match.
-    assert run_key(fillers="keep") == "e2987d5ae96c71fe0b4cf2cd6eb9924f71fa3964c43e666f82fcb7f92465d43e"
+    assert run_key(fillers="keep") == "4b1a8ced94268b5b220cc47590a8d32c3c413028384be9b7b8475a2631dae2dd"
     assert run_key() != run_key(fillers="keep")
     assert run_key(glossary=()) == run_key(glossary=(" ", "")) == run_key()
     assert run_key(glossary=("Acme",)) != run_key()
