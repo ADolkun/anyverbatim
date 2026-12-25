@@ -177,9 +177,12 @@ def test_a_listed_binary_is_let_through(monkeypatch: pytest.MonkeyPatch, tmp_pat
         ("evals/results/a.md", "https://i.ytimg.com/vi/x/hq.jpg", "video-address"),
         ("evals/results/a.md", "https://www.youtube.com/?v=x", "video-address"),
         ("evals/results/a.md", "Transcripts and ConfigError", None),
-        ("evals/results/a.md", "KhKRtdUeBYa", "video-id"),
-        ("evals/results/a.md", "KtriO-zhOpZ", "video-id"),
+        ("evals/results/a.md", "AbCdEfGhIjK", "video-id"),
+        ("evals/results/a.md", "AbcdE-fgHiJ", "video-id"),
         ("evals/results/a.md", "see asr-aB3defGhIjk", "video-id"),
+        ("evals/results/a.md", "go?to=watch%3Fv%3DaB3defGhIjk", "video-id"),
+        ("evals/results/a.json", r'{"note": "clip\naB3defGhIjk"}', "video-id"),
+        ("evals/results/a.md", "https%3A%2F%2Fyoutu.be%2Fx", "video-address"),
         ("evals/results/a.md", "https://i.ytimg.com/vi/aBcDefGhIjK/hq.jpg", "video-address"),
         ("evals/results/a.md", "asr-2026-11-13 before-2026 --no-diarize Judge-human", None),
         ("evals/results/a.md", "R8008_M8013 and LLMResponse, l-qwen35-9b, community-1, zh-01", None),
@@ -209,7 +212,7 @@ def test_eval_results_name_no_video(
 
 
 @pytest.mark.parametrize("mode", ["--staged", "--all-tracked"])
-@pytest.mark.parametrize("name", ["aB3defGhIjk", "asr-aB3defGhIjk", "KhKRtdUeBYa"])
+@pytest.mark.parametrize("name", ["aB3defGhIjk", "asr-aB3defGhIjk", "AbCdEfGhIjK"])
 def test_eval_result_file_names_name_no_video(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str, name: str
 ) -> None:

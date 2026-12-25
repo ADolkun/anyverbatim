@@ -53,3 +53,5 @@ invalid:
   - Path.open(path, "w")
   - os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
   - os.open(path, os.O_WRONLY)
+  - os.open(path=path, flags=os.O_WRONLY)
+  - shelve.open(filename=path)

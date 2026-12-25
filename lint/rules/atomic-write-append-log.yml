@@ -3,7 +3,7 @@ language: python
 severity: error
 message: >-
   A file written in place can be left half written: write it with anyverbatim.atomic. Any other open needs a literal
-  read mode, or a named exception with its reason in lint/utils/in-place-write.yml or atomic-write-append-log.yml.
+  read mode, or a named exception with its reason in lint/utils/in-place-write.yml or lint/rules/atomic-write-append-log.yml.
 files: ["src/anyverbatim/proc.py", "src/anyverbatim/asr/worker.py"]
 rule:
   matches: in-place-write

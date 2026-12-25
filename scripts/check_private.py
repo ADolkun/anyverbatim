@@ -13,6 +13,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
+from urllib.parse import unquote
 
 MAX_SHOWN = 80
 
@@ -46,6 +47,8 @@ _VIDEO_ADDRESS = re.compile(
 # only those and what ID_SHAPED lists. The lookahead finds every window, a prefixed one included (asr-<id>).
 _ID_WINDOW = re.compile(r"(?<![A-Za-z0-9])(?=([A-Za-z0-9_-]{11})(?![A-Za-z0-9]))")
 _PLAIN = re.compile(r"[-_]*(?:[A-Z]?[a-z]+|\d+)(?:[-_]+(?:[A-Z]?[a-z]+|\d+))*[-_]*|[-_\d]+")
+# A pasted redirect link or raw JSON glues a letter or digit to the front of an id.
+_ESCAPE = re.compile(r"\\[ntr]")
 # Tokens of an id's shape that are no video id, each with what it is.
 ID_SHAPED: dict[str, str] = {
     "ANYVERBATIM": "the environment variable prefix",
@@ -94,9 +97,11 @@ def _match(path: str, line: str, extra: Sequence[tuple[str, re.Pattern[str]]]) -
     name = match_line(line, extra)
     if name is not None or not path.startswith(_RESULTS):
         return name
-    if _VIDEO_ADDRESS.search(line):
+    readings = (line, _ESCAPE.sub(" ", unquote(line)))
+    if any(_VIDEO_ADDRESS.search(text) for text in readings):
         return "video-address"
-    unlisted = any(token not in ID_SHAPED and not _PLAIN.fullmatch(token) for token in _ID_WINDOW.findall(line))
+    tokens = (token for text in readings for token in _ID_WINDOW.findall(text))
+    unlisted = any(token not in ID_SHAPED and not _PLAIN.fullmatch(token) for token in tokens)
     return "video-id" if unlisted else None
 
 

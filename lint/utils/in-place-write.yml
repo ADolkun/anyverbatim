@@ -24,6 +24,8 @@ utils:
     kind: call
     all:
       - not: {has: {field: arguments, has: {matches: hidden-mode}}}
+      # Their second argument is flags, not a mode, so only the named exceptions pass.
+      - not: {has: {field: function, regex: ^(os|shelve)\.open$}}
       - any:
           - matches: mode-second
             not:
