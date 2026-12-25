@@ -36,25 +36,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-sync zizmor --quiet .github
-      # 96% is the floor for the whole suite, which the macOS job holds on main; 95 is what these tests reach without
-      # the ones that need a Mac.
+      # 96% is the floor for the whole suite, which the macOS job holds wherever it runs; 95 is what these tests reach
+      # without the ones that need a Mac.
       - run: make check PYTEST_ARGS='-m "not macos" --cov-fail-under=95'
       - name: Coverage summary
         if: ${{ !cancelled() }}
         run: uv run --no-sync coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - name: Say where the macOS tests run
         if: github.event_name == 'pull_request'
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          message="The tests marked macos do not run on a pull request. check runs them on the owner's Mac, at a push \
-          and at landing; nothing here confirms either. For a pull request merged by hand on GitHub, main may be the \
-          first to run them."
+          if [ "$AUTHOR" = 'dependabot[bot]' ]; then
+            message="The tests marked macos do not run in this job. On Dependabot's pull request the macOS tests job \
+            runs them, and CI gate requires it to pass."
+          else
+            message="The tests marked macos do not run on this pull request here. check runs them on the owner's Mac, \
+            at a push and at landing; nothing here confirms either. For a pull request merged by hand on GitHub, main \
+            may be the first to run them."
+          fi
           echo "::notice::$message"
           echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
-  # The whole suite on a Mac, on main only: GitHub has few macOS runners.
+  # The whole suite on a Mac, on main and on Dependabot's pull requests: GitHub has few macOS runners, but no code of
+  # another author runs on the owner's Mac. The author, not the actor, who is whoever last updated the branch.
   macos:
     name: macOS tests
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -82,10 +90,10 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
   # The one required check, so jobs can be added or renamed without touching the branch ruleset
-  # (tests/test_ci_gate.py). A skipped job (dependency review on a push, macOS tests on a pull request) passes; any
-  # other result fails, including `abandoned`, which a job gets when no runner ever picks it up. On main, when that is
-  # all that went wrong, the gate cancels the run: it ends neither passed nor failed, since nothing says the code is
-  # wrong.
+  # (tests/test_ci_gate.py). A skipped job (dependency review on a push, macOS tests on our own pull request) passes,
+  # but not macOS tests on Dependabot's; any other result fails, including `abandoned`, which a job gets when no runner
+  # ever picks it up. On main, when that is all that went wrong, the gate cancels the run: it ends neither passed nor
+  # failed, since nothing says the code is wrong.
   gate:
     name: CI gate
     if: ${{ !cancelled() }}
@@ -100,6 +108,7 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           MACOS: ${{ needs.macos.result }}
           EVENT: ${{ github.event_name }}
+          DEPENDABOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$RESULTS"
@@ -107,6 +116,10 @@ jobs:
           for result in $RESULTS; do
             case "$result" in success | skipped) ;; *) failed=$((failed + 1)) ;; esac
           done
+          if [ "$DEPENDABOT" = true ] && [ "$MACOS" = skipped ]; then
+            echo "::error::'macOS tests' must pass on Dependabot's pull request, and it was skipped."
+            failed=$((failed + 1))
+          fi
           [ "$failed" -gt 0 ] || exit 0
           if [ "$MACOS" = abandoned ]; then
             echo "::error::No Mac picked up 'macOS tests', so they did not run. Re-run the failed jobs."
