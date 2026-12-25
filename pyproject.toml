@@ -97,6 +97,8 @@ select = ["ALL"]
 ignore = [
     # The formatter owns trailing commas.
     "COM812",
+    # The formatter wraps code at line-length; what it leaves longer is a string, a comment or a signature.
+    "E501",
     # A named constant for `len(x) == 3`, or a word list written out as a literal, reads worse than what it replaces.
     "PLR2004",
     "SIM905",
@@ -126,6 +128,8 @@ ignore = [
     "TC002",
     "TC003",
 ]
+# Off above, so without this each `noqa: E501` would be refused as unused.
+external = ["E501"]
 
 # Loaded inside the call that needs them: they take seconds to import and most installs and runs have no engine.
 [tool.ruff.lint.flake8-tidy-imports]

@@ -100,7 +100,7 @@ pre-commit:
     # this reads no [[off]] and obeys `ast-grep-ignore`: give an opted-out path an `exclude` here; the push refuses the rest.
     - name: comments
       fail_text: 'Delete the banner or marker; a suppression names its rule and says why.'
-      glob: "*.{py,pyi}"
+      glob: "*.{py,pyi,ts,tsx,cts,mts}"
       run: uv run --locked ast-grep scan -c .standards/sgconfig.yml {staged_files}
       skip: [merge, rebase]
 
@@ -109,6 +109,17 @@ pre-commit:
       glob: "*.{py,pyi}"
       run: uv run --locked ast-grep scan {staged_files}
       skip: [merge, rebase]
+
+# A machine may name its own check of the message; without the key nothing runs.
+commit-msg:
+  jobs:
+    - name: commit-message
+      run: |
+        check=$(git config --global --includes --type=path --get standards.commit-msg-check)
+        case $? in 0) ;; 1) exit 0 ;; *) exit 1 ;; esac
+        [ -x "$check" ] || { echo "standards.commit-msg-check names no executable file: $check"; exit 1; }
+        "$check" --commit-msg "{1}"
+      fail_text: "Reword the message as named above, or fix the git config key standards.commit-msg-check."
 
 pre-push:
   commands:
