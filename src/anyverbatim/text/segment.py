@@ -252,26 +252,34 @@ def word_spans(text: str, words: Sequence[TimedWord]) -> dict[int, tuple[int, in
             word_run_sizes.append(len(run))
             word_units += (char.casefold() for char in run)
             owners += [index] * len(run)
-    pairs = _matched_units(
-        [text[a:b].casefold() for a, b in text_units], [b - a for a, b in text_runs], word_units, word_run_sizes
-    )
-    hits: dict[int, list[int]] = {}
-    for text_unit, word_unit in pairs:
-        hits.setdefault(owners[word_unit], []).append(text_unit)
     sizes = [0] * len(words)
     firsts = [0] * len(words)
     for position, owner in enumerate(owners):
         if not sizes[owner]:
             firsts[owner] = position
         sizes[owner] += 1
-    candidates = {
-        index: units
-        for index, units in hits.items()
-        if len(units) == sizes[index]
-        and units[-1] - units[0] == len(units) - 1
-        and not _spans_a_space(text, text_units, units, word_run_of[firsts[index] : firsts[index] + sizes[index]])
-    }
-    accepted = _whole_runs(candidates, [b - a for a, b in text_runs])
+    text_chars = [text[a:b].casefold() for a, b in text_units]
+    text_run_sizes = [b - a for a, b in text_runs]
+
+    def matched(pairs: list[tuple[int, int]]) -> dict[int, list[int]]:
+        hits: dict[int, list[int]] = {}
+        for text_unit, word_unit in pairs:
+            hits.setdefault(owners[word_unit], []).append(text_unit)
+        candidates = {
+            index: units
+            for index, units in hits.items()
+            if len(units) == sizes[index]
+            and units[-1] - units[0] == len(units) - 1
+            and not _spans_a_space(text, text_units, units, word_run_of[firsts[index] : firsts[index] + sizes[index]])
+        }
+        return _whole_runs(candidates, text_run_sizes)
+
+    accepted = matched(_matched_units(text_chars, text_run_sizes, word_units, word_run_sizes))
+    if len(accepted) < len(words):
+        # Pairing the shared ends hands a restarted word's text to its first saying (我 before 我们); the run diff does
+        # not, so whichever times more of the text is kept.
+        by_runs = matched(_diffed_units(text_chars, text_run_sizes, word_units, word_run_sizes))
+        accepted = max(accepted, by_runs, key=lambda found: sum(map(len, found.values())))
     return {index: (text_units[units[0]][0], text_units[units[-1]][1]) for index, units in accepted.items()}
 
 
@@ -329,11 +337,34 @@ def _matched_units(
     its neighbours. A stretch longer than `_MAX_CHARACTER_DIFF` on either side is a rewritten passage, not a split
     word, and is left unmatched: the diff is quadratic, and with no anchors a whole transcript would be one stretch.
 
-    Two sides that spell the same characters need no diff, and one would err: a word "T&T" after "A" holds a whole
-    run "T", which would anchor to the second T of "AT&T".
+    What both sides spell alike at either end, up to a run boundary of both, is paired as it stands. A diff of runs
+    would err there: a word "T&T" after "A" holds a whole run "T", which would anchor to the second T of "AT&T".
     """
-    if a == b:
-        return [(i, i) for i in range(len(a))]
+    a_at, b_at = _starts(a_runs), _starts(b_runs)
+    head = _shared_end(a, a_at, b, b_at)
+    a_back, b_back = [len(a) - at for at in reversed(a_at)], [len(b) - at for at in reversed(b_at)]
+    tail = _shared_end(a[head:][::-1], a_back, b[head:][::-1], b_back)
+    first_a, last_a = a_at.index(head), a_at.index(len(a) - tail)
+    first_b, last_b = b_at.index(head), b_at.index(len(b) - tail)
+    middle = _diffed_units(
+        a[head : len(a) - tail], a_runs[first_a:last_a], b[head : len(b) - tail], b_runs[first_b:last_b]
+    )
+    return [
+        *((k, k) for k in range(head)),
+        *((head + i, head + j) for i, j in middle),
+        *((len(a) - k, len(b) - k) for k in range(tail, 0, -1)),
+    ]
+
+
+def _shared_end(a: Sequence[str], a_at: Sequence[int], b: Sequence[str], b_at: Sequence[int]) -> int:
+    """How far `a` and `b` agree from their start, cut back to a run boundary of both."""
+    agreed = next((k for k, (left, right) in enumerate(zip(a, b, strict=False)) if left != right), min(len(a), len(b)))
+    return max(at for at in set(a_at) & set(b_at) if at <= agreed)
+
+
+def _diffed_units(
+    a: Sequence[str], a_runs: Sequence[int], b: Sequence[str], b_runs: Sequence[int]
+) -> list[tuple[int, int]]:
     a_at, b_at = _starts(a_runs), _starts(b_runs)
     a_keys = [tuple(a[a_at[i] : a_at[i + 1]]) for i in range(len(a_runs))]
     b_keys = [tuple(b[b_at[i] : b_at[i + 1]]) for i in range(len(b_runs))]

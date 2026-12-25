@@ -124,15 +124,14 @@ CONTEXT_MD = "context.md"
 # there redoes that stage, everything after it, and the context record. LLM checkpoints are keyed by the request alone
 # (`PROMPT_VERSION`, client, prompt), so a `numbers` or `guards` bump re-applies the new rules to the stored replies
 # and re-asks only where a request changes (a numeric batch whose spans the tokenizer added, split or joined, or a
-# different second correction pass) or a stored punctuation reply that the guard now rejects. Worker folders are keyed
-# by the decode request alone, so an `asr` or `second_opinion` bump re-reads the decoded rows they keep instead of
-# decoding the audio again.
+# different second correction pass). Worker folders are keyed by the decode request alone, so an `asr` or
+# `second_opinion` bump re-reads the decoded rows they keep instead of decoding the audio again.
 _PIPELINE_VERSIONS: dict[str, int] = {
     "asr": 3,
     "captions": 1,
     "second_opinion": 1,
     "normalize": 1,
-    "punctuate": 2,
+    "punctuate": 3,
     "correct": 1,
     "numeric": 1,
     "numerals": 1,
@@ -148,12 +147,7 @@ def stage_versions() -> dict[str, str]:
         "captions": [stages.VERSION],
         "second_opinion": [numeric.PROMPT_VERSION, numbers.VERSION],
         "normalize": [clean.VERSION, stages.VERSION],
-        "punctuate": [
-            punctuate_module.PROMPT_VERSION,
-            punctuate_module.SELECTION_VERSION,
-            stages.VERSION,
-            numbers.VERSION,
-        ],
+        "punctuate": [punctuate_module.PROMPT_VERSION, punctuate_module.SELECTION_VERSION, stages.VERSION],
         "correct": [correct_module.PROMPT_VERSION, stages.VERSION, numbers.VERSION, guards.VERSION],
         "numeric": [numeric.PROMPT_VERSION, stages.VERSION, numbers.VERSION, guards.VERSION],
         "numerals": [numerals.VERSION, numbers.VERSION, stages.VERSION],
