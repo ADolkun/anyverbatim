@@ -1,6 +1,6 @@
 {
-  "stage_version": "2+punctuation-v4+selection-v2+stages-v1",
-  "input_hash": "b4dd8bc85e9d2c84161fda65793b4ce26df073935153caa6331c33d2ebe89070",
+  "stage_version": "3+punctuation-v4+selection-v2+stages-v1",
+  "input_hash": "dd9b261882a58fc9decdd8b8cde2c34a7e30fb235cdef21dabfa8c9b59324728",
   "output": {
     "stretches": [
       {

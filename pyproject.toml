@@ -48,6 +48,7 @@ build-backend = "uv_build"
 dev = [
     "ast-grep-cli>=0.51",
     "deptry>=0.25.1",
+    "hypothesis>=6.178",
     "import-linter>=2.18",
     "lefthook>=2.3.3",
     "numpy",

@@ -1,6 +1,6 @@
 {
-  "stage_version": "1+numeric-v5+stages-v1+numbers-v3+guards-v2",
-  "input_hash": "66b0c6fa068943f04fd432d0531be73afc112d6bc1b4569b9bfa6663b471d1ce",
+  "stage_version": "1+numeric-v5+stages-v1+numbers-v5+guards-v2",
+  "input_hash": "5ab4a9e5f69fd62206826ea4e885a53624da9872fa6ffdc3a2e3e0ec6a05b131",
   "output": {
     "stretches": [
       {

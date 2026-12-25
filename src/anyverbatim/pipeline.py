@@ -123,15 +123,15 @@ CONTEXT_MD = "context.md"
 # input. The text modules' versions are folded in by `stage_versions`, so a prompt, tokenizer, guard or rule change
 # there redoes that stage, everything after it, and the context record. LLM checkpoints are keyed by the request alone
 # (`PROMPT_VERSION`, client, prompt), so a `numbers` or `guards` bump re-applies the new rules to the stored replies
-# and re-asks only where a request changes: a numeric batch whose spans the tokenizer added, split or joined, or a
-# different second correction pass. Worker folders are keyed by the decode request alone, so an `asr` or
+# and re-asks only where a request changes (a numeric batch whose spans the tokenizer added, split or joined, or a
+# different second correction pass). Worker folders are keyed by the decode request alone, so an `asr` or
 # `second_opinion` bump re-reads the decoded rows they keep instead of decoding the audio again.
 _PIPELINE_VERSIONS: dict[str, int] = {
-    "asr": 2,
+    "asr": 3,
     "captions": 1,
     "second_opinion": 1,
     "normalize": 1,
-    "punctuate": 2,
+    "punctuate": 3,
     "correct": 1,
     "numeric": 1,
     "numerals": 1,

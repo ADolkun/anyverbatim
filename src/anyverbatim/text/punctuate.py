@@ -48,11 +48,14 @@ from anyverbatim.text.segment import closes_sentence, is_punctuated, uses_zh_rul
 _log = logging.getLogger(__name__)
 
 # Bump PROMPT_VERSION on any prompt, guard or reply-handling change: it is part of every checkpoint and stage key, so
-# stored replies are redone. Bump SELECTION_VERSION when `pending` picks different stretches: it is part of the stage
+# stored replies are redone. A guard change that only refuses more needs none: bump the pipeline's `punctuate` version,
+# and the guard is applied again to every stored reply, so only a reply it now rejects is asked anew.
+# Bump SELECTION_VERSION when `pending` picks different stretches: it is part of the stage
 # key only, so a batch whose request is unchanged is still reused from its checkpoint.
 PROMPT_VERSION = "punctuation-v4"
 SELECTION_VERSION = "selection-v2"
 BATCH_CHARS = 1500
+_FIGURE = re.compile(r"\d+(?:[.,]\d+)*")
 # A Latin stretch this long without one capital is Whisper's lowercase decoding, not a chat fragment or a lone
 # lowercase brand: real prose of this length carries at least a sentence start or an "I".
 _UNCASED_MIN_WORDS = 8
@@ -281,13 +284,18 @@ def _reduce(text: str) -> _Reduced:
 def guard_violation(before: str, after: str) -> str | None:
     """Describe how `after` changes more than punctuation, spacing and capitalisation, or None when it does not.
 
-    Letters may only be capitalised, never lowercased, and punctuation that belongs to a number must stay as written.
+    Letters may only be capitalised, never lowercased, punctuation that belongs to a number must stay as written, and
+    a figure in digits stays one figure: no space or mark may split it (150 00) and no removed space may join two.
     """
     old, new = _reduce(before), _reduce(after)
     if old.skeleton == new.skeleton:
         lowered = [i for i, (a, b) in enumerate(zip(old.cased, new.cased, strict=True)) if a != b and a.isupper()]
         if not lowered:
-            return None
+            # Digits only: a mark between Chinese numerals run together (三四号 → 三、四号) is what punctuation is for.
+            said, written = _FIGURE.findall(before), _FIGURE.findall(after)
+            if said == written:
+                return None
+            return f"split or joined numbers: {', '.join(said)} became {', '.join(written)}"
         runs: list[list[int]] = []
         for i in lowered:
             if runs and runs[-1][1] == i:
