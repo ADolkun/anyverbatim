@@ -107,7 +107,10 @@ def test_cli_paths_mode_exit_codes_and_output(tmp_path: Path) -> None:
     assert re.match(rf"{re.escape(str(dirty))}:2: matched home-path: ", first)
     assert len(first.split("matched home-path: ", 1)[1]) <= check_private.MAX_SHOWN
 
-    assert run_script(str(clean), str(binary), cwd=tmp_path).returncode == 0
+    assert run_script(str(clean), cwd=tmp_path).returncode == 0
+    refused = run_script(str(binary), cwd=tmp_path)
+    assert refused.returncode == 1
+    assert "matched binary-file" in refused.stdout
 
 
 def test_cli_reads_local_patterns_file(tmp_path: Path) -> None:
@@ -119,3 +122,105 @@ def test_cli_reads_local_patterns_file(tmp_path: Path) -> None:
     result = run_script(str(target), cwd=tmp_path)
     assert result.returncode == 1
     assert "matched local-pattern-1" in result.stdout
+
+
+@pytest.mark.parametrize("mode", ["--staged", "--all-tracked"])
+@pytest.mark.parametrize(
+    ("name", "data", "refusal"),
+    [
+        ("clip.m4a", b"\0\0ftypM4A", "media-file"),
+        ("clip.WAV", b"RIFF", "media-file"),
+        ("photo.png", b"\x89PNG", "media-file"),
+        ("blob.dat", b"a\0b", "binary-file"),
+        ("latin1.txt", b"caf\xe9", "binary-file"),
+        ("notes.vtt", "WEBVTT\n你好\n".encode(), None),
+        ("empty.py", b"", None),
+    ],
+)
+def test_a_media_or_binary_file_is_refused_whole(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    name: str,
+    data: bytes,
+    refusal: str | None,
+) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / name).write_bytes(data)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-f", name], check=True)
+    monkeypatch.chdir(tmp_path)
+    assert check_private.main([mode]) == (refusal is not None)
+    assert capsys.readouterr().out == ("" if refusal is None else f"{name}:0: matched {refusal}: \n")
+
+
+def test_a_listed_binary_is_let_through(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "icon.png").write_bytes(b"\x89PNG")
+    monkeypatch.setitem(check_private.ALLOWED_BINARIES, "icon.png", "the README's icon")
+    monkeypatch.chdir(tmp_path)
+    assert check_private.main(["icon.png"]) == 0
+
+
+@pytest.mark.parametrize("mode", ["--staged", "--all-tracked"])
+@pytest.mark.parametrize(
+    ("path", "line", "found"),
+    [
+        ("evals/results/a.md", "see https://www.youtube.com/watch?v=x", "video-address"),
+        ("evals/results/a.md", "youtu.be/x", "video-address"),
+        ("evals/results/a.md", "youtube-nocookie.com/embed/x", "video-address"),
+        ("evals/results/a.json", '{"id": "Abc1-Def_gH"}', "video-id"),
+        ("evals/results/a.md", "clip `aB3defGhIjk` won", "video-id"),
+        ("evals/results/a.md", "clip aBcDefGhIjK won", "video-id"),
+        ("evals/results/a.md", "yt-aB3defGhIjk and", "video-id"),
+        ("evals/results/a.md", "_aB3defGhIjk_", "video-id"),
+        ("evals/results/a.md", "https://i.ytimg.com/vi/x/hq.jpg", "video-address"),
+        ("evals/results/a.md", "https://www.youtube.com/?v=x", "video-address"),
+        ("evals/results/a.md", "Transcripts and ConfigError", None),
+        ("evals/results/a.md", "AbCdEfGhIjK", "video-id"),
+        ("evals/results/a.md", "AbcdE-fgHiJ", "video-id"),
+        ("evals/results/a.md", "see asr-aB3defGhIjk", "video-id"),
+        ("evals/results/a.md", "go?to=watch%3Fv%3DaB3defGhIjk", "video-id"),
+        ("evals/results/a.json", r'{"note": "clip\naB3defGhIjk"}', "video-id"),
+        ("evals/results/a.md", "https%3A%2F%2Fyoutu.be%2Fx", "video-address"),
+        ("evals/results/a.md", "https://i.ytimg.com/vi/aBcDefGhIjK/hq.jpg", "video-address"),
+        ("evals/results/a.md", "asr-2026-11-13 before-2026 --no-diarize Judge-human", None),
+        ("evals/results/a.md", "R8008_M8013 and LLMResponse, l-qwen35-9b, community-1, zh-01", None),
+        ("evals/results/a.md", "Abc123Def456 is twelve long", None),
+        ("docs/a.md", "clip `aB3defGhIjk` at youtu.be/x", None),
+    ],
+)
+def test_eval_results_name_no_video(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    path: str,
+    line: str,
+    found: str | None,
+) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    target.write_text(line + "\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", path], check=True)
+    monkeypatch.chdir(tmp_path)
+    assert check_private.main([mode]) == (found is not None)
+    out = capsys.readouterr().out
+    assert found is None or f"{path}:1: matched {found}: " in out
+    assert ("add it to ID_SHAPED" in out) == (found is not None)
+
+
+@pytest.mark.parametrize("mode", ["--staged", "--all-tracked"])
+@pytest.mark.parametrize("name", ["aB3defGhIjk", "asr-aB3defGhIjk", "AbCdEfGhIjK"])
+def test_eval_result_file_names_name_no_video(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str, name: str
+) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    target = tmp_path / f"evals/results/{name}.md"
+    target.parent.mkdir(parents=True)
+    target.write_text("clean\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "evals"], check=True)
+    monkeypatch.chdir(tmp_path)
+    assert check_private.main([mode]) == 1
+    assert f"evals/results/{name}.md:0: matched video-id" in capsys.readouterr().out

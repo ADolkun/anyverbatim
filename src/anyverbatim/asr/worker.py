@@ -306,23 +306,23 @@ def _claim_output(out: Path, request: WorkerRequest) -> None:
     mlx_worker.claim_output(out, request.fingerprint(), existing=existing)
 
 
-def _read_done(path: Path, hypothesis: str) -> dict[tuple[str, int], ChunkHypothesis]:
-    if not path.exists():
+def _read_done(sink_path: Path, hypothesis: str) -> dict[tuple[str, int], ChunkHypothesis]:
+    if not sink_path.exists():
         return {}
-    data = path.read_bytes()
+    data = sink_path.read_bytes()
     complete = data[: data.rfind(b"\n") + 1]
     if len(complete) != len(data):
         # A kill between write and flush leaves a partial last line; that chunk is simply decoded again.
-        with path.open("r+b") as handle:
+        with sink_path.open("r+b") as handle:
             handle.truncate(len(complete))
     done: dict[tuple[str, int], ChunkHypothesis] = {}
     for number, line in enumerate(complete.decode("utf-8").splitlines(), start=1):
         try:
             row = ChunkHypothesis.model_validate_json(line)
         except ValueError as exc:
-            raise EngineError(f"{path.name} line {number} is corrupt: {exc}") from exc
+            raise EngineError(f"{sink_path.name} line {number} is corrupt: {exc}") from exc
         if row.hypothesis != hypothesis:
-            raise EngineError(f"{path.name} holds hypothesis {row.hypothesis!r}, not {hypothesis!r}")
+            raise EngineError(f"{sink_path.name} holds hypothesis {row.hypothesis!r}, not {hypothesis!r}")
         done[(row.file, row.chunk)] = row
     return done
 

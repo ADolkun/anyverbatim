@@ -1,0 +1,5 @@
+# This repo's own rules. The shared ones live in .standards/, a copy nobody edits here.
+ruleDirs: [lint/rules]
+utilDirs: [lint/utils]
+testConfigs:
+  - testDir: lint/rule-tests

@@ -7,6 +7,7 @@ CHECK := env -u LEFTHOOK -u LEFTHOOK_EXCLUDE -u LEFTHOOK_CONFIG uv run --locked 
 
 lint:
 	$(CHECK) --job ruff-check
+	$(CHECK) --job repo-rules
 	$(CHECK) --job zizmor
 
 format:

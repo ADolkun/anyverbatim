@@ -1,0 +1,62 @@
+id: in-place-write
+language: python
+# Every write_text, write_bytes and open is refused except the forms named here, so a mode nobody can judge (a variable,
+# a conditional, a splat) is refused with the writing ones.
+utils:
+  read-mode:
+    kind: string
+    regex: ^["'](r|rb|rt|br|tr)([:|]\w*)?["']$
+  # The functions whose mode is their second argument; every other .open takes it first.
+  mode-second:
+    kind: call
+    has:
+      field: function
+      regex: ^((io|gzip|bz2|lzma|wave|tarfile)\.)?open$|^os\.fdopen$
+  hidden-mode:
+    any:
+      - kind: list_splat
+      - kind: dictionary_splat
+      - kind: keyword_argument
+        all:
+          - has: {field: name, regex: ^mode$}
+          - not: {has: {field: value, matches: read-mode}}
+  reading:
+    kind: call
+    all:
+      - not: {has: {field: arguments, has: {matches: hidden-mode}}}
+      # Their second argument is flags, not a mode, so only the named exceptions pass.
+      - not: {has: {field: function, regex: ^(os|shelve)\.open$}}
+      - any:
+          - matches: mode-second
+            not:
+              has:
+                field: arguments
+                has: {nthChild: 2, not: {any: [{kind: keyword_argument}, {matches: read-mode}]}}
+          - not:
+              any:
+                - matches: mode-second
+                - has:
+                    field: arguments
+                    has: {nthChild: 1, not: {any: [{kind: keyword_argument}, {matches: read-mode}]}}
+rule:
+  any:
+    - pattern: $PATH.write_text($$$)
+    - pattern: $PATH.write_bytes($$$)
+    - kind: call
+      has:
+        field: function
+        regex: (^|\.)(open|fdopen)$
+      not:
+        any:
+          - matches: reading
+          - pattern: webbrowser.open($$$)  # opens a browser, not a file
+          - pattern: _OPENER.open($$$)  # sends an HTTP request
+          - pattern: os.open($P, os.O_RDONLY)  # reads
+          - pattern: os.open($P, os.O_RDONLY | os.O_NOFOLLOW)  # reads
+          - pattern: os.open($DIR / LOCK_NAME, $$$)  # a lock file, whose content nothing reads
+          - pattern: os.open(paths.locks_dir() / "ytdlp.lock", $$$)  # a lock file
+          - pattern: os.open(paths.chatgpt_lock_file(), $$$)  # a lock file
+constraints:
+  PATH:
+    not:
+      regex: ^(anyverbatim\.)?atomic$

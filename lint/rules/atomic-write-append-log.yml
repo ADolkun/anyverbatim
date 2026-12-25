@@ -1,0 +1,15 @@
+id: atomic-write-append-log
+language: python
+severity: error
+message: >-
+  A file written in place can be left half written: write it with anyverbatim.atomic. Any other open needs a literal
+  read mode, or a named exception with its reason in lint/utils/in-place-write.yml or lint/rules/atomic-write-append-log.yml.
+files: ["src/anyverbatim/proc.py", "src/anyverbatim/asr/worker.py"]
+rule:
+  matches: in-place-write
+  not:
+    any:
+      # A child's output, the decoded rows, and the cut of a half-written last row.
+      - pattern: log.open("ab")
+      - pattern: sink_path.open("a", $$$)
+      - pattern: sink_path.open("r+b")
