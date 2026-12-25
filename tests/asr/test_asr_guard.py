@@ -466,6 +466,7 @@ def wav(tmp_path: Path) -> Path:
     return write_silence(tmp_path / "in.wav", 10.0)
 
 
+@pytest.mark.macos
 def test_run_request_redecodes_a_chunk_whose_first_decode_loops(tmp_path: Path, wav: Path) -> None:
     req = request(tmp_path, wav)
     engine = ScriptedEngine([looping(), sound("left"), sound("right"), sound("untouched")])
@@ -478,6 +479,7 @@ def test_run_request_redecodes_a_chunk_whose_first_decode_loops(tmp_path: Path, 
     assert metrics.chunks_decoded == 2
 
 
+@pytest.mark.macos
 def test_run_request_flags_a_chunk_that_keeps_looping(tmp_path: Path, wav: Path) -> None:
     engine = ScriptedEngine([looping()])
     worker.run_request(request(tmp_path, wav), engine=engine, guard=QualityGuard())
@@ -494,6 +496,7 @@ def whole_file_request(tmp_path: Path, wav: Path, **variant: JsonValue) -> Worke
     return req
 
 
+@pytest.mark.macos
 def test_main_only_flags_a_whole_file_hypothesis_whose_engine_reports_no_windows(tmp_path: Path, wav: Path) -> None:
     req = whole_file_request(tmp_path, wav)
     assert worker.main([str(tmp_path / "request.json")]) == 0
@@ -504,6 +507,7 @@ def test_main_only_flags_a_whole_file_hypothesis_whose_engine_reports_no_windows
     assert worker.default_guard(req) is not None
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize(
     ("always", "text", "flags", "spans"),
     [
@@ -530,6 +534,7 @@ def test_main_repairs_the_looped_window_of_a_whole_file_hypothesis(
     assert (only.text, only.flags, only.anomaly_spans) == (text, flags, spans)
 
 
+@pytest.mark.macos
 def test_main_guards_by_default_and_the_request_can_opt_out(tmp_path: Path, wav: Path) -> None:
     for guard in (True, False):
         base = tmp_path / str(guard)

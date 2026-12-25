@@ -252,6 +252,7 @@ def test_external_rttm_with_the_wrong_uri_is_never_read_as_no_speech(tmp_path: P
     assert _turns_for(path, "x") == ()
 
 
+@pytest.mark.macos
 def test_production_backend_reads_what_the_real_diarize_worker_stores(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

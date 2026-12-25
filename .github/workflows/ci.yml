@@ -13,9 +13,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Everything that needs no Mac: GitHub has few macOS runners.
   check:
     name: make check
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,7 +36,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-sync zizmor --quiet .github
-      - run: make check
+      # 96% is the floor for the whole suite, which the macOS job holds on main; 95 is what these tests reach without
+      # the ones that need a Mac.
+      - run: make check PYTEST_ARGS='-m "not macos" --cov-fail-under=95'
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - name: Say where the macOS tests run
+        if: github.event_name == 'pull_request'
+        run: |
+          message="The tests marked macos do not run on a pull request. A push from a Mac should have run them in check; \
+          nothing here confirms it. After a push from anywhere else (Dependabot, a cloud agent) main is the first to \
+          run them."
+          echo "::notice::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
+  # The whole suite on a Mac, on main only: GitHub has few macOS runners.
+  macos:
+    name: macOS tests
+    if: github.event_name == 'push'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - run: make test
       - name: Coverage summary
         if: ${{ !cancelled() }}
         run: uv run --no-sync coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
@@ -52,20 +82,38 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
   # The one required check, so jobs can be added or renamed without touching the branch ruleset
-  # (tests/test_ci_gate.py). A skipped job (dependency review on a push) passes; any other result fails, including
-  # `abandoned`, which a job gets when no runner ever picks it up.
+  # (tests/test_ci_gate.py). A skipped job (dependency review on a push, macOS tests on a pull request) passes; any
+  # other result fails, including `abandoned`, which a job gets when no runner ever picks it up. On main, when that is
+  # all that went wrong, the gate cancels the run: it ends neither passed nor failed, since nothing says the code is
+  # wrong.
   gate:
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [check, dependency-review]
+    needs: [check, macos, dependency-review]
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
+    permissions:
+      actions: write
     steps:
       - name: Require every job to have passed or been skipped
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          MACOS: ${{ needs.macos.result }}
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo "$RESULTS"
+          failed=0
           for result in $RESULTS; do
-            case "$result" in success | skipped) ;; *) exit 1 ;; esac
+            case "$result" in success | skipped) ;; *) failed=$((failed + 1)) ;; esac
           done
+          [ "$failed" -gt 0 ] || exit 0
+          if [ "$MACOS" = abandoned ]; then
+            echo "::error::No Mac picked up 'macOS tests', so they did not run. Re-run the failed jobs."
+            if [ "$EVENT" = push ] && [ "$failed" -eq 1 ]; then
+              gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+              # The cancellation ends this step.
+              sleep 120
+            fi
+          fi
+          exit 1

@@ -170,6 +170,7 @@ def _group_gone(pgid: int) -> bool:
     return _gone(lambda: os.killpg(pgid, 0))
 
 
+@pytest.mark.macos
 def test_memory_watch_kills_a_hog_and_its_whole_group(script: Path, tmp_path: Path) -> None:
     pid_file = tmp_path / "pids"
     watch = proc.MemoryWatch(600 * MIB, poll_s=0.1, available_percent=_plenty)
@@ -187,6 +188,7 @@ def test_memory_watch_kills_a_hog_and_its_whole_group(script: Path, tmp_path: Pa
     assert _gone(lambda: os.kill(helper, 0))
 
 
+@pytest.mark.macos
 def test_memory_watch_stops_the_child_when_the_machine_runs_short(script: Path, tmp_path: Path) -> None:
     pid_file = tmp_path / "pid"
     watch = proc.MemoryWatch(1 << 40, poll_s=0.1, available_percent=lambda: 7)
@@ -200,6 +202,7 @@ def test_memory_watch_stops_the_child_when_the_machine_runs_short(script: Path, 
     assert _group_gone(int(pid_file.read_text(encoding="utf-8")))
 
 
+@pytest.mark.macos
 def test_memory_watch_collects_output_across_polls(script: Path) -> None:
     watch = proc.MemoryWatch(1 << 40, poll_s=0.1, available_percent=_plenty)
     result = proc.run([sys.executable, str(script), "chatty"], timeout_s=30, memory_watch=watch)
@@ -208,6 +211,7 @@ def test_memory_watch_collects_output_across_polls(script: Path) -> None:
     assert result.stderr == "é" * 300_000
 
 
+@pytest.mark.macos
 def test_memory_watch_feeds_stdin_across_polls(script: Path) -> None:
     # Larger than a pipe buffer and read only after several polls, so the write spans retried communicate() calls.
     data = "abc" * 400_000
@@ -216,6 +220,7 @@ def test_memory_watch_feeds_stdin_across_polls(script: Path) -> None:
     assert result.stdout == f"{len(data)}:abc"
 
 
+@pytest.mark.macos
 def test_memory_watch_still_times_out(script: Path, tmp_path: Path) -> None:
     pid_file = tmp_path / "pid"
     watch = proc.MemoryWatch(1 << 40, poll_s=0.4, available_percent=_plenty)
@@ -250,6 +255,7 @@ def test_without_a_watch_nothing_polls(script: Path, monkeypatch: pytest.MonkeyP
     assert timeouts == [30]
 
 
+@pytest.mark.macos
 def test_a_child_that_exits_as_a_trigger_fires_is_collected_not_reported_killed(script: Path) -> None:
     waits: list[float | None] = []
     original = subprocess.Popen.communicate
@@ -298,6 +304,7 @@ def _serve(script: Path, pid_file: Path, mode: str = "serve") -> list[str]:
     return [sys.executable, str(script), mode, str(pid_file)]
 
 
+@pytest.mark.macos
 def test_background_kills_the_whole_group_on_a_normal_exit(script: Path, tmp_path: Path) -> None:
     pid_file, log = tmp_path / "pids", tmp_path / "server.log"
     watch = proc.MemoryWatch(1 << 40, poll_s=0.05, available_percent=_plenty)
@@ -315,6 +322,7 @@ def test_background_kills_the_whole_group_on_a_normal_exit(script: Path, tmp_pat
     assert (server.peak_footprint_bytes or 0) > MIB
 
 
+@pytest.mark.macos
 def test_background_kills_the_whole_group_when_the_block_raises(script: Path, tmp_path: Path) -> None:
     pid_file = tmp_path / "pids"
     watch = proc.MemoryWatch(1 << 40, poll_s=0.05, available_percent=_plenty)
@@ -329,6 +337,7 @@ def test_background_kills_the_whole_group_when_the_block_raises(script: Path, tm
     assert _all_gone(*_pids(pid_file))
 
 
+@pytest.mark.macos
 def test_background_escalates_to_sigkill_after_the_grace(script: Path, tmp_path: Path) -> None:
     pid_file = tmp_path / "pids"
     watch = proc.MemoryWatch(1 << 40, poll_s=0.05, available_percent=_plenty)
@@ -373,6 +382,7 @@ def test_a_footprint_breach_kills_the_group_and_is_raised_chained_to_the_block_e
     assert _all_gone(*_pids(pid_file))
 
 
+@pytest.mark.macos
 def test_an_available_memory_breach_is_raised_at_a_clean_exit(script: Path, tmp_path: Path) -> None:
     pid_file = tmp_path / "pids"
     short = {"now": False}
@@ -391,6 +401,7 @@ def test_an_available_memory_breach_is_raised_at_a_clean_exit(script: Path, tmp_
     assert _all_gone(*_pids(pid_file))
 
 
+@pytest.mark.macos
 def test_a_child_that_exits_on_its_own_is_not_alive_and_exits_cleanly(script: Path, tmp_path: Path) -> None:
     watch = proc.MemoryWatch(1 << 40, poll_s=0.05, available_percent=_plenty)
     with proc.background(
@@ -429,6 +440,7 @@ class _InterruptError(Exception):
     pass
 
 
+@pytest.mark.macos
 def test_an_interrupt_during_the_grace_still_kills_the_group(script: Path, tmp_path: Path) -> None:
     def interrupt(_signum: int, _frame: object) -> None:
         raise _InterruptError
@@ -467,6 +479,7 @@ def _locked(path: Path) -> bool:
     return False
 
 
+@pytest.mark.macos
 def test_a_passed_lock_stays_held_while_the_child_runs_and_frees_when_it_ends(script: Path, tmp_path: Path) -> None:
     lock = tmp_path / "lock"
     pid_file = tmp_path / "pids"

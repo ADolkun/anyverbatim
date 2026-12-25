@@ -50,6 +50,7 @@ def plenty(_: Path) -> int:
     return 100 * GB
 
 
+@pytest.mark.macos
 def test_asr_runs_the_real_worker_with_the_shared_plan_and_resumes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

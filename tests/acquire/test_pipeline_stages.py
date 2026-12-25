@@ -962,6 +962,7 @@ def test_an_interrupted_asr_run_resumes_in_its_own_folder(session_kit: SessionKi
     assert len(worker_dirs(session_kit)) == 1
 
 
+@pytest.mark.macos
 def test_the_memory_cap_reaches_the_worker_but_does_not_miss_the_stored_asr(
     session_kit: SessionKit, worker: FakeWorker
 ) -> None:
