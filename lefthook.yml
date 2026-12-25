@@ -49,8 +49,8 @@ check:
     - name: private
       fail_text: 'Remove the private data it names; never commit it.'
       run: uv run --locked python scripts/check_private.py --all-tracked
-    # A pull request on GitHub runs no Mac, so these run at the push and at landing, on the owner's Mac. Elsewhere the
-    # job passes saying they did not run, since CI calls the same `check`.
+    # Our pull requests run no Mac on GitHub, so these run at the push and at landing, on the owner's Mac. Off macOS
+    # the job passes saying they did not run, since CI calls the same `check`.
     - name: macos-tests
       tags: [macos]
       fail_text: 'Fix what the failing test names; only a Mac runs it.'
