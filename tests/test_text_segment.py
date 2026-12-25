@@ -680,3 +680,17 @@ def test_an_opening_mark_at_a_language_change_goes_with_the_run_it_opens() -> No
     english.append(Token(quoted[0].text, quoted[0].start, quoted[0].end))
     sentences = seg.segment_tokens([*english, *quoted[1:]], "en")
     assert [(s.text, s.language) for s in sentences] == [("we left.", None), ("“我们走吧。”", "zh")]
+
+
+@pytest.mark.parametrize(
+    ("language", "text", "parts", "whole"),
+    [
+        ("zh", "我们看好", ["我", "我们", "看好"], "我们"),
+        ("en", "it's fine", [" it", " it's", " fine"], "it's"),
+    ],
+)
+def test_a_restarted_word_leaves_the_text_to_the_word_that_spells_it(
+    language: str, text: str, parts: list[str], whole: str
+) -> None:
+    tokens, _ = align(text, parts, language)
+    assert (whole, True) in [(word.strip(), timed) for word, timed in timing(tokens)]

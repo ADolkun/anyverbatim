@@ -252,26 +252,34 @@ def word_spans(text: str, words: Sequence[TimedWord]) -> dict[int, tuple[int, in
             word_run_sizes.append(len(run))
             word_units += (char.casefold() for char in run)
             owners += [index] * len(run)
-    pairs = _matched_units(
-        [text[a:b].casefold() for a, b in text_units], [b - a for a, b in text_runs], word_units, word_run_sizes
-    )
-    hits: dict[int, list[int]] = {}
-    for text_unit, word_unit in pairs:
-        hits.setdefault(owners[word_unit], []).append(text_unit)
     sizes = [0] * len(words)
     firsts = [0] * len(words)
     for position, owner in enumerate(owners):
         if not sizes[owner]:
             firsts[owner] = position
         sizes[owner] += 1
-    candidates = {
-        index: units
-        for index, units in hits.items()
-        if len(units) == sizes[index]
-        and units[-1] - units[0] == len(units) - 1
-        and not _spans_a_space(text, text_units, units, word_run_of[firsts[index] : firsts[index] + sizes[index]])
-    }
-    accepted = _whole_runs(candidates, [b - a for a, b in text_runs])
+    text_chars = [text[a:b].casefold() for a, b in text_units]
+    text_run_sizes = [b - a for a, b in text_runs]
+
+    def matched(pairs: list[tuple[int, int]]) -> dict[int, list[int]]:
+        hits: dict[int, list[int]] = {}
+        for text_unit, word_unit in pairs:
+            hits.setdefault(owners[word_unit], []).append(text_unit)
+        candidates = {
+            index: units
+            for index, units in hits.items()
+            if len(units) == sizes[index]
+            and units[-1] - units[0] == len(units) - 1
+            and not _spans_a_space(text, text_units, units, word_run_of[firsts[index] : firsts[index] + sizes[index]])
+        }
+        return _whole_runs(candidates, text_run_sizes)
+
+    accepted = matched(_matched_units(text_chars, text_run_sizes, word_units, word_run_sizes))
+    if len(accepted) < len(words):
+        # Pairing the shared ends hands a restarted word's text to its first saying (我 before 我们); the run diff does
+        # not, so whichever times more of the text is kept.
+        by_runs = matched(_diffed_units(text_chars, text_run_sizes, word_units, word_run_sizes))
+        accepted = max(accepted, by_runs, key=lambda found: sum(map(len, found.values())))
     return {index: (text_units[units[0]][0], text_units[units[-1]][1]) for index, units in accepted.items()}
 
 
