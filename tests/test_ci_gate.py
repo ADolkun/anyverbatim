@@ -71,8 +71,12 @@ def test_the_gate_passes_no_missing_mac_and_cancels_main_only_for_that(
     assert calls == ("run cancel 7 --repo owner/repo\n" if cancels else "")
 
 
-def test_the_gate_and_the_mac_job_agree_on_whose_pull_request_needs_a_mac() -> None:
+def test_a_mac_is_required_by_the_pull_requests_author() -> None:
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    condition = jobs["gate"]["steps"][0]["env"]["DEPENDABOT"].removeprefix("${{ ").removesuffix(" }}")
+    # The author: `github.actor` is whoever last updated the branch.
+    condition = "github.event.pull_request.user.login == 'dependabot[bot]'"
 
+    assert jobs["gate"]["steps"][0]["env"]["DEPENDABOT"] == f"${{{{ {condition} }}}}"
     assert jobs["macos"]["if"] == f"github.event_name == 'push' || {condition}"
+    # The landing script looks for the job by this name.
+    assert jobs["macos"]["name"] == "macOS tests"

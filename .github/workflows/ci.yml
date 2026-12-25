@@ -52,14 +52,15 @@ jobs:
             runs them, and CI gate requires it to pass."
           else
             message="The tests marked macos do not run on this pull request here. check runs them on the owner's Mac, \
-            at a push and at landing; nothing here confirms either. For a pull request merged by hand on GitHub, main \
-            may be the first to run them."
+            at a push and at landing of our own; nothing here confirms either. For a fork's pull request main is the \
+            first to run them, and for one merged by hand on GitHub it may be."
           fi
           echo "::notice::$message"
           echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
-  # The whole suite on a Mac, on main and on Dependabot's pull requests: GitHub has few macOS runners, but no code of
-  # another author runs on the owner's Mac. The author, not the actor, who is whoever last updated the branch.
+  # The whole suite on a Mac, on main and on Dependabot's pull requests: GitHub has few macOS runners, but the check
+  # before a landing runs no code of another author on the owner's Mac. A fork's pull request gets no Mac here, so main
+  # is the first to run its macOS tests. The author, not the actor, who is whoever last updated the branch.
   macos:
     name: macOS tests
     if: github.event_name == 'push' || github.event.pull_request.user.login == 'dependabot[bot]'
@@ -90,10 +91,11 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
   # The one required check, so jobs can be added or renamed without touching the branch ruleset
-  # (tests/test_ci_gate.py). A skipped job (dependency review on a push, macOS tests on our own pull request) passes,
-  # but not macOS tests on Dependabot's; any other result fails, including `abandoned`, which a job gets when no runner
-  # ever picks it up. On main, when that is all that went wrong, the gate cancels the run: it ends neither passed nor
-  # failed, since nothing says the code is wrong.
+  # (tests/test_ci_gate.py). A skipped job (dependency review on a push, macOS tests on our own or a fork's pull
+  # request) passes, but not macOS tests on Dependabot's; any other result fails, including `abandoned`, which a job
+  # gets when no runner ever picks it up. For a fork's pull request, main is the first to run the macOS tests. On main,
+  # when a missing Mac is all that went wrong, the gate cancels the run: it ends neither passed nor failed, since
+  # nothing says the code is wrong.
   gate:
     name: CI gate
     if: ${{ !cancelled() }}
