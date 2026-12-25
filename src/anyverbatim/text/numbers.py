@@ -14,7 +14,7 @@ from typing import Literal
 import cn2an
 
 # Part of the stage key of every stage that reads quantities: bump it on any change to what is a token or its value.
-VERSION = "numbers-v3"
+VERSION = "numbers-v4"
 
 QKind = Literal["number", "currency", "percent", "ticker", "cjk_quantity"]
 
@@ -330,6 +330,7 @@ TIMES_OF_DAY = ("上午", "下午", "晚上", "早上", "凌晨", "中午", "傍
 # A lone numeral joined to a figure by one of these is that range's other end: the 三 of 三到五个.
 RANGE_LINKS = frozenset("到至～~-—、")
 _LINKABLE = frozenset("一二两三四五六七八九十")
+_DASHES = frozenset("-−")
 # Only these make a range whose start shares its end's 万 or 亿; 、 lists figures as often as it spans them.
 _SCALE_LINKS = frozenset("到至～~-—")
 _TRAILING_MAGNITUDE = re.compile("[万亿]+$")
@@ -603,14 +604,24 @@ def _cjk_quantities(text: str, match: re.Match[str]) -> list[Quantity]:
     return [] if quantity is None else [quantity]
 
 
-def _number_quantity(match: re.Match[str]) -> Quantity:
+def _joins_two_figures(match: re.Match[str], found: list[Quantity], lone: list[tuple[int, int]]) -> bool:
+    """Whether a number's dash links it to the quantity before it (10亿-20亿, 三-5个) and so is no minus sign."""
+    if match.group("sign") not in _DASHES:
+        return False
+    start = match.start()
+    after_figure = bool(found) and found[-1].token.kind != "ticker" and found[-1].token.char_end == start
+    return after_figure or any(span[1] == start for span in lone)
+
+
+def _number_quantity(match: re.Match[str], *, linked: bool) -> Quantity:
     digits = _ascii_digits(match.group("digits"))
     magnitude, percent = match.group("magnitude") or "", match.group("percent")
     en_magnitude = (match.group("en_magnitude") or "").strip().casefold()
     exponent = magnitude_exponent(magnitude) + _EN_MAGNITUDE.get(en_magnitude, 0)
     if exponent:
         digits = _plain(Decimal(digits) * Decimal(10) ** exponent)
-    sign = (match.group("sign") or match.group("sign2") or "").replace("−", "-")
+    start = match.start() + linked
+    sign = ((None if linked else match.group("sign")) or match.group("sign2") or "").replace("−", "-")
     symbol = match.group("currency") or ""
     measure = match.group("measure") or ""
     shown = measure
@@ -622,17 +633,14 @@ def _number_quantity(match: re.Match[str]) -> Quantity:
     written = _ascii_digits(match.group("digits"))
     round_figure = written == _ROUND_DIGITS or (bool(magnitude) and written in _ROUND_DIGITS_BEFORE_MAGNITUDE)
     rough = (
-        _ji_or_shu_before(text, match.start())
-        and not sign
-        and round_figure
-        and not _month_after_shu(text, match.start(), measure)
+        _ji_or_shu_before(text, start) and not sign and round_figure and not _month_after_shu(text, start, measure)
     ) or _ji_after(text, match.end())
     if rough:
         itn = _ROUGH + itn
     kind: QKind = "percent" if percent else "currency" if symbol or shown in _CURRENCY_WORDS else "number"
     run_end = match.end("magnitude") if magnitude else match.end("digits")
     return Quantity(
-        QToken(match.start(), match.end(), match.group(0), itn, kind),
+        QToken(start, match.end(), text[start : match.end()], itn, kind),
         "",
         (match.start("digits"), run_end),
         match.group("measure") or ("%" if percent else ""),
@@ -767,7 +775,7 @@ def quantities(text: str) -> list[Quantity]:
             if not quantities and match.group(0) in _LINKABLE:
                 lone.append(match.span())
         elif match.group("number") is not None:
-            found.append(_number_quantity(match))
+            found.append(_number_quantity(match, linked=_joins_two_figures(match, found, lone)))
             fused = _fused_symbol(text, match.end())
             if fused is not None:
                 found.append(_bare(fused))

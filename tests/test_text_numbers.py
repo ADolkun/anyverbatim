@@ -179,6 +179,26 @@ def test_dates_and_identifiers_are_not_split_into_signed_numbers() -> None:
     assert surfaces("2024-10-01 abc123") == ["2024", "10", "01"]
 
 
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("10亿-20亿", ["1000000000", "2000000000"]),
+        ("10%-20%", ["10%", "20%"]),
+        ("5元−10元", ["5元", "10元"]),
+        ("2万-3万", ["20000", "30000"]),
+        ("两万-3万", ["20000", "30000"]),
+        ("三-5个", ["3", "5个"]),
+        ("$10-$20", ["$10", "$20"]),
+        ("10亿-$20亿", ["1000000000", "$2000000000"]),
+        ("利润-5%", ["-5%"]),
+        ("降到-5度", ["-5度"]),
+        ("SPY -5%", ["SPY", "-5%"]),
+    ],
+)
+def test_a_dash_after_a_figure_links_it_and_is_no_minus_sign(text: str, values: list[str]) -> None:
+    assert [t.value_itn for t in quantity_tokens(text)] == values
+
+
 def test_digit_and_chinese_forms_of_a_quantity_share_one_value() -> None:
     forms = ["一百五十期", "150期", "三点五亿股", "3.5亿股"]
     values = [quantity_tokens(f)[0].value_itn for f in forms]
