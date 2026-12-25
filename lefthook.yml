@@ -122,7 +122,7 @@ commit-msg:
       fail_text: "Reword the message as named above, or fix the git config key standards.commit-msg-check."
 
 pre-push:
-  commands:
+  scripts:
     # The `docs` job is this check, and fails where this one says "skipped".
     stack-intel-doc-check:
       skip: true
