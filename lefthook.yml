@@ -84,7 +84,7 @@ pre-commit:
       glob: "*.{py,pyi}"
       run: uv run --locked ruff format --check --force-exclude {staged_files}
       skip: [merge, rebase]
-    # The shared comment rules alone: the whole `new-lines` run takes about 4 s of the 5 a commit hook may. Unlike it,
+    # The shared comment rules alone: the whole `new-lines` run takes about 2 s of the 5 a commit hook may. Unlike it,
     # this reads no [[off]] and obeys `ast-grep-ignore`: give an opted-out path an `exclude` here; the push refuses the rest.
     - name: comments
       fail_text: 'Delete the banner or marker; a suppression names its rule and says why.'
@@ -105,6 +105,6 @@ pre-push:
       skip: true
   jobs:
     - name: check
-      script: ../../.standards/pre-push.sh
+      script: standards.sh
       runner: sh
       use_stdin: true
