@@ -535,6 +535,7 @@ def test_the_local_server_runs_pinned_bounded_and_under_the_worker_lock(rig: Rig
     assert record["candidate"] == "l-qwen35-9b"
 
 
+@pytest.mark.macos
 def test_a_present_snapshot_skips_the_disk_gate_but_still_goes_through_the_download(rig: Rig) -> None:
     assert LOCAL.revision is not None
     snapshot = disk.repo_dir(rig.cache, LOCAL.model) / "snapshots" / LOCAL.revision
@@ -547,6 +548,7 @@ def test_a_present_snapshot_skips_the_disk_gate_but_still_goes_through_the_downl
     assert rig.downloads == [(LOCAL.model, LOCAL.revision, rig.cache)]
 
 
+@pytest.mark.macos
 def test_sigterm_during_the_run_leaves_through_the_servers_exit(rig: Rig) -> None:
     before = signal.getsignal(signal.SIGTERM)
 
@@ -593,6 +595,7 @@ def test_a_claude_candidate_has_no_server(rig: Rig) -> None:
         pytest.fail("the server must not start")
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize(
     ("trigger", "fix"), [("footprint", "memory_cap_gib"), ("available", "close memory-heavy apps")]
 )
@@ -608,6 +611,7 @@ def test_a_watch_breach_becomes_an_engine_memory_error(rig: Rig, trigger: Memory
     assert not _lock_is_held()
 
 
+@pytest.mark.macos
 def test_a_server_that_exits_before_it_is_ready_names_its_log(rig: Rig) -> None:
     rig.server = FakeServer(alive=False)
     rig.directory.mkdir()
@@ -619,6 +623,7 @@ def test_a_server_that_exits_before_it_is_ready_names_its_log(rig: Rig) -> None:
         pytest.fail("the server never became ready")
 
 
+@pytest.mark.macos
 def test_a_server_that_never_answers_times_out(rig: Rig) -> None:
     rig.answers = [False] * 1000
     seams = replace(rig.seams(), ready_timeout_s=0.0)
@@ -629,6 +634,7 @@ def test_a_server_that_never_answers_times_out(rig: Rig) -> None:
         pytest.fail("the server never became ready")
 
 
+@pytest.mark.macos
 def test_the_worker_lock_is_not_shared_with_a_second_holder(rig: Rig) -> None:
     with local_server(LOCAL, rig.cache, rig.directory, seams=rig.seams()):
         fd = os.open(paths.locks_dir() / "mlx-worker.lock", os.O_RDWR)

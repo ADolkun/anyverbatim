@@ -266,6 +266,7 @@ def test_an_unprompted_decode_is_never_decoded_again(hypothesis: str, language: 
     assert raw.flags == ()
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize(
     ("again", "text", "flags"),
     [(RESULT, "示例，你好", ("prompt_echo",)), (windows(), "", ("prompt_echo", "empty_output"))],
@@ -376,6 +377,7 @@ def test_a_single_window_is_decoded_with_the_production_call_and_never_the_promp
     assert raw.windows == (Window(0.0, 1.0, 1),)
 
 
+@pytest.mark.macos
 def test_the_worker_repairs_a_looped_window_of_a_whole_file_decode(tmp_path: Path, fake: FakeWhisper) -> None:
     loop = "风险限制" * 8
     looped = [{"word": c, "start": 10.0 + i * 0.25, "end": 10.25 + i * 0.25} for i, c in enumerate(loop)]
@@ -566,6 +568,7 @@ def test_the_registry_pins_the_default_cache_revision() -> None:
         )
 
 
+@pytest.mark.macos
 def test_the_worker_decodes_a_whole_file_in_one_call_with_absolute_times(tmp_path: Path, fake: FakeWhisper) -> None:
     wav = write_silence(tmp_path / "-dash.wav", 12.0)
     out = tmp_path / "out"
@@ -599,6 +602,7 @@ def test_detecting_before_loading_is_a_programming_error(fake: FakeWhisper) -> N
         engine.detect_language(AUDIO)
 
 
+@pytest.mark.macos
 def test_the_worker_decodes_runs_with_their_language_and_no_zh_prompt(
     tmp_path: Path, fake: FakeWhisper, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -777,6 +781,7 @@ def test_a_chunk_decoded_in_one_window_is_returned_untouched(fake: FakeWhisper) 
     assert raw.windows == (Window(0.0, 5.0, 3),)
 
 
+@pytest.mark.macos
 def test_the_worker_merges_a_seam_echo_and_repairs_a_looped_window_after_it(tmp_path: Path, fake: FakeWhisper) -> None:
     looped: list[SeamWord] = [(c, 15.0 + i * 0.25, 15.25 + i * 0.25) for i, c in enumerate("风险限制" * 8)]
     fake.results = [

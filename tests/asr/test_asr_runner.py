@@ -59,6 +59,7 @@ def test_worker_argv_isolates_the_working_directory() -> None:
     assert argv == [sys.executable, "-P", "-m", "anyverbatim.asr.worker", "/tmp/req.json"]
 
 
+@pytest.mark.macos
 def test_a_real_worker_subprocess_produces_hypotheses_and_resumes(tmp_path: Path) -> None:
     request = make_request(tmp_path)
     first = runner.run_worker(request)
@@ -76,6 +77,7 @@ def test_a_real_worker_subprocess_produces_hypotheses_and_resumes(tmp_path: Path
     assert first.hypotheses.read_text(encoding="utf-8").splitlines() == lines
 
 
+@pytest.mark.macos
 def test_only_a_completed_run_of_the_same_request_counts_as_finished(tmp_path: Path) -> None:
     request = make_request(tmp_path)
     assert runner.finished(request) is None
@@ -94,6 +96,7 @@ def test_only_a_completed_run_of_the_same_request_counts_as_finished(tmp_path: P
     assert runner.finished(request) is None, "an interrupted run leaves no metrics"
 
 
+@pytest.mark.macos
 def test_a_folder_of_the_same_request_is_restamped_for_a_moved_wav_and_no_other(tmp_path: Path) -> None:
     request = make_request(tmp_path)
     runner.run_worker(request)
@@ -110,6 +113,7 @@ def test_a_folder_of_the_same_request_is_restamped_for_a_moved_wav_and_no_other(
     assert (again.metrics.chunks_decoded, again.metrics.chunks_skipped) == (0, 2)
 
 
+@pytest.mark.macos
 def test_the_error_report_travels_to_the_parent(tmp_path: Path) -> None:
     request = make_request(tmp_path, fail_on_call=2)
     with pytest.raises(EngineError, match=r"fake worker failed \(EngineError\):.*f1 chunk 1.*fake decoder exploded"):
@@ -117,6 +121,7 @@ def test_the_error_report_travels_to_the_parent(tmp_path: Path) -> None:
     assert (tmp_path / "out" / ERROR_FILE).is_file()
 
 
+@pytest.mark.macos
 def test_a_stale_error_report_is_not_blamed_on_the_next_worker(tmp_path: Path) -> None:
     stale = tmp_path / "out" / ERROR_FILE
     stale.parent.mkdir()
@@ -129,6 +134,7 @@ def test_a_stale_error_report_is_not_blamed_on_the_next_worker(tmp_path: Path) -
     assert "earlier run" not in str(caught.value)
 
 
+@pytest.mark.macos
 def test_the_request_is_written_only_once_the_lock_is_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     request = make_request(tmp_path)
     request_path = tmp_path / "out" / REQUEST_FILE
@@ -150,6 +156,7 @@ def test_the_request_is_written_only_once_the_lock_is_held(tmp_path: Path, monke
     assert seen == [False, True]
 
 
+@pytest.mark.macos
 def test_the_worker_runs_in_its_output_folder_given_an_absolute_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -174,6 +181,7 @@ def test_the_worker_runs_in_its_output_folder_given_an_absolute_request(
     assert written.fingerprint() == absolute.fingerprint()
 
 
+@pytest.mark.macos
 def test_a_worker_that_dies_without_a_report_still_raises(tmp_path: Path) -> None:
     stub = tmp_path / "stub.sh"
     stub.write_text("#!/bin/sh\necho oom killed >&2\nexit 3\n", encoding="utf-8")
@@ -182,6 +190,7 @@ def test_a_worker_that_dies_without_a_report_still_raises(tmp_path: Path) -> Non
         runner.run_worker(make_request(tmp_path), python=str(stub))
 
 
+@pytest.mark.macos
 def test_a_clean_exit_without_metrics_raises(tmp_path: Path) -> None:
     stub = tmp_path / "stub.sh"
     stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -190,6 +199,7 @@ def test_a_clean_exit_without_metrics_raises(tmp_path: Path) -> None:
         runner.run_worker(make_request(tmp_path), python=str(stub))
 
 
+@pytest.mark.macos
 def test_timeout_is_three_times_the_audio_plus_half_an_hour(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert mlx_worker.timeout_s(100.0) == 2100.0
     seen: list[float] = []
@@ -227,6 +237,7 @@ def test_every_worker_runs_under_a_memory_watch_defaulting_to_half_the_ram(
     assert written.memory_cap_bytes == 3 * GIB
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize(
     ("trigger", "fix"),
     [("footprint", "use a smaller engine, or raise asr.memory_cap_gib"), ("available", "close memory-heavy apps")],
@@ -281,12 +292,14 @@ def test_a_cap_above_90_percent_of_ram_is_refused(monkeypatch: pytest.MonkeyPatc
         runner.memory_cap_bytes(gib)
 
 
+@pytest.mark.macos
 def test_the_worker_reports_its_own_peak_footprint(tmp_path: Path) -> None:
     result = runner.run_worker(make_request(tmp_path))
     assert result.metrics.peak_footprint_bytes is not None
     assert result.metrics.peak_footprint_bytes > 0
 
 
+@pytest.mark.macos
 def test_an_unreadable_wav_is_refused_before_spawning(tmp_path: Path) -> None:
     junk = tmp_path / "junk.wav"
     junk.write_bytes(b"not audio")

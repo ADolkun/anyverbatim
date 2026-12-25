@@ -101,6 +101,7 @@ def test_consecutive_same_language_chunks_merge_into_runs() -> None:
     assert plan_runs([]) == []
 
 
+@pytest.mark.macos
 def test_each_run_is_decoded_once_with_its_language_on_its_slice_with_absolute_times(tmp_path: Path, wav: Path) -> None:
     engine = DetectingEngine([ZH, ZH, EN, ZH])
     rows = run(tmp_path, engine, lid("runs"), job(wav, languages=("zh", "en")))
@@ -116,6 +117,7 @@ def test_each_run_is_decoded_once_with_its_language_on_its_slice_with_absolute_t
     assert [r.flags for r in rows] == [(), ("forced_cut",), ()]
 
 
+@pytest.mark.macos
 def test_detection_is_restricted_to_the_files_allowed_set(tmp_path: Path, wav: Path) -> None:
     japanese = {"zh": 0.3, "en": 0.1, "ja": 0.6}
     rows = run(tmp_path, DetectingEngine([japanese] * 4), lid("runs"), job(wav, languages=("zh", "en")))
@@ -124,6 +126,7 @@ def test_detection_is_restricted_to_the_files_allowed_set(tmp_path: Path, wav: P
     assert [r.language for r in unrestricted] == ["ja"]
 
 
+@pytest.mark.macos
 def test_per_chunk_detection_decodes_every_chunk_with_its_own_language(tmp_path: Path, wav: Path) -> None:
     engine = DetectingEngine([ZH, ZH, EN, ZH])
     rows = run(tmp_path, engine, lid("chunk"), job(wav, languages=("zh", "en")))
@@ -137,6 +140,7 @@ def test_per_chunk_detection_decodes_every_chunk_with_its_own_language(tmp_path:
     ]
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize("mode", ["chunk", "runs"])
 def test_a_declared_language_wins_over_detection(tmp_path: Path, wav: Path, mode: str) -> None:
     engine = DetectingEngine()
@@ -148,6 +152,7 @@ def test_a_declared_language_wins_over_detection(tmp_path: Path, wav: Path, mode
         assert [(r.start, r.end) for r in rows] == [(1.0, 15.0)]
 
 
+@pytest.mark.macos
 def test_the_pass_policy_decodes_a_declared_language_without_detection(tmp_path: Path, wav: Path) -> None:
     engine = DetectingEngine()
     rows = run(tmp_path, engine, definition(), job(wav, language="zh"))
@@ -156,6 +161,7 @@ def test_the_pass_policy_decodes_a_declared_language_without_detection(tmp_path:
     assert [(r.language, r.language_prob) for r in rows] == [("zh", None)] * 4
 
 
+@pytest.mark.macos
 def test_a_finished_runs_output_resumes_without_loading_or_detecting(tmp_path: Path, wav: Path) -> None:
     run(tmp_path, DetectingEngine([ZH, ZH, EN, ZH]), lid("runs"), job(wav))
     again = DetectingEngine()
@@ -165,6 +171,7 @@ def test_a_finished_runs_output_resumes_without_loading_or_detecting(tmp_path: P
     assert (metrics.chunks_decoded, metrics.chunks_skipped) == (0, 3)
 
 
+@pytest.mark.macos
 def test_an_interrupted_runs_output_detects_again_and_decodes_only_the_missing_runs(tmp_path: Path, wav: Path) -> None:
     rows = run(tmp_path, DetectingEngine([ZH, ZH, EN, ZH]), lid("runs"), job(wav))
     sink = tmp_path / "out" / HYPOTHESES_FILE
@@ -176,6 +183,7 @@ def test_an_interrupted_runs_output_detects_again_and_decodes_only_the_missing_r
     assert (metrics.chunks_decoded, metrics.chunks_skipped) == (2, 1)
 
 
+@pytest.mark.macos
 def test_runs_that_no_longer_match_the_detection_fail_loud(tmp_path: Path, wav: Path) -> None:
     rows = run(tmp_path, DetectingEngine([ZH, ZH, EN, ZH]), lid("runs"), job(wav))
     (tmp_path / "out" / HYPOTHESES_FILE).write_text(rows[0].model_dump_json() + "\n", encoding="utf-8")
@@ -210,6 +218,7 @@ def test_the_runs_guard_repairs_windows_like_the_whole_file_control(tmp_path: Pa
     assert [whole_call(h) for h in ("w-prod", "w-vad", "w-vad-lid", "w-runs-lid")] == [True, False, False, True]
 
 
+@pytest.mark.macos
 def test_a_runs_rows_anomaly_span_is_its_window_after_the_run_start(tmp_path: Path, wav: Path) -> None:
     class LoopingRuns(DetectingEngine):
         @override
@@ -285,6 +294,7 @@ def test_an_allowed_set_is_part_of_the_fingerprint() -> None:
     ).languages == ("zh",)
 
 
+@pytest.mark.macos
 def test_an_interrupted_per_chunk_output_detects_only_the_chunks_it_still_decodes(tmp_path: Path, wav: Path) -> None:
     rows = run(tmp_path, DetectingEngine([ZH, ZH, EN, ZH]), lid("chunk"), job(wav))
     sink = tmp_path / "out" / HYPOTHESES_FILE
@@ -297,6 +307,7 @@ def test_an_interrupted_per_chunk_output_detects_only_the_chunks_it_still_decode
     assert (metrics.chunks_decoded, metrics.chunks_skipped) == (2, 2)
 
 
+@pytest.mark.macos
 def test_the_per_chunk_guard_redecodes_the_halves_in_the_detected_language(tmp_path: Path, wav: Path) -> None:
     class SilentFirst(DetectingEngine):
         @override

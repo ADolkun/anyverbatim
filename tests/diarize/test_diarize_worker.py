@@ -65,6 +65,7 @@ class FakeMlx:
         self.calls.append("clear_cache")
 
 
+@pytest.mark.macos
 def test_fake_output_becomes_turns_and_float16_probabilities(tmp_path: Path) -> None:
     request = make_request(tmp_path, 4.0)
     metrics = worker.run_request(request)
@@ -86,6 +87,7 @@ def test_fake_output_becomes_turns_and_float16_probabilities(tmp_path: Path) -> 
     assert RunMetrics.model_validate_json((out / METRICS_FILE).read_text(encoding="utf-8")) == metrics
 
 
+@pytest.mark.macos
 def test_the_allocator_is_bounded_before_loading_and_emptied_after_every_file(tmp_path: Path) -> None:
     mlx = FakeMlx()
     request = make_request(tmp_path, 2.0, 2.0).model_copy(update={"memory_cap_bytes": 10 * GIB})
@@ -93,6 +95,7 @@ def test_the_allocator_is_bounded_before_loading_and_emptied_after_every_file(tm
     assert mlx.calls == ["cache_limit 0", f"memory_limit {int(10 * GIB * 0.85)}", "clear_cache", "clear_cache"]
 
 
+@pytest.mark.macos
 def test_a_rerun_skips_finished_files_without_loading_the_model(tmp_path: Path) -> None:
     log = tmp_path / "calls.log"
     request = make_request(tmp_path, 2.0, 3.0, calls_log=str(log))
@@ -113,12 +116,14 @@ def test_a_rerun_skips_finished_files_without_loading_the_model(tmp_path: Path) 
     assert not log.exists()
 
 
+@pytest.mark.macos
 def test_output_of_another_request_is_refused(tmp_path: Path) -> None:
     worker.run_request(make_request(tmp_path, 2.0))
     with pytest.raises(EngineError, match="diarizer changed"):
         worker.run_request(make_request(tmp_path, 2.0, threshold=0.6))
 
 
+@pytest.mark.macos
 def test_output_without_a_fingerprint_is_refused(tmp_path: Path) -> None:
     worker.run_request(make_request(tmp_path, 2.0))
     (tmp_path / "out" / FINGERPRINT_FILE).unlink()
@@ -137,6 +142,7 @@ def test_file_ids_differing_only_in_case_are_refused(tmp_path: Path) -> None:
         DiarizeRequest(diarizer=definition(), out_dir=str(tmp_path / "out"), files=jobs)
 
 
+@pytest.mark.macos
 def test_a_turns_file_written_for_another_id_is_refused(tmp_path: Path) -> None:
     worker.run_request(make_request(tmp_path, 2.0))
     out = tmp_path / "out"
@@ -148,6 +154,7 @@ def test_a_turns_file_written_for_another_id_is_refused(tmp_path: Path) -> None:
         protocol.read_file_diarization(out, "g0", "d-other")
 
 
+@pytest.mark.macos
 def test_a_turns_file_without_its_probabilities_is_not_skipped(tmp_path: Path) -> None:
     request = make_request(tmp_path, 2.0)
     worker.run_request(request)
@@ -173,6 +180,7 @@ def test_a_threshold_outside_zero_and_one_is_refused(tmp_path: Path) -> None:
         make_request(tmp_path, 2.0, threshold=1.5)
 
 
+@pytest.mark.macos
 def test_a_real_worker_subprocess_diarizes_and_resumes(tmp_path: Path) -> None:
     request = make_request(tmp_path, 2.0)
     first = runner.run_worker(request)
@@ -187,6 +195,7 @@ def test_a_real_worker_subprocess_diarizes_and_resumes(tmp_path: Path) -> None:
     assert (again.metrics.files_diarized, again.metrics.files_skipped) == (0, 1)
 
 
+@pytest.mark.macos
 def test_the_error_report_travels_to_the_parent(tmp_path: Path) -> None:
     with pytest.raises(EngineError, match=r"d-fake worker failed \(EngineError\): d-fake failed on f0"):
         runner.run_worker(make_request(tmp_path, 2.0, fail=True))
@@ -245,6 +254,7 @@ def test_the_memory_advice_names_a_lighter_diarizer_only_when_there_is_one() -> 
     assert runner._smaller(registry.get("d-nemotron-8bit").spec) == "split the recording into shorter files"
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize(
     ("trigger", "fix"),
     [
@@ -275,6 +285,7 @@ def test_a_memory_kill_becomes_an_engine_memory_error(
     assert isinstance(caught.value.__cause__, ProcMemoryExceeded)
 
 
+@pytest.mark.macos
 def test_a_real_worker_over_its_cap_is_killed_by_the_watch(tmp_path: Path) -> None:
     request = make_request(tmp_path, 2.0, sleep_s=5.0).model_copy(update={"memory_cap_bytes": 1})
     with pytest.raises(EngineMemoryError) as caught:

@@ -84,6 +84,7 @@ def fake_mlx(monkeypatch: pytest.MonkeyPatch) -> FakeMlx:
     return fake
 
 
+@pytest.mark.macos
 def test_the_allocator_is_bounded_before_load_and_emptied_after_every_chunk(tmp_path: Path, wav: Path) -> None:
     log = tmp_path / "calls.log"
     job = FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0), Chunk(3.0, 5.0)))
@@ -100,12 +101,14 @@ def test_the_allocator_is_bounded_before_load_and_emptied_after_every_chunk(tmp_
     ]
 
 
+@pytest.mark.macos
 def test_without_a_cap_only_the_cache_is_bounded(tmp_path: Path, wav: Path) -> None:
     mlx = FakeMlx()
     worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0),))), mlx=mlx)
     assert mlx.calls == [f"cache_limit {mlx_worker.CACHE_LIMIT_BYTES}", "clear_cache"]
 
 
+@pytest.mark.macos
 def test_main_bounds_the_mlx_allocator(tmp_path: Path, wav: Path, fake_mlx: FakeMlx) -> None:
     req = request(tmp_path, FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0),))).model_copy(
         update={"memory_cap_bytes": 1 << 30}
@@ -129,6 +132,7 @@ def test_the_memory_cap_does_not_change_the_fingerprint(tmp_path: Path, wav: Pat
     assert req.model_copy(update={"memory_cap_bytes": 1 << 30}).fingerprint() == req.fingerprint()
 
 
+@pytest.mark.macos
 def test_chunks_become_flushed_lines_with_absolute_times(tmp_path: Path, wav: Path) -> None:
     job = FileJob(
         id="f1",
@@ -153,6 +157,7 @@ def test_chunks_become_flushed_lines_with_absolute_times(tmp_path: Path, wav: Pa
     assert saved.max_rss_bytes > 0
 
 
+@pytest.mark.macos
 def test_whole_file_hypothesis_is_one_chunk(tmp_path: Path, wav: Path) -> None:
     worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav)), engine=definition(max_chunk_s=None)))
     (only,) = rows(tmp_path)
@@ -170,6 +175,7 @@ def test_file_ids_must_be_unique(tmp_path: Path, wav: Path) -> None:
         request(tmp_path, FileJob(id="f", wav=str(wav)), FileJob(id="f", wav=str(wav)))
 
 
+@pytest.mark.macos
 def test_missing_plan_comes_from_the_vad(tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[float] = []
 
@@ -183,6 +189,7 @@ def test_missing_plan_comes_from_the_vad(tmp_path: Path, wav: Path, monkeypatch:
     assert [(r.start, r.end) for r in rows(tmp_path)] == [(0.5, 7.0)]
 
 
+@pytest.mark.macos
 def test_resume_skips_finished_chunks_and_loads_nothing(tmp_path: Path, wav: Path) -> None:
     log = tmp_path / "calls.log"
     engine = definition(calls_log=str(log))
@@ -196,6 +203,7 @@ def test_resume_skips_finished_chunks_and_loads_nothing(tmp_path: Path, wav: Pat
     assert (tmp_path / "out" / HYPOTHESES_FILE).read_bytes() == before
 
 
+@pytest.mark.macos
 def test_resume_decodes_only_what_is_missing_after_a_torn_write(tmp_path: Path, wav: Path) -> None:
     job = FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0), Chunk(3.0, 5.0), Chunk(6.0, 8.0)))
     worker.run_request(request(tmp_path, job))
@@ -207,12 +215,14 @@ def test_resume_decodes_only_what_is_missing_after_a_torn_write(tmp_path: Path, 
     assert [r.chunk for r in rows(tmp_path)] == [0, 1, 2]
 
 
+@pytest.mark.macos
 def test_resume_refuses_a_different_chunk_plan(tmp_path: Path, wav: Path) -> None:
     worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0),))))
     with pytest.raises(EngineError, match="fresh output directory"):
         worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 3.0),))))
 
 
+@pytest.mark.macos
 def test_resume_refuses_another_hypothesis_and_corrupt_lines(tmp_path: Path, wav: Path) -> None:
     job = FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0),))
     worker.run_request(request(tmp_path, job))
@@ -225,6 +235,7 @@ def test_resume_refuses_another_hypothesis_and_corrupt_lines(tmp_path: Path, wav
         worker.run_request(request(tmp_path, job))
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize(
     ("update", "job_update", "field"),
     [
@@ -246,6 +257,7 @@ def test_resume_refuses_a_request_that_differs_beyond_the_output_location(
     assert (tmp_path / "out" / HYPOTHESES_FILE).read_bytes() == before
 
 
+@pytest.mark.macos
 def test_resume_ignores_where_the_weights_are_cached(tmp_path: Path, wav: Path) -> None:
     job = FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0),))
     worker.run_request(request(tmp_path, job))
@@ -256,6 +268,7 @@ def test_resume_ignores_where_the_weights_are_cached(tmp_path: Path, wav: Path) 
     assert "hf_hub_cache" not in stored
 
 
+@pytest.mark.macos
 def test_hypotheses_without_a_fingerprint_are_not_resumed(tmp_path: Path, wav: Path) -> None:
     job = FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0),))
     worker.run_request(request(tmp_path, job))
@@ -264,6 +277,7 @@ def test_hypotheses_without_a_fingerprint_are_not_resumed(tmp_path: Path, wav: P
         worker.run_request(request(tmp_path, job))
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize(("policy", "heard"), [("pass", "zh+en"), ("auto", "auto")])
 def test_the_language_policy_decides_what_the_engine_hears(tmp_path: Path, wav: Path, policy: str, heard: str) -> None:
     job = FileJob(id="f1", wav=str(wav), language="zh+en", chunks=(Chunk(0.0, 1.0),))
@@ -300,12 +314,14 @@ def _renamed(spec: EngineSpec) -> EngineSpec:
     )
 
 
+@pytest.mark.macos
 def test_token_cap_is_flagged_by_the_worker(tmp_path: Path, wav: Path) -> None:
     job = FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 2.0, forced_cut=True),))
     worker.run_request(request(tmp_path, job, engine=definition(hit_cap=True)))
     assert rows(tmp_path)[0].flags == ("forced_cut", "token_cap_hit")
 
 
+@pytest.mark.macos
 def test_guard_sees_every_chunk_and_can_replace_it(tmp_path: Path, wav: Path) -> None:
     seen: list[tuple[float, float, int]] = []
 
@@ -358,6 +374,7 @@ def test_main_writes_a_structured_error_and_exits_nonzero(
     assert "EngineError" in capsys.readouterr().err
 
 
+@pytest.mark.macos
 def test_main_clears_a_stale_error_on_success(tmp_path: Path, wav: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
@@ -377,6 +394,7 @@ def test_main_rejects_bad_invocations(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "invalid worker request" in capsys.readouterr().err
 
 
+@pytest.mark.macos
 def test_main_applies_the_hub_cache_from_the_request(
     tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -393,6 +411,7 @@ def test_main_applies_the_hub_cache_from_the_request(
     assert os.environ["HF_HUB_CACHE"] == "/example/hub"
 
 
+@pytest.mark.macos
 def test_empty_audio_has_nothing_to_decode(tmp_path: Path) -> None:
     empty = write_silence(tmp_path / "empty.wav", 0.0)
     metrics = worker.run_request(

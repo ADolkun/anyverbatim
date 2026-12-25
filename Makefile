@@ -19,8 +19,11 @@ format-check:
 typecheck:
 	$(CHECK) --job pyrefly
 
+# Only the command line sets it (CI's Linux job does), never a variable left in the shell.
+PYTEST_ARGS :=
+
 test:
-	uv run --locked pytest -n auto --cov
+	uv run --locked pytest -n auto --cov $(PYTEST_ARGS)
 
 privacy-check:
 	$(CHECK) --job private

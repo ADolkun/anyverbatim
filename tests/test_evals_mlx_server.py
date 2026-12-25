@@ -168,6 +168,7 @@ def _lock_free(path: Path) -> bool:
     return True
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize("signum", [signal.SIGKILL, signal.SIGTERM, signal.SIGHUP])
 def test_the_server_and_its_lock_do_not_outlive_a_killed_parent(tmp_path: Path, signum: signal.Signals) -> None:
     server, parent_script = tmp_path / "server.py", tmp_path / "parent.py"
