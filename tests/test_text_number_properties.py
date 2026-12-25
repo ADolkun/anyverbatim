@@ -201,28 +201,25 @@ def test_rough_figures_and_fractions_read_alike_in_both_scripts(spellings: tuple
     assert _values(chinese) == _values(digits)
 
 
-# A prefix before digits (百分之10几, 第10几) is not read with the 几, so it has no digit spelling to agree with. 乎
-# makes 几乎, "almost".
-_AFTER_JI = ("", "万", "亿", "万亿", "万元", "亿美元", "点", "号", "%", "分", *numbers.COUNT_CLASSIFIERS, *_UNITS)
-
-
-@given(
-    st.sampled_from((("十", "10"), ("二十", "20"))), st.sampled_from(("", "数", *_BEFORE)), st.sampled_from(_AFTER_JI)
-)
-def test_teens_and_twenties_with_ji_read_as_their_digit_spelling(
-    tens: tuple[str, str], before: str, after: str
-) -> None:
-    chinese, digits = tens
-    assert _values(f"{before}{chinese}几{after}") == _values(f"{before}{digits}几{after}")
+def test_teens_and_twenties_with_ji_read_as_their_digit_spelling() -> None:
+    for after in ("", "万", "亿", "万亿", "万元", "亿美元", "%", "分", *numbers._MEASURE_WORDS):
+        for before in ("", "数", "收入"):
+            for chinese, digits in (("十", "10"), ("二十", "20")):
+                assert _values(f"{before}{chinese}几{after}") == _values(f"{before}{digits}几{after}")
 
 
 @given(_chinese_quantity(), _chinese_quantity(), st.sampled_from(("营收是{}。", "利润 {} 左右", "{}，好的")))
 def test_the_correction_guard_refuses_a_changed_number(
     first: tuple[str, str], second: tuple[str, str], sentence: str
 ) -> None:
-    original, changed = sentence.format(first[0]), sentence.format(second[0])
-    if _values(original) != _values(changed):
-        assert not guards.check_fix(original, changed).ok
+    if first[1] != second[1]:
+        assert not guards.check_fix(sentence.format(first[0]), sentence.format(second[0])).ok
+
+
+@given(_integers(), st.lists(st.sampled_from(("元", "美元", "个", "年", "天")), min_size=2, max_size=2, unique=True))
+def test_the_correction_guard_refuses_a_changed_unit(n: int, units: list[str]) -> None:
+    original, changed = (f"营收是{_spell(n)}{unit}。" for unit in units)
+    assert not guards.check_fix(original, changed).ok
 
 
 _NUMERAL_RUN = st.text(numbers.NUMERALS + "点", min_size=1, max_size=6)

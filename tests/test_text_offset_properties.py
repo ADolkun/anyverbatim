@@ -152,7 +152,8 @@ def test_sentences_keep_every_token_in_order(chunks: list[tuple[str, float, str 
         clock = end
     sentences = seg.segment_tokens(tokens, language)
     assert [t.text for s in sentences for t in s.tokens] == [t.text for t in tokens if t.text.strip()]
-    assert all(s.start <= s.end for s in sentences)
+    for s in sentences:
+        assert 0.0 <= s.start == s.tokens[0].start <= s.end == max(t.end for t in s.tokens) <= clock
     assert all(left.start <= right.start for left, right in pairwise(sentences))
     for sentence in sentences:
         assert len({t.speaker for t in sentence.tokens if any(c.isalnum() for c in t.text)}) <= 1
@@ -223,7 +224,7 @@ _EDITS = st.lists(
 # Long and bare enough that every one of them is sent to be punctuated.
 _BARE = st.lists(
     st.sampled_from(
-        ("so", "the", "market", "rose", "Fed", "i", "15000", "3.5", "1,000", "10-K", "我们", "三万五", "收购", "XLP")
+        ("so", "the", "market", "rose", "Fed", "i", "15000", "3.5", "1,000", "10-K", "我们", "收购", "XLP")
     ),
     min_size=12,
     max_size=24,

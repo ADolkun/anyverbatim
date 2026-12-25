@@ -329,11 +329,34 @@ def _matched_units(
     its neighbours. A stretch longer than `_MAX_CHARACTER_DIFF` on either side is a rewritten passage, not a split
     word, and is left unmatched: the diff is quadratic, and with no anchors a whole transcript would be one stretch.
 
-    Two sides that spell the same characters need no diff, and one would err: a word "T&T" after "A" holds a whole
-    run "T", which would anchor to the second T of "AT&T".
+    What both sides spell alike at either end, up to a run boundary of both, is paired as it stands. A diff of runs
+    would err there: a word "T&T" after "A" holds a whole run "T", which would anchor to the second T of "AT&T".
     """
-    if a == b:
-        return [(i, i) for i in range(len(a))]
+    a_at, b_at = _starts(a_runs), _starts(b_runs)
+    head = _shared_end(a, a_at, b, b_at)
+    a_back, b_back = [len(a) - at for at in reversed(a_at)], [len(b) - at for at in reversed(b_at)]
+    tail = _shared_end(a[head:][::-1], a_back, b[head:][::-1], b_back)
+    first_a, last_a = a_at.index(head), a_at.index(len(a) - tail)
+    first_b, last_b = b_at.index(head), b_at.index(len(b) - tail)
+    middle = _diffed_units(
+        a[head : len(a) - tail], a_runs[first_a:last_a], b[head : len(b) - tail], b_runs[first_b:last_b]
+    )
+    return [
+        *((k, k) for k in range(head)),
+        *((head + i, head + j) for i, j in middle),
+        *((len(a) - k, len(b) - k) for k in range(tail, 0, -1)),
+    ]
+
+
+def _shared_end(a: Sequence[str], a_at: Sequence[int], b: Sequence[str], b_at: Sequence[int]) -> int:
+    """How far `a` and `b` agree from their start, cut back to a run boundary of both."""
+    agreed = next((k for k, (left, right) in enumerate(zip(a, b, strict=False)) if left != right), min(len(a), len(b)))
+    return max(at for at in set(a_at) & set(b_at) if at <= agreed)
+
+
+def _diffed_units(
+    a: Sequence[str], a_runs: Sequence[int], b: Sequence[str], b_runs: Sequence[int]
+) -> list[tuple[int, int]]:
     a_at, b_at = _starts(a_runs), _starts(b_runs)
     a_keys = [tuple(a[a_at[i] : a_at[i + 1]]) for i in range(len(a_runs))]
     b_keys = [tuple(b[b_at[i] : b_at[i + 1]]) for i in range(len(b_runs))]

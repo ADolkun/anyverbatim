@@ -193,6 +193,7 @@ def test_dates_and_identifiers_are_not_split_into_signed_numbers() -> None:
         ("利润-5%", ["-5%"]),
         ("降到-5度", ["-5度"]),
         ("SPY -5%", ["SPY", "-5%"]),
+        ("收报3000点-1.5%", ["3000点", "-1.5%"]),
     ],
 )
 def test_a_dash_after_a_figure_links_it_and_is_no_minus_sign(text: str, values: list[str]) -> None:

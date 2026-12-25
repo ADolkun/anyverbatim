@@ -443,6 +443,7 @@ def test_a_word_is_not_matched_across_a_space_between_latin_characters() -> None
         ("en", "at 10 : 30", [" at", " 10:30"], "10 : 30"),
         ("zh", "成1, 500手", ["成", "1,500", "手"], "1, 500"),
         ("en", "AT&T", ["A", "T&T"], "AT&T"),
+        ("en", "buy AT&T now", ["buy", "A", "T&T", "now"], "AT&T"),
     ],
 )
 def test_a_word_with_punctuation_between_its_runs_matches_spaced_text(

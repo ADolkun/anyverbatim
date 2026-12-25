@@ -611,7 +611,11 @@ def _joins_two_figures(match: re.Match[str], found: list[Quantity], lone: list[t
     if match.group("sign") not in _DASHES:
         return False
     start = match.start()
-    after_figure = bool(found) and found[-1].token.kind != "ticker" and found[-1].token.char_end == start
+    before = found[-1].token if found and found[-1].token.char_end == start else None
+    # A percentage after another kind of figure is its change: 3000点-1.5%.
+    if before is not None and match.group("percent") and before.kind != "percent":
+        return False
+    after_figure = before is not None and before.kind != "ticker"
     return after_figure or any(span[1] == start for span in lone)
 
 

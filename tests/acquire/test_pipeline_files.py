@@ -501,23 +501,23 @@ def test_other_languages_replace_the_default_set(session_kit: SessionKit) -> Non
 # each stage version bump. YouTube's run key never held its declared language, so one value serves both cases.
 BEFORE_DEFAULT = {
     "recording_forced_zh": (
-        "6371021c821b476b7a2521822141774c98dcf9f8f95fb6646da1d0c991d15d70",
+        "0f4eaa562bfac4d01c644c0d67ad14b225e39034bd979bd9d46b3f81a8229a51",
         "2b22165d26ffd490d9a1f49dc19b421aafb166d8a260d3fb1a367fb70110eb78",
     ),
     "recording_any": (
-        "1323d0ba8f969e717c10d9bf9730f24b51c12b43a1cbe5be860aca459d8e457d",
+        "df9aa9842f319b86d48e697312f3511e110bb41c2e744f019437245bd0340d6f",
         "c023a6ac0c619e6dde4fc230e6484850db68a5bf57a18586264ca3c462027c6d",
     ),
     "recording_zh_en": (
-        "fc8df6c37c606daf0b94c6ba1de887fc7a260be07f7f30d61e2cc36c26e91562",
+        "a3307fafc312d51240ef785fc4641716ab7a15b569f4aad08bce821b4489f166",
         "840a6702a648e85cd47d6ead52c02cc97a927e66220901c2b0febd299df115e3",
     ),
     "youtube_undeclared": (
-        "6a3569044507ca579663079a569d02a41dc6423151e975fea01704bcd5d373bc",
+        "2a9124294e3f55194f8e2bd55f060bb2cf1c4c3e365542b8dbf17b8524c580a4",
         "c023a6ac0c619e6dde4fc230e6484850db68a5bf57a18586264ca3c462027c6d",
     ),
     "youtube_declared_en": (
-        "6a3569044507ca579663079a569d02a41dc6423151e975fea01704bcd5d373bc",
+        "2a9124294e3f55194f8e2bd55f060bb2cf1c4c3e365542b8dbf17b8524c580a4",
         "b31e0190a724bca42351981aa263b5bb794f83369599d14b1c89c966c4aa0eda",
     ),
 }
@@ -1587,7 +1587,7 @@ def test_an_empty_glossary_keeps_the_youtube_run_key_and_a_glossary_changes_it(s
     # An empty glossary adds nothing to the key; the pin moves with each stage version bump (asr 3 last).
     # It is the key of an undiarized document made when fillers were kept by default, which the new defaults no longer
     # match.
-    assert run_key(fillers="keep") == "15410f920071632684370b946943de507d4219e79311558883a049b1476ee136"
+    assert run_key(fillers="keep") == "9f55e9c3ed4b575edba0b694628c5a611f8914716f1afc451fbecc724027e22e"
     assert run_key() != run_key(fillers="keep")
     assert run_key(glossary=()) == run_key(glossary=(" ", "")) == run_key()
     assert run_key(glossary=("Acme",)) != run_key()
