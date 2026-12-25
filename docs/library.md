@@ -88,14 +88,14 @@ The video track is opt-in, for callers that need frames (screenshots, say). With
 - `value_itn` is the normalized value two spellings share: `一百五十期` and `150期` are both `150期`, `$1.5B` is `$1500000000`, `twenty-five` is `25`.
 - `kind` is a `anyverbatim.QKind`: `number`, `currency`, `percent`, `ticker` or `cjk_quantity`.
 
-A Chinese numeral is a quantity when it has two or more numeral characters (`三十`), follows `第` or `百分之`, or has a measure word: a currency, 个, 年, 次, a count classifier such as 家, 种 or 位, a time or measurement unit such as 分钟, 岁 or 公里, or a value unit such as 倍 or 个基点.
+A Chinese numeral is a quantity when it has two or more numeral characters (`三十`), follows `第` or `百分之`, or is 十 before 几 (`十几`), or has a measure word: a currency, 个, 年, 次, a count classifier such as 家, 种 or 位, a time or measurement unit such as 分钟, 岁 or 公里, or a value unit such as 倍 or 个基点.
 
 - 一 after a figure in 万 or 亿 starts a per-unit phrase, so `三万一个月` is `30000` and `1个月`.
 - 点 before tens is a clock time: `三点四十分` is `3点` and `40`.
 - Ranges of adjacent digits (`三四个`), idioms (`万一`, `一样`, `十万八千里`) and weekdays are not quantities.
 - A fraction's `value_itn` is over/under: `三分之一` and `1/3` are `1/3`.
 - The start of a range linked by 到, 至, ~ or - shares its end's 万 or 亿 and currency sign, in either script: `两到3亿美元` and `2到3亿美元` are `$200000000` and `$300000000`, `三到五万` is `30000` and `50000`. A start never takes a scale that would put it at or above its end (`两千到三万` keeps `2000`). A one-digit start may take the end's leading place as well: it does when only that reading fits (`两到三亿`), takes the magnitude alone when only that fits (`五到十二万` is `50000`), and takes the place when both fit only if the end is one digit and a 百 or 千 (`两到三百万` is `2000000`); otherwise it stays unscaled (`两到三十万`, `2到30万`). Chains share the scale in either script (`3到五到七万`). A start with its own magnitude, percent, ordinal or unit, a magnitude on the left (`三万到五`), 千 or 百 alone (`两到三千` is `2` and `3000`) and a list with 、 share nothing. The token's `surface` stays the start as written (`两`, `2`).
-- A `-` or `−` written directly after a quantity links a range and is never a minus sign: `10%-20%` is `10%` and `20%`, while `利润-5%` is `-5%`.
+- A `-` or `−` written directly after a number or Chinese numeral (not a ticker) links a range and is never a minus sign: `10%-20%` is `10%` and `20%`, while `利润-5%` is `-5%`.
 - A rough figure with 几 or 数 carries `~`: `二十几岁` and `20几岁` are `~20`, `十几个` and `10几个` are `~10`, and `数十亿` is `~1000000000`. Each agrees with its other spelling but never with an exact value.
 
 ### Errors
@@ -174,6 +174,10 @@ An existing document whose engine or allowed set changed is not current any more
 | YouTube video that declares a language, made in captions mode from a manual track | Unchanged. |
 
 `memos:new` never selects a finished memo, so a scheduled job leaves these documents alone. If a document's `transcript.languages` in `context.json` (also shown in the `context.md` header of a recording) names a language nobody spoke, it was decoded in the wrong language: run it again. With `languages = []` set, every one of these documents stays current and nothing is redone.
+
+### Next release: a dash between figures, and 十几
+
+`quantity_tokens` reads `10亿-20亿` and `10%-20%` as two positive figures (the second was negative), and `十几` as the rough `~10`. A finished document is rebuilt from its stored stages: no Whisper run and no download. Stored LLM replies are reused, except where the new readings change a request, and for a punctuation reply that changed how a number reads (`5 10` returned as `510`), which is now refused and asked again.
 
 ### Next release: YouTube videos are diarized by default
 

@@ -501,24 +501,24 @@ def test_other_languages_replace_the_default_set(session_kit: SessionKit) -> Non
 # each stage version bump. YouTube's run key never held its declared language, so one value serves both cases.
 BEFORE_DEFAULT = {
     "recording_forced_zh": (
-        "cfa21b19bdf07c1c8bd3fc6db03c1a7040b43357b4a426af8c22ed833952c6b0",
-        "e7b0e89ff3f494bd7c089dd7cd9dc8a5b96d7c5b692fb59c95f9bbc43b4a595e",
+        "6371021c821b476b7a2521822141774c98dcf9f8f95fb6646da1d0c991d15d70",
+        "2b22165d26ffd490d9a1f49dc19b421aafb166d8a260d3fb1a367fb70110eb78",
     ),
     "recording_any": (
-        "8b09ed7f58a6a26242ab96b1693963b4b6e39ffcbaf1d17754a1d1bae415f1f5",
-        "3e9cf3c4ff243b74c482b4b1d96b0853b89db87ae2718487c4d2439b2ff393cf",
+        "1323d0ba8f969e717c10d9bf9730f24b51c12b43a1cbe5be860aca459d8e457d",
+        "c023a6ac0c619e6dde4fc230e6484850db68a5bf57a18586264ca3c462027c6d",
     ),
     "recording_zh_en": (
-        "93d380d383f27f088d238988620f2d365f58ec3cd0a8bd74fc5d4e2854c56362",
-        "a35d47f0d2c378cde8b75987c115174124ef3e563858a0859c8805216d9f773d",
+        "fc8df6c37c606daf0b94c6ba1de887fc7a260be07f7f30d61e2cc36c26e91562",
+        "840a6702a648e85cd47d6ead52c02cc97a927e66220901c2b0febd299df115e3",
     ),
     "youtube_undeclared": (
-        "278f50417bc26ec69dac7ef1ce16b3fc6e6ae9e4c4d40e5a2d4e879c3f41cbcf",
-        "3e9cf3c4ff243b74c482b4b1d96b0853b89db87ae2718487c4d2439b2ff393cf",
+        "6a3569044507ca579663079a569d02a41dc6423151e975fea01704bcd5d373bc",
+        "c023a6ac0c619e6dde4fc230e6484850db68a5bf57a18586264ca3c462027c6d",
     ),
     "youtube_declared_en": (
-        "278f50417bc26ec69dac7ef1ce16b3fc6e6ae9e4c4d40e5a2d4e879c3f41cbcf",
-        "662dc11ae87ec8c9861b6675dd237f8e04efd9c5009ea99a44c9139e0a035e0d",
+        "6a3569044507ca579663079a569d02a41dc6423151e975fea01704bcd5d373bc",
+        "b31e0190a724bca42351981aa263b5bb794f83369599d14b1c89c966c4aa0eda",
     ),
 }
 
@@ -1584,10 +1584,10 @@ def test_an_empty_glossary_keeps_the_youtube_run_key_and_a_glossary_changes_it(s
             clock=lambda: NOW,
         ).run_key("en")
 
-    # An empty glossary adds nothing to the key; the pin moves with each stage version bump (punctuation-v5 last).
+    # An empty glossary adds nothing to the key; the pin moves with each stage version bump (asr 3 last).
     # It is the key of an undiarized document made when fillers were kept by default, which the new defaults no longer
     # match.
-    assert run_key(fillers="keep") == "4b1a8ced94268b5b220cc47590a8d32c3c413028384be9b7b8475a2631dae2dd"
+    assert run_key(fillers="keep") == "15410f920071632684370b946943de507d4219e79311558883a049b1476ee136"
     assert run_key() != run_key(fillers="keep")
     assert run_key(glossary=()) == run_key(glossary=(" ", "")) == run_key()
     assert run_key(glossary=("Acme",)) != run_key()
