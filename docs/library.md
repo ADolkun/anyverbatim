@@ -96,7 +96,7 @@ A Chinese numeral is a quantity when it has two or more numeral characters (`三
 - A fraction's `value_itn` is over/under: `三分之一` and `1/3` are `1/3`.
 - The start of a range linked by 到, 至, ~ or - shares its end's 万 or 亿 and currency sign, in either script: `两到3亿美元` and `2到3亿美元` are `$200000000` and `$300000000`, `三到五万` is `30000` and `50000`. A start never takes a scale that would put it at or above its end (`两千到三万` keeps `2000`). A one-digit start may take the end's leading place as well: it does when only that reading fits (`两到三亿`), takes the magnitude alone when only that fits (`五到十二万` is `50000`), and takes the place when both fit only if the end is one digit and a 百 or 千 (`两到三百万` is `2000000`); otherwise it stays unscaled (`两到三十万`, `2到30万`). Chains share the scale in either script (`3到五到七万`). A start with its own magnitude, percent, ordinal or unit, a magnitude on the left (`三万到五`), 千 or 百 alone (`两到三千` is `2` and `3000`) and a list with 、 share nothing. The token's `surface` stays the start as written (`两`, `2`).
 - A `-` or `−` written directly after a quantity links a range and is never a minus sign: `10%-20%` is `10%` and `20%`, while `利润-5%` is `-5%`.
-- A rough figure with 几 or 数 carries `~`: `二十几岁` and `20几岁` are `~20`, and `数十亿` is `~1000000000`. Each agrees with its other spelling but never with an exact value.
+- A rough figure with 几 or 数 carries `~`: `二十几岁` and `20几岁` are `~20`, `十几个` and `10几个` are `~10`, and `数十亿` is `~1000000000`. Each agrees with its other spelling but never with an exact value.
 
 ### Errors
 

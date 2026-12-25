@@ -1,6 +1,6 @@
 {
-  "stage_version": "1+numeric-v5+numbers-v4",
-  "input_hash": "08b069b0b7287024c3c85ba43e7b16e24156a35004db32948dc1fb063982d861",
+  "stage_version": "1+numeric-v5+numbers-v5",
+  "input_hash": "f9c68273897b7f8399e28987b810114a2fcdae978ba190f6072e8732776b7334",
   "output": {
     "opinion": {
       "engine": "w-vad",

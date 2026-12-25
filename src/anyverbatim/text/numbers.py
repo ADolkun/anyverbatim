@@ -14,7 +14,7 @@ from typing import Literal
 import cn2an
 
 # Part of the stage key of every stage that reads quantities: bump it on any change to what is a token or its value.
-VERSION = "numbers-v4"
+VERSION = "numbers-v5"
 
 QKind = Literal["number", "currency", "percent", "ticker", "cjk_quantity"]
 
@@ -465,7 +465,9 @@ def _cjk_quantity(
     """Read one Chinese numeral token; `lone` admits a single bare numeral (a clock's minutes, a range's end)."""
     surface_run = text[run[0] : run[1]]
     numeral_count = sum(1 for ch in surface_run if ch != "点")
-    if not (prefix or unit or lone or numeral_count >= _MIN_BARE_RUN):
+    # 十几 is one numeral, but the 几 makes it a figure, as it does 10几.
+    teens = surface_run == "十" and _ji_after(text, run[1])
+    if not (prefix or unit or lone or teens or numeral_count >= _MIN_BARE_RUN):
         return None
     numerals = _normalized(surface_run)
     integer, _, fraction = numerals.partition("点")
