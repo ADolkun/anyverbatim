@@ -45,8 +45,9 @@ jobs:
       - name: Say where the macOS tests run
         if: github.event_name == 'pull_request'
         run: |
-          message="The tests marked macos do not run on a pull request. A push from a Mac ran them in check before it \
-          reached GitHub; after a push from anywhere else (Dependabot, a cloud agent) main is the first to run them."
+          message="The tests marked macos do not run on a pull request. A push from a Mac should have run them in check; \
+          nothing here confirms it. After a push from anywhere else (Dependabot, a cloud agent) main is the first to \
+          run them."
           echo "::notice::$message"
           echo "$message" >> "$GITHUB_STEP_SUMMARY"
 

@@ -351,7 +351,6 @@ def test_background_escalates_to_sigkill_after_the_grace(script: Path, tmp_path:
     assert _all_gone(leader, helper)
 
 
-@pytest.mark.macos
 def test_a_footprint_breach_kills_the_group_and_is_raised_chained_to_the_block_error(
     script: Path, tmp_path: Path
 ) -> None:

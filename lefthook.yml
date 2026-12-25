@@ -57,7 +57,7 @@ check:
           echo "not macOS: the tests marked macos did not run"
           exit 0
         fi
-        uv run --locked pytest -q -n auto -m macos
+        uv run --locked pytest -q -n 2 -m macos
     - name: package
       fail_text: 'Make the built wheel import cleanly, as scripts/check_package.py expects.'
       run: |
