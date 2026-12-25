@@ -12,6 +12,8 @@ A repository holds a copy of this folder in `.standards/`. Never edit the copy: 
 
 ## Adopt it
 
+For a repository that holds code; `new_project.py` starts new projects only.
+
 1. Copy the folder in with the source repository's sync script. It refuses to overwrite a copy changed by hand.
 2. Add `ast-grep-cli>=0.51` to the dev dependencies, beside `ruff` and `pyrefly`.
 3. Keep the whole-tree checks off the copy: `extend-exclude = [".standards"]` under `[tool.ruff]`, and the same for any
@@ -69,9 +71,16 @@ keeps `lefthook: uv run --locked lefthook` and adds the jobs of its languages. T
 - `stack-intel init`, or `docs` fails;
 - the push script's link from step 4.
 
+To limit heavy runs on a machine, set `git config --global standards.heavy-run-command <script>`: the push script runs `check` as `python3 -I <script> --wait 60 --or-run -- <command>` where `python3 -I <script> --list` succeeds, and unwrapped otherwise.
+
 To check commit messages on a machine, set `git config --global standards.commit-msg-check <executable>`: it is run
 with `--commit-msg <file>`. Without `HOME` in its environment (and without `GIT_CONFIG_GLOBAL`), git cannot find that
 config: `git config --global` exits 128 and the commit is refused.
+
+A project that `new_project.py` made keeps ruff's shared opt-outs between `# standards:begin` and `# standards:end`
+lines in `pyproject.toml`. The sync rewrites them from `rules.toml`, `--check` and the drift report name stale ones
+and damaged blocks, and the project's own opt-outs go below the end line. Keep an entry of your own under each
+end line: `uv add` puts a new table above a trailing comment.
 
 In a job of the same name there, the keys the shared job sets still win and the others are merged in. So `comments`
 under `pre-commit` can take an `exclude` for vendored files, and `skip: true` switches a shared job off. A repository
