@@ -2,6 +2,8 @@ import os
 import urllib.request
 
 import pytest
+from hypothesis import HealthCheck, settings
+from hypothesis.internal.conjecture import providers
 from no_network import (  # noqa: F401 -- pytest finds hooks and fixtures by imported name
     offline,
     offline_to_the_end,
@@ -10,6 +12,17 @@ from no_network import (  # noqa: F401 -- pytest finds hooks and fixtures by imp
 
 from anyverbatim import legacy
 from anyverbatim.llm import chatgpt_http
+
+# A pull request must not turn red for a case it did not cause, so the examples are the same on every run.
+# `--hypothesis-profile=default` draws fresh ones.
+settings.register_profile(
+    "fixed", derandomize=True, database=None, deadline=None, suppress_health_check=[HealthCheck.too_slow]
+)
+settings.load_profile("fixed")
+# Hypothesis also draws literals it finds in the source, which would move the examples with any edit there. It has no
+# setting for that; `setattr` stops the whole run if the name goes.
+_NO_SOURCE_LITERALS = providers.Constants()
+pytest.MonkeyPatch().setattr(providers, "_get_local_constants", lambda: _NO_SOURCE_LITERALS)
 
 
 @pytest.fixture(autouse=True)

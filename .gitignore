@@ -28,3 +28,4 @@ cookies*.txt
 .env.*
 !.env.example
 /eval-data/
+.hypothesis/

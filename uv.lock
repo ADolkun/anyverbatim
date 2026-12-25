@@ -88,6 +88,7 @@ whisper = [
 dev = [
     { name = "ast-grep-cli" },
     { name = "deptry" },
+    { name = "hypothesis" },
     { name = "import-linter" },
     { name = "lefthook" },
     { name = "numpy" },
@@ -131,6 +132,7 @@ provides-extras = ["asr", "whisper"]
 dev = [
     { name = "ast-grep-cli", specifier = ">=0.51" },
     { name = "deptry", specifier = ">=0.25.1" },
+    { name = "hypothesis", specifier = ">=6.178" },
     { name = "import-linter", specifier = ">=2.18" },
     { name = "lefthook", specifier = ">=2.3.3" },
     { name = "numpy" },
@@ -418,6 +420,22 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/6a/8f/690d128b12a6b6fca6d296e503808bbcf39112ca89f374d524dfa186992e/huggingface_hub-2.8.0.tar.gz", hash = "sha256:4c14389247457225fa4f2eddbf59d39ec7fa5dcaec3d5d3aa641df19f443fa3e", size = 1098670, upload-time = "2026-12-17T11:32:06.878Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3f/46/7eaf352186f0255785a32016ea418f1f8a835b660a91c2cf14af70474ed5/huggingface_hub-2.8.0-py3-none-any.whl", hash = "sha256:e70940e7dda7b2c49d5bfe521d380501322ba9b96c33745318ffd902793c5ad6", size = 874943, upload-time = "2026-12-17T11:32:04.973Z" },
+]
+
+[[package]]
+name = "hypothesis"
+version = "6.178.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "sortedcontainers" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2e/18/554991c3e7b091034b93b64ea791ea1936f5eafc67f8f5528131d6cc67f7/hypothesis-6.178.0.tar.gz", hash = "sha256:91efffae3e091d89e55e8e29c0dfc8588c47e2da392d61b443df44f94addb09a", size = 847305, upload-time = "2026-12-24T13:30:50.274Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bf/7e/7a7afc987c12006213db5ffe4f94c831c9c0c6d2cc06d965367a3b950c30/hypothesis-6.178.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:5ae1262dd15f6e2e80d221d0c85d3a53cb121e1f56bee8352f041aaa45dce5a1", size = 1140797, upload-time = "2026-12-24T13:29:23.55Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/5a/184268e99fe201e26a8caff0a65cb80b4f1b0bacc781a6f425cc4ed4906b/hypothesis-6.178.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:f374ff04debf7557a10046a39caa3a757793ed51bf91446f81d53e46b269f8e9", size = 1139611, upload-time = "2026-12-24T13:30:29.702Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/5d/f351168f2119d0928ba640f22825063dec0dc7fe3d12c94c0d78291bfa46/hypothesis-6.178.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl", hash = "sha256:d90928304548e9546d75836d248c59a1ad6fb33e84e142fff857caf4adc57d44", size = 975209, upload-time = "2026-12-24T13:29:58.98Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/5b/42ba241a4fb74596d45bd1c87f69fd5a3431a663bbab5c6c95bb26adb87d/hypothesis-6.178.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:5763e212a05e114b4df3d565bc03900dfebd100b33d1315ec8d6595418934846", size = 1137640, upload-time = "2026-12-24T13:30:28.712Z" },
+    { url = "https://files.pythonhosted.org/packages/b1/46/9f938ef1f1638fb2ba3acda460c79a08c5df684bc7d8b057c6d1e065fd7e/hypothesis-6.178.0-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:99e75c9dab15034d4a50fd25f3f53e040f2c9f03b67a74dce451553623a1493f", size = 1137389, upload-time = "2026-12-24T13:29:56.572Z" },
 ]
 
 [[package]]
