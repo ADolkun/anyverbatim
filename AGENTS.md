@@ -8,7 +8,7 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 - **Accuracy over speed.** Never trade transcript quality for runtime.
 - **Fail loud.** Never silently fall back to a weaker path or to an anonymous session; raise a clear, actionable error.
 - **Local-first.** ASR runs locally. Cookies never leave the machine and are never logged or printed.
-- **Resume-safe and idempotent.** Reuse verified artifacts.
+- **Resume-safe and idempotent.** Reuse verified artifacts and write them atomically (temp file plus replace).
 
 ## Privacy (public repo)
 - Never commit personal data, absolute home paths, cookies, transcripts, or the IDs or titles of members-only videos.
@@ -24,7 +24,7 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 - Source lives in `src/anyverbatim/`; the public API must stay typed (`py.typed`).
 
 ## Verification
-`make check` must pass before a task is done: the `check` group in `lefthook.yml`, which the pre-push hook also runs, then pytest in parallel with a 96% coverage floor. CI runs the same target on macOS behind one required check, `CI gate`. Every line, old ones included, also passes the shared strict rules (`uv run --locked python .standards/new_lines.py`); never edit `.standards/`, its opt-outs go in `.standards.toml`. Rules of this repo's own are ast-grep rules in `lint/`, each with its tests. (That run judges size limits on new lines only; `ruff check` holds them everywhere.) Run the narrowest checks while iterating.
+`make check` must pass before a task is done: the `check` group in `lefthook.yml`, which the pre-push hook also runs, then pytest in parallel with a 96% coverage floor. CI runs the same target on macOS behind one required check, `CI gate`. Every line, old ones included, also passes the shared strict rules (`uv run --locked python .standards/new_lines.py`); never edit `.standards/`, its opt-outs go in `.standards.toml`. (That run judges size limits on new lines only; `ruff check` holds them everywhere.) Rules of this repo's own are ast-grep rules in `lint/`, each with its tests. Run the narrowest checks while iterating.
 
 ## Conventions
 - Conventional commits. No AI attribution and no `Co-Authored-By` trailers.

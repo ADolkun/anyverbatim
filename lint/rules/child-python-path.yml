@@ -7,7 +7,10 @@ message: >-
 files: ["src/**"]
 rule:
   any:
-    - pattern: from sys import executable
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, regex: ^sys$}
+        - has: {field: name, regex: ^executable(\s+as\s+\w+)?$}
     - kind: attribute
       regex: ^sys\.executable$
       not:

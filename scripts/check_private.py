@@ -38,15 +38,26 @@ _MEDIA_SUFFIXES = frozenset(
 
 # Eval results name files by generic label only (evals/results/README.md), so no address or id belongs there.
 _RESULTS = "evals/results/"
+# Names eval results use that have an id's shape.
+_ID_SHAPED_WORDS = ("LLMResponse", "ConfigError")
 _RESULT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("video-address", re.compile(r"(?i)(?:youtu\.be/|youtube(?:-nocookie)?\.com/(?:watch|shorts|live|embed|v\b))")),
-    # A bare id: eleven characters with a digit and both cases, which about five in six are and no prose word is.
+    (
+        "video-address",
+        re.compile(
+            r"(?i)(?:youtu\.be/|ytimg\.com/vi(?:_webp)?/"
+            r"|youtube(?:-nocookie)?\.com/(?:watch|shorts|live|embed|vi?/|\S*[?&]v=))"
+        ),
+    ),
+    # A bare id: eleven characters, with a lower-case letter and a capital past the first, or a digit and both cases.
+    # An id in one case, or with only a leading capital and no digit, reads like a word and is not seen.
     (
         "video-id",
         re.compile(
-            r"(?<![A-Za-z0-9_-])"
-            r"(?=[A-Za-z_-]{0,10}[0-9])(?=[a-z0-9_-]{0,10}[A-Z])(?=[A-Z0-9_-]{0,10}[a-z])"
-            r"[A-Za-z0-9_-]{11}(?![A-Za-z0-9_-])"
+            r"(?<![A-Za-z0-9_-])(?:yt[-_]|_)?"
+            rf"(?!(?:{'|'.join(_ID_SHAPED_WORDS)})(?![A-Za-z0-9]))"
+            r"(?=(?:[a-z0-9_-]{1,10}[A-Z])(?<=.)|(?=[A-Za-z_-]{0,10}[0-9])(?=[a-z0-9_-]{0,10}[A-Z]))"
+            r"(?=[A-Z0-9_-]{0,10}[a-z])"
+            r"[A-Za-z0-9_-]{11}(?=_?(?![A-Za-z0-9_-]))"
         ),
     ),
 )
@@ -79,6 +90,11 @@ def scan_text(
 
 def _patterns_for(path: str, extra: Sequence[tuple[str, re.Pattern[str]]]) -> Sequence[tuple[str, re.Pattern[str]]]:
     return (*_RESULT_PATTERNS, *extra) if path.startswith(_RESULTS) else extra
+
+
+def _path_match(path: str) -> str | None:
+    """Match a result file's own name, which can carry an id as well as its lines can."""
+    return match_line(path, _patterns_for(path, ())) if path.startswith(_RESULTS) else None
 
 
 def _refusal(path: str, data: bytes) -> str | None:
@@ -139,6 +155,9 @@ def _scan_paths(
         if not path.is_file():
             continue
         data = path.read_bytes()
+        named = _path_match(path.as_posix())
+        if named is not None:
+            yield str(path), 0, named, ""
         refused = _refusal(str(path), data)
         if refused is not None:
             yield str(path), 0, refused, ""
@@ -156,7 +175,12 @@ def _scan_staged(extra: Sequence[tuple[str, re.Pattern[str]]]) -> Iterator[tuple
             yield path, number, name, text
     # A binary file adds no lines to the diff, so the staged blobs are read whole.
     for path in _git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR").decode().split("\0"):
-        refused = _refusal(path, _git("show", f":{path}")) if path else None
+        if not path:
+            continue
+        named = _path_match(path)
+        if named is not None:
+            yield path, 0, named, ""
+        refused = _refusal(path, _git("show", f":{path}"))
         if refused is not None:
             yield path, 0, refused, ""
 

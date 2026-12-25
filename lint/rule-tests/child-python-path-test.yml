@@ -10,3 +10,6 @@ invalid:
   - python = sys.executable
   - subprocess.run([sys.executable, "script.py"], check=True)
   - from sys import executable
+  - from sys import argv, executable
+  - from sys import executable as python
+  - from sys import (executable)

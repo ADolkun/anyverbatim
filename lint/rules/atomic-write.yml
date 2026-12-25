@@ -3,38 +3,9 @@ language: python
 severity: error
 message: >-
   A file written in place can be left half written. Write it with anyverbatim.atomic. The append logs are named in
-  lint/rules/atomic-write.yml.
+  lint/rules/atomic-write-append-log.yml.
 files: ["src/**"]
-ignores: ["src/anyverbatim/atomic.py"]
-utils:
-  writing-mode:
-    kind: string
-    regex: ^["'][rbt]*[wax+][rwaxbt+]*["']$
+# The append logs' two files have their own rule.
+ignores: ["src/anyverbatim/atomic.py", "src/anyverbatim/proc.py", "src/anyverbatim/asr/worker.py"]
 rule:
-  any:
-    - pattern: $PATH.write_text($$$)
-    - pattern: $PATH.write_bytes($$$)
-    - kind: call
-      all:
-        - has:
-            field: function
-            regex: (^|\.)(open|fdopen)$
-        - has:
-            field: arguments
-            has:
-              any:
-                - matches: writing-mode
-                - kind: keyword_argument
-                  all:
-                    - has: {field: name, regex: ^mode$}
-                    - has: {field: value, matches: writing-mode}
-  not:
-    any:
-      # The append logs: a child's output, the decoded rows, and the cut of a half-written last row.
-      - pattern: log.open("ab")
-      - pattern: sink_path.open("a", $$$)
-      - pattern: sink_path.open("r+b")
-constraints:
-  PATH:
-    not:
-      regex: ^atomic$
+  matches: in-place-write

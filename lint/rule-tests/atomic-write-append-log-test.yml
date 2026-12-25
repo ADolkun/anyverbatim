@@ -1,0 +1,10 @@
+id: atomic-write-append-log
+valid:
+  - log.open("ab")
+  - sink_path.open("a", encoding="utf-8")
+  - sink_path.open("r+b")
+invalid:
+  - log.open("w")
+  - sink_path.open("w", encoding="utf-8")
+  - path.open("ab")
+  - path.write_text(text)
