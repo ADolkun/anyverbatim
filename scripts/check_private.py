@@ -38,28 +38,30 @@ _MEDIA_SUFFIXES = frozenset(
 
 # Eval results name files by generic label only (evals/results/README.md), so no address or id belongs there.
 _RESULTS = "evals/results/"
-# Names eval results use that have an id's shape.
-_ID_SHAPED_WORDS = ("LLMResponse", "ConfigError")
-_RESULT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "video-address",
-        re.compile(
-            r"(?i)(?:youtu\.be/|ytimg\.com/vi(?:_webp)?/"
-            r"|youtube(?:-nocookie)?\.com/(?:watch|shorts|live|embed|vi?/|\S*[?&]v=))"
-        ),
-    ),
-    # A bare id: eleven characters, with a lower-case letter and a capital past the first, or a digit and both cases.
-    # An id in one case, or with only a leading capital and no digit, reads like a word and is not seen.
-    (
-        "video-id",
-        re.compile(
-            r"(?<![A-Za-z0-9_-])(?:yt[-_]|_)?"
-            rf"(?!(?:{'|'.join(_ID_SHAPED_WORDS)})(?![A-Za-z0-9]))"
-            r"(?=(?:[a-z0-9_-]{1,10}[A-Z])(?<=.)|(?=[A-Za-z_-]{0,10}[0-9])(?=[a-z0-9_-]{0,10}[A-Z]))"
-            r"(?=[A-Z0-9_-]{0,10}[a-z])"
-            r"[A-Za-z0-9_-]{11}(?=_?(?![A-Za-z0-9_-]))"
-        ),
-    ),
+_VIDEO_ADDRESS = re.compile(
+    r"(?i)(?:youtu\.be/|ytimg\.com/vi(?:_webp)?/"
+    r"|youtube(?:-nocookie)?\.com/(?:watch|shorts|live|embed|vi?/|\S*[?&]v=))"
+)
+# A bare id is any eleven characters of an id's alphabet that are not plain words and numbers, so results may hold
+# only those and what ID_SHAPED lists. The lookahead finds every window, a prefixed one included (asr-<id>).
+_ID_WINDOW = re.compile(r"(?<![A-Za-z0-9])(?=([A-Za-z0-9_-]{11})(?![A-Za-z0-9]))")
+_PLAIN = re.compile(r"[-_]*(?:[A-Z]?[a-z]+|\d+)(?:[-_]+(?:[A-Z]?[a-z]+|\d+))*[-_]*|[-_\d]+")
+# Tokens of an id's shape that are no video id, each with what it is.
+ID_SHAPED: dict[str, str] = {
+    "ANYVERBATIM": "the environment variable prefix",
+    "ConfigError": "an exception class",
+    "EVAL_CLIENT": "part of an environment variable",
+    "LLMResponse": "a type of the public API",
+    "R8001_M8004": "an AliMeeting meeting",
+    "R8008_M8013": "an AliMeeting meeting",
+    "R8009_M8019": "an AliMeeting meeting",
+    "R8009_M8020": "an AliMeeting meeting",
+    "l-qwen35-9b": "a local model's label",
+}
+_VIDEO_HINT = (
+    "A video's address or id never goes into this public repository: name the file by a generic label. Only for a "
+    "token that is no video id, or a public test video the repository already names on purpose, add it to ID_SHAPED "
+    "in scripts/check_private.py with what it is."
 )
 
 # These files must spell out the patterns they test, so they would flag themselves.
@@ -81,20 +83,21 @@ def scan_text(
     path: str, text: str, extra: Sequence[tuple[str, re.Pattern[str]]] = ()
 ) -> Iterator[tuple[str, int, str, str]]:
     """Yield (path, line number, pattern name, line) for every matching line."""
-    patterns = _patterns_for(path, extra)
     for number, line in enumerate(text.splitlines(), start=1):
-        name = match_line(line, patterns)
+        name = _match(path, line, extra)
         if name is not None:
             yield path, number, name, line
 
 
-def _patterns_for(path: str, extra: Sequence[tuple[str, re.Pattern[str]]]) -> Sequence[tuple[str, re.Pattern[str]]]:
-    return (*_RESULT_PATTERNS, *extra) if path.startswith(_RESULTS) else extra
-
-
-def _path_match(path: str) -> str | None:
-    """Match a result file's own name, which can carry an id as well as its lines can."""
-    return match_line(path, _patterns_for(path, ())) if path.startswith(_RESULTS) else None
+def _match(path: str, line: str, extra: Sequence[tuple[str, re.Pattern[str]]]) -> str | None:
+    """Name what a line of `path` holds that may not be there."""
+    name = match_line(line, extra)
+    if name is not None or not path.startswith(_RESULTS):
+        return name
+    if _VIDEO_ADDRESS.search(line):
+        return "video-address"
+    unlisted = any(token not in ID_SHAPED and not _PLAIN.fullmatch(token) for token in _ID_WINDOW.findall(line))
+    return "video-id" if unlisted else None
 
 
 def _refusal(path: str, data: bytes) -> str | None:
@@ -155,7 +158,7 @@ def _scan_paths(
         if not path.is_file():
             continue
         data = path.read_bytes()
-        named = _path_match(path.as_posix())
+        named = _match(path.as_posix(), path.as_posix(), ())
         if named is not None:
             yield str(path), 0, named, ""
         refused = _refusal(str(path), data)
@@ -170,14 +173,14 @@ def _scan_staged(extra: Sequence[tuple[str, re.Pattern[str]]]) -> Iterator[tuple
     for path, number, text in parse_added_lines(diff):
         if path in SELF_EXEMPT:
             continue
-        name = match_line(text, _patterns_for(path, extra))
+        name = _match(path, text, extra)
         if name is not None:
             yield path, number, name, text
     # A binary file adds no lines to the diff, so the staged blobs are read whole.
     for path in _git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR").decode().split("\0"):
         if not path:
             continue
-        named = _path_match(path)
+        named = _match(path, path, ())
         if named is not None:
             yield path, 0, named, ""
         refused = _refusal(path, _git("show", f":{path}"))
@@ -208,11 +211,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         hits = _scan_paths(args.paths, extra)
 
-    found = False
+    found = video = False
     for path, number, name, line in hits:
         found = True
+        video = video or name.startswith("video-")
         shown = line.strip()[:MAX_SHOWN]
         print(f"{path}:{number}: matched {name}: {shown}")
+    if video:
+        print(_VIDEO_HINT)
     if found:
         print("Private data detected; remove it before committing.", file=sys.stderr)
     return 1 if found else 0

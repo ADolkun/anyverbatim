@@ -177,6 +177,11 @@ def test_a_listed_binary_is_let_through(monkeypatch: pytest.MonkeyPatch, tmp_pat
         ("evals/results/a.md", "https://i.ytimg.com/vi/x/hq.jpg", "video-address"),
         ("evals/results/a.md", "https://www.youtube.com/?v=x", "video-address"),
         ("evals/results/a.md", "Transcripts and ConfigError", None),
+        ("evals/results/a.md", "KhKRtdUeBYa", "video-id"),
+        ("evals/results/a.md", "KtriO-zhOpZ", "video-id"),
+        ("evals/results/a.md", "see asr-aB3defGhIjk", "video-id"),
+        ("evals/results/a.md", "https://i.ytimg.com/vi/aBcDefGhIjK/hq.jpg", "video-address"),
+        ("evals/results/a.md", "asr-2026-11-13 before-2026 --no-diarize Judge-human", None),
         ("evals/results/a.md", "R8008_M8013 and LLMResponse, l-qwen35-9b, community-1, zh-01", None),
         ("evals/results/a.md", "Abc123Def456 is twelve long", None),
         ("docs/a.md", "clip `aB3defGhIjk` at youtu.be/x", None),
@@ -200,17 +205,19 @@ def test_eval_results_name_no_video(
     assert check_private.main([mode]) == (found is not None)
     out = capsys.readouterr().out
     assert found is None or f"{path}:1: matched {found}: " in out
+    assert ("add it to ID_SHAPED" in out) == (found is not None)
 
 
 @pytest.mark.parametrize("mode", ["--staged", "--all-tracked"])
+@pytest.mark.parametrize("name", ["aB3defGhIjk", "asr-aB3defGhIjk", "KhKRtdUeBYa"])
 def test_eval_result_file_names_name_no_video(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str, name: str
 ) -> None:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    target = tmp_path / "evals/results/aB3defGhIjk.md"
+    target = tmp_path / f"evals/results/{name}.md"
     target.parent.mkdir(parents=True)
     target.write_text("clean\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(tmp_path), "add", "evals"], check=True)
     monkeypatch.chdir(tmp_path)
     assert check_private.main([mode]) == 1
-    assert "evals/results/aB3defGhIjk.md:0: matched video-id" in capsys.readouterr().out
+    assert f"evals/results/{name}.md:0: matched video-id" in capsys.readouterr().out
