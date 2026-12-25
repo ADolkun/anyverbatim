@@ -135,7 +135,7 @@ _PIPELINE_VERSIONS: dict[str, int] = {
     "correct": 1,
     "numeric": 1,
     "numerals": 1,
-    "context": 4,
+    "context": 5,
 }
 _GLOSSARY_MAX_TERMS = 20
 

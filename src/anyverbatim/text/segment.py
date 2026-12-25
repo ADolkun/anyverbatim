@@ -328,7 +328,12 @@ def _matched_units(
     stretches between anchors that hold unmatched runs on both sides, so a misheard word cannot take characters from
     its neighbours. A stretch longer than `_MAX_CHARACTER_DIFF` on either side is a rewritten passage, not a split
     word, and is left unmatched: the diff is quadratic, and with no anchors a whole transcript would be one stretch.
+
+    Two sides that spell the same characters need no diff, and one would err: a word "T&T" after "A" holds a whole
+    run "T", which would anchor to the second T of "AT&T".
     """
+    if a == b:
+        return [(i, i) for i in range(len(a))]
     a_at, b_at = _starts(a_runs), _starts(b_runs)
     a_keys = [tuple(a[a_at[i] : a_at[i + 1]]) for i in range(len(a_runs))]
     b_keys = [tuple(b[b_at[i] : b_at[i + 1]]) for i in range(len(b_runs))]
