@@ -180,7 +180,6 @@ def _parse_child_output(stdout: str, stderr: str, returncode: int) -> SnapshotSu
 
 def snapshot_browser(source: BrowserSource, out: Path, *, timeout_s: float = DEFAULT_TIMEOUT_S) -> SnapshotSummary:
     """Snapshot browser cookies in a child process, because macOS may block on a Keychain prompt."""
-    # -P: never let a json.py or similar in the caller's working directory shadow a module in the child.
     argv = [sys.executable, "-P", "-m", CHILD_MODULE, "--browser", source.browser, "--out", str(out)]
     if source.profile is not None:
         argv += ["--profile", source.profile]

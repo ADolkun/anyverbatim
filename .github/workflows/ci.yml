@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
-  # The one required check, so jobs can be added or renamed without touching the branch ruleset. A skipped job
+  # The one required check, so jobs can be added or renamed without touching the branch ruleset (tests/test_ci_gate.py). A skipped job
   # (dependency review on a push) passes; any other result fails, including `abandoned`, which a job gets when no
   # runner ever picks it up.
   gate:

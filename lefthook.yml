@@ -27,6 +27,10 @@ check:
     - name: pyrefly
       fail_text: 'Fix the type; to keep one, add `# pyrefly: ignore[name] -- why`.'
       run: uv run --locked pyrefly check --min-severity warn
+    - name: repo-rules
+      fail_text: 'Do what the rule says at each line. The rules are in lint/; a new exception goes into its rule.'
+      # The tests first, so a rule that no longer matches anything cannot pass the scan.
+      run: uv run --locked ast-grep test --skip-snapshot-tests && uv run --locked ast-grep scan
     - name: imports
       fail_text: 'Imports point down the layers: move shared code lower; only cli imports click; a new module needs a layer.'
       run: uv run --locked lint-imports --no-cache
@@ -82,6 +86,12 @@ pre-commit:
       fail_text: 'Delete the banner or marker; a suppression names its rule and says why.'
       glob: "*.{py,pyi}"
       run: uv run --locked ast-grep scan -c .standards/sgconfig.yml {staged_files}
+      skip: [merge, rebase]
+
+    - name: repo-rules
+      fail_text: 'Do what the rule says at each line. The rules are in lint/; a new exception goes into its rule.'
+      glob: "*.{py,pyi}"
+      run: uv run --locked ast-grep scan {staged_files}
       skip: [merge, rebase]
 
 pre-push:

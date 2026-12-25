@@ -1,0 +1,12 @@
+id: child-python-path
+valid:
+  - argv = [sys.executable, "-P", "-m", module]
+  - argv = [python or sys.executable, "-P", "-m", module]
+  - subprocess.run((sys.executable, "-P", "-c", code), check=True)
+invalid:
+  - argv = [sys.executable, "-m", module]
+  - argv = [sys.executable, "-m", module, "-P"]
+  - argv = [python or sys.executable, "-m", module]
+  - python = sys.executable
+  - subprocess.run([sys.executable, "script.py"], check=True)
+  - from sys import executable

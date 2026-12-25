@@ -110,7 +110,6 @@ class MlxAllocator(Protocol):
 
 
 def worker_argv(module: str, request_path: Path, *, python: str | None = None) -> list[str]:
-    """Return the child's command line; `-P` keeps the working directory off its `sys.path`."""
     return [python or sys.executable, "-P", "-m", module, str(request_path)]
 
 

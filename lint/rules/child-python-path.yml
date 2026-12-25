@@ -1,0 +1,18 @@
+id: child-python-path
+language: python
+severity: error
+message: >-
+  A child Python puts the working directory on its sys.path, where a stray json.py shadows the real one. Start it as
+  [sys.executable, "-P", ...], in one list.
+files: ["src/**"]
+rule:
+  any:
+    - pattern: from sys import executable
+    - kind: attribute
+      regex: ^sys\.executable$
+      not:
+        inside:
+          stopBy: end
+          any:
+            - pattern: '[$PYTHON, "-P", $$$]'
+            - pattern: ($PYTHON, "-P", $$$)
