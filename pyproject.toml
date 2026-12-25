@@ -247,7 +247,7 @@ strict = true
 # Without the plugin the run fails instead of going back to file order.
 required_plugins = ["pytest-randomly"]
 # CI's Linux job deselects these, so a test that needs a Mac and lacks the mark fails there.
-markers = ["macos: needs macOS; a pull request's Mac job runs these"]
+markers = ["macos: needs macOS; `check` runs these on a Mac, and CI runs them on main only"]
 filterwarnings = ["error"]
 
 [tool.coverage.run]
@@ -255,8 +255,6 @@ source = ["anyverbatim"]
 branch = true
 # sys.monitoring: about a third faster than the C tracer on this suite.
 core = "sysmon"
-# CI combines the data of a Linux and a macOS runner, whose checkouts have different paths.
-relative_files = true
 
 [tool.coverage.report]
 fail_under = 96

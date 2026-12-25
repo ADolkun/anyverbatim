@@ -47,15 +47,14 @@ def run_gate(tmp_path: Path, results: str, macos: str, event: str) -> tuple[int,
 @pytest.mark.parametrize(
     ("results", "macos", "event", "code", "cancels"),
     [
-        ("success success success success", "success", "pull_request", 0, False),
-        ("success success skipped skipped", "success", "push", 0, False),
-        ("success abandoned skipped success", "abandoned", "pull_request", 1, False),
-        ("success abandoned skipped skipped", "abandoned", "push", 1, True),
+        ("success skipped success", "skipped", "pull_request", 0, False),
+        ("success success skipped", "success", "push", 0, False),
+        ("success abandoned skipped", "abandoned", "push", 1, True),
         # A real fault beside the missing Mac stays a failure.
-        ("failure abandoned skipped skipped", "abandoned", "push", 1, False),
-        ("success failure skipped skipped", "failure", "push", 1, False),
+        ("failure abandoned skipped", "abandoned", "push", 1, False),
+        ("success failure skipped", "failure", "push", 1, False),
         # What a job that hit its time limit gets.
-        ("success cancelled skipped skipped", "cancelled", "push", 1, False),
+        ("success cancelled skipped", "cancelled", "push", 1, False),
     ],
 )
 def test_the_gate_passes_no_missing_mac_and_cancels_main_only_for_that(

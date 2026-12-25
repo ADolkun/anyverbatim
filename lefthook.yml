@@ -49,6 +49,15 @@ check:
     - name: private
       fail_text: 'Remove the private data it names; never commit it.'
       run: uv run --locked python scripts/check_private.py --all-tracked
+    # A pull request on GitHub runs no Mac, so these run at the push. Elsewhere they cannot, and main runs them.
+    - name: macos-tests
+      fail_text: 'Fix what the failing test names; only a Mac runs it.'
+      run: |
+        if [ "$(uname -s)" != Darwin ]; then
+          echo "not macOS: the tests marked macos did not run"
+          exit 0
+        fi
+        uv run --locked pytest -q -n auto -m macos
     - name: package
       fail_text: 'Make the built wheel import cleanly, as scripts/check_package.py expects.'
       run: |
