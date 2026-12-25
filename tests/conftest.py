@@ -14,7 +14,7 @@ from anyverbatim import legacy
 from anyverbatim.llm import chatgpt_http
 
 # A pull request must not turn red for a case it did not cause, so the examples are the same on every run.
-# `--hypothesis-profile=default` draws fresh ones.
+# `--hypothesis-profile=default` draws fresh ones. No time limit either: a busy machine is not a failure.
 settings.register_profile(
     "fixed", derandomize=True, database=None, deadline=None, suppress_health_check=[HealthCheck.too_slow]
 )

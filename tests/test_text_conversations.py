@@ -106,8 +106,8 @@ def test_undiarized_youtube_prompts_and_checkpoint_keys_are_pinned(tmp_path: Pat
     ]
     assert keys == {
         "punctuate": [
-            "508881253acfb0b304006e6847ba2ebd2d0bc80a59ceb500ca0119f6ea00c8fc.json",
-            "81eae54c5b9414574a0af85dde1933d30eb0248599bcc96df1b06f9dc89df864.json",
+            "0138bf234bea4cade4e0940ca2a85bfb8f50aee3a711355db3a9b59d149afc7d.json",
+            "26312d8cbe39a1d451f84777d96bd72297d915a7e93f1e0197864e1b16d9511b.json",
         ],
         "correct": [
             "d52be4886de58cba2b915d45b75604551512bbb1a82cc2b9095d28075e4bcccd.json",

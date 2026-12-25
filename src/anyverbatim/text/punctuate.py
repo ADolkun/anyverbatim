@@ -49,9 +49,11 @@ from anyverbatim.text.segment import closes_sentence, is_punctuated, uses_zh_rul
 _log = logging.getLogger(__name__)
 
 # Bump PROMPT_VERSION on any prompt, guard or reply-handling change: it is part of every checkpoint and stage key, so
-# stored replies are redone. Bump SELECTION_VERSION when `pending` picks different stretches: it is part of the stage
+# stored replies are redone. A guard change that ships with a `numbers.VERSION` bump needs none: the stage key folds
+# that in, and the guard is applied again to every stored reply, so only a reply it now rejects is asked anew.
+# Bump SELECTION_VERSION when `pending` picks different stretches: it is part of the stage
 # key only, so a batch whose request is unchanged is still reused from its checkpoint.
-PROMPT_VERSION = "punctuation-v5"
+PROMPT_VERSION = "punctuation-v4"
 SELECTION_VERSION = "selection-v2"
 BATCH_CHARS = 1500
 _FIGURE = re.compile(r"\d+(?:\.\d+)?")
