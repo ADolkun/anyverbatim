@@ -1,0 +1,68 @@
+# GitHub cancels a job that no Mac picked up for 15 minutes, and the commit turns red though nothing failed. This starts
+# that job again, and each attempt that ends without a Mac starts this workflow again. Cancel the run to stop it.
+name: Re-run a missing Mac
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- checks out and runs nothing of the run it looks at
+    workflows: [CI]
+    types: [completed]
+    branches: [main, 'dependabot/**']
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Re-run a missing Mac
+    # CI gate fails a run without a Mac, so one that ended cancelled was cancelled by a newer push or a person.
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Re-run the failed jobs when a missing Mac is all that went wrong
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          # An attempt without a Mac takes 15 to 20 minutes, so ten take about three hours. The longest wait so far
+          # ended at the eighth, on 2026-12-24.
+          MAX_ATTEMPTS: 10
+        run: |
+          stop() { echo "No re-run: $1."; exit 0; }
+
+          # CI gate fails at this step because of the other jobs alone, and those are looked at themselves.
+          jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq '
+            def bad: select(.conclusion != "success" and .conclusion != "skipped");
+            .jobs[] | bad
+              | if any(.labels[]; startswith("macos")) then .id
+                elif [.steps[] | bad | .name] | . != [] and all(startswith("Require every job")) then empty
+                else "other" end')
+          [ -n "$jobs" ] || stop "no job that needs a Mac failed"
+          for job in $jobs; do
+            [ "$job" != other ] || stop "a job failed that needed no Mac"
+            notes=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
+            case $notes in *"not acquired by Runner"*) ;; *) stop "the Mac job got a Mac, or was cancelled" ;; esac
+          done
+
+          # Right before the re-run: one of an older commit would cancel the run of the newer one.
+          if [ "$EVENT" = push ]; then
+            head=$(gh api "repos/$GH_REPO/commits/heads/main" --jq .sha)
+          else
+            head=$(gh api "repos/$GH_REPO/commits/$SHA/pulls" \
+              --jq '.[] | select(.state == "open" and .user.login == "dependabot[bot]").head.sha')
+          fi
+          [ "$head" = "$SHA" ] || stop "$SHA is not the head of main or of an open Dependabot pull request"
+
+          if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
+            echo "::warning::No Mac came in $ATTEMPT attempts, so no macOS test ran. Again: gh run rerun $RUN --failed"
+            exit 0
+          fi
+          # Refused when somebody else has just re-run it, which is as good.
+          gh run rerun "$RUN" --failed || {
+            status=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .status)
+            [ "$status" != completed ]
+          }
