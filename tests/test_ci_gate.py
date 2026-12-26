@@ -25,6 +25,13 @@ def test_a_job_outside_needs_is_named_however_it_is_written(header: str) -> None
     assert gate_gaps(workflow) == {"lint"}
 
 
+def test_the_gate_runs_after_a_failed_job_and_reads_the_macs_result() -> None:
+    gate = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["gate"]
+
+    # Without the condition a failed job skips the gate, and a skipped required check counts as passed.
+    assert (gate["if"], gate["steps"][0]["env"]["MACOS"]) == ("${{ !cancelled() }}", "${{ needs.macos.result }}")
+
+
 def run_gate(results: str, macos: str, *, dependabot: bool) -> tuple[int, str]:
     """Run the gate's script; return the exit code and what it said."""
     script = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"]

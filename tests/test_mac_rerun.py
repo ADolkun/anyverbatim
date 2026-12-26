@@ -48,6 +48,7 @@ def run_script(
     pulls: list[Json] | None = None,
     attempt: int = 1,
     refused_as: str | None = None,
+    unanswered: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], bool]:
     """Run the workflow's script on canned answers; also say whether it asked for the re-run."""
     answers = {
@@ -58,6 +59,8 @@ def run_script(
     }
     if refused_as:
         answers["actions/runs/5"] = {"status": refused_as}
+    if unanswered:
+        del answers[unanswered]
     for path, answer in answers.items():
         file = tmp_path / "repos/owner/repo" / path / "answer.json"
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -155,6 +158,24 @@ def test_a_refused_rerun_fails_unless_somebody_else_started_it(tmp_path: Path, s
     done, rerun = run_script(tmp_path, [CHECK, MAC, GATE], refused_as=status)
 
     assert (done.returncode, rerun) == (code, True), done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(
+    ("unanswered", "pulls"),
+    [
+        ("actions/runs/5/attempts/1/jobs", None),
+        ("check-runs/7/annotations", None),
+        ("commits/heads/main", None),
+        (f"commits/{SHA}/pulls", [pull()]),
+    ],
+)
+def test_a_lookup_that_fails_is_no_reason_to_end_green(
+    tmp_path: Path, unanswered: str, pulls: list[Json] | None
+) -> None:
+    done, rerun = run_script(tmp_path, [CHECK, MAC, GATE], pulls=pulls, unanswered=unanswered)
+
+    assert done.returncode != 0, done.stdout
+    assert not rerun
 
 
 # GitHub runs a `workflow_run` file only from main, so a fault around the script would show only after a merge.
