@@ -93,42 +93,31 @@ jobs:
   # The one required check, so jobs can be added or renamed without touching the branch ruleset
   # (tests/test_ci_gate.py). A skipped job (dependency review on a push, macOS tests on our own or a fork's pull
   # request) passes, but not macOS tests on Dependabot's; any other result fails, including `abandoned`, which a job
-  # gets when no runner ever picks it up. For a fork's pull request, main is the first to run the macOS tests. On main,
-  # when a missing Mac is all that went wrong, the gate cancels the run: it ends neither passed nor failed, since
-  # nothing says the code is wrong.
+  # gets when no runner ever picks it up. For a fork's pull request, main is the first to run the macOS tests. When a
+  # missing Mac is all that went wrong, rerun-missing-mac.yml starts the job again; it knows the step below by its name.
   gate:
     name: CI gate
     if: ${{ !cancelled() }}
     needs: [check, macos, dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      actions: write
     steps:
       - name: Require every job to have passed or been skipped
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           MACOS: ${{ needs.macos.result }}
-          EVENT: ${{ github.event_name }}
           DEPENDABOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           echo "$RESULTS"
           failed=0
           for result in $RESULTS; do
-            case "$result" in success | skipped) ;; *) failed=$((failed + 1)) ;; esac
+            case "$result" in success | skipped) ;; *) failed=1 ;; esac
           done
           if [ "$DEPENDABOT" = true ] && [ "$MACOS" = skipped ]; then
             echo "::error::'macOS tests' must pass on Dependabot's pull request, and it was skipped."
-            failed=$((failed + 1))
+            failed=1
           fi
-          [ "$failed" -gt 0 ] || exit 0
           if [ "$MACOS" = abandoned ]; then
-            echo "::error::No Mac picked up 'macOS tests', so they did not run. Re-run the failed jobs."
-            if [ "$EVENT" = push ] && [ "$failed" -eq 1 ]; then
-              gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-              # The cancellation ends this step.
-              sleep 120
-            fi
+            echo "::error::No Mac picked up 'macOS tests', so they did not run. If nothing else failed, GitHub re-runs them."
           fi
-          exit 1
+          exit "$failed"
