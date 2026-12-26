@@ -28,6 +28,9 @@ check:
       fail_text: 'Fix the type; to keep one, add `# pyrefly: ignore[name] -- why`.'
       # macOS wherever it runs: on Linux pyrefly would take the code behind `sys.platform` checks as unreachable.
       run: uv run --locked pyrefly check --min-severity warn --python-platform darwin
+    - name: shell
+      fail_text: 'Fix what shellcheck names; `uv run --locked shfmt -w -i 2 -ci <file>` formats.'
+      run: uv run --locked python scripts/check_shell.py
     - name: repo-rules
       fail_text: 'Do what the rule says at each line. The rules are in lint/; a new exception goes into its rule.'
       # The tests first, so a rule that no longer matches anything cannot pass the scan.
