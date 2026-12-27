@@ -141,13 +141,13 @@ def test_an_older_commit_of_main_is_left_alone(tmp_path: Path) -> None:
     assert (done.returncode, rerun) == (0, False), done.stdout + done.stderr
 
 
-def test_the_tenth_attempt_is_the_last(tmp_path: Path) -> None:
-    ninth, ninth_rerun = run_script(tmp_path / "ninth", [CHECK, MAC, GATE], attempt=9)
-    tenth, tenth_rerun = run_script(tmp_path / "tenth", [CHECK, MAC, GATE], attempt=10)
+def test_the_twentieth_attempt_is_the_last(tmp_path: Path) -> None:
+    nineteenth, nineteenth_rerun = run_script(tmp_path / "nineteenth", [CHECK, MAC, GATE], attempt=19)
+    twentieth, twentieth_rerun = run_script(tmp_path / "twentieth", [CHECK, MAC, GATE], attempt=20)
 
-    assert (ninth.returncode, ninth_rerun) == (0, True)
-    assert (tenth.returncode, tenth_rerun) == (0, False)
-    assert "::warning::No Mac came in 10 attempts" in tenth.stdout
+    assert (nineteenth.returncode, nineteenth_rerun) == (0, True)
+    assert (twentieth.returncode, twentieth_rerun) == (0, False)
+    assert "::warning::No Mac came in 20 attempts" in twentieth.stdout
 
 
 @pytest.mark.parametrize(
@@ -203,7 +203,7 @@ def test_it_looks_at_the_failed_run_that_started_it() -> None:
         "ATTEMPT": f"${{{{ {run}.run_attempt }}}}",
         "EVENT": f"${{{{ {run}.event }}}}",
         "SHA": f"${{{{ {run}.head_sha }}}}",
-        "MAX_ATTEMPTS": 10,
+        "MAX_ATTEMPTS": 20,
     }
 
 
