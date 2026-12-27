@@ -10,7 +10,7 @@ from pathlib import Path
 SHEBANG = re.compile(rb"#!.*[/ ](ba|da)?sh([ \t\r\n]|$)")
 # `stack-intel init` writes it, as one-line commands that neither tool passes, and replaces it on an upgrade only
 # while it is byte for byte as a release wrote it.
-GENERATED = frozenset({".lefthook/pre-push/stack-intel-doc-check"})
+GENERATED = frozenset({".stack-intel/mcp.sh"})
 # A .shellcheckrc above the checkout or in the home folder, or SHELLCHECK_OPTS, could switch rules off.
 TOOLS = (("shellcheck", "--norc"), ("shfmt", "-d", "-i", "2", "-ci"))
 
