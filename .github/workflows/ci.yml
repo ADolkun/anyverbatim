@@ -118,6 +118,6 @@ jobs:
             failed=1
           fi
           if [ "$MACOS" = abandoned ]; then
-            echo "::error::No Mac picked up 'macOS tests', so they did not run. If nothing else failed, GitHub re-runs them while this is the newest commit, ten attempts at most."
+            echo "::error::No Mac picked up 'macOS tests', so they did not run. If nothing else failed, GitHub re-runs them while this is the newest commit, twenty attempts at most."
           fi
           exit "$failed"

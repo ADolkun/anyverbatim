@@ -28,9 +28,9 @@ jobs:
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           EVENT: ${{ github.event.workflow_run.event }}
           SHA: ${{ github.event.workflow_run.head_sha }}
-          # An attempt without a Mac takes 15 to 20 minutes, so ten take about three hours. The longest wait so far
-          # ended at the eighth, on 2026-12-24.
-          MAX_ATTEMPTS: 10
+          # An attempt without a Mac takes 15 to 20 minutes, so twenty take about five and a half hours. The longest
+          # wait so far, in PrintLab on 2026-12-26, ended at the thirteenth after 3 h 41 min. GitHub allows 50 re-runs.
+          MAX_ATTEMPTS: 20
         run: |
           stop() { echo "No re-run: $1."; exit 0; }
 
