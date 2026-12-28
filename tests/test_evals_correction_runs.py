@@ -389,14 +389,14 @@ def test_parity_the_eval_passes_the_pipelines_context_and_confidence(
 def test_entity_flags_are_stored_with_the_candidate_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout, manifest = based(tmp_path, monkeypatch)
 
-    class Tickers(FakeLLM):
+    class Names(FakeLLM):
         @override
         def _reply(self, request: LLMRequest) -> str:
             items = segments(request)
-            fixed = [{"i": i["i"], "text": i["text"].replace("NVDA", "NVDIA")} for i in items if "NVDA" in i["text"]]
+            fixed = [{"i": i["i"], "text": i["text"].replace("公司", "Zorbix")} for i in items if "公司" in i["text"]]
             return json.dumps({"fixed": fixed}, ensure_ascii=False)
 
-    done = run_candidate(layout, manifest, SONNET, [ZH], Tickers()).corrected[0]
+    done = run_candidate(layout, manifest, SONNET, [ZH], Names()).corrected[0]
     flags = [f for fs in done.flags for f in fs]
     assert flags
     assert all(isinstance(f, Flag) and f.kind == "entity_corrected" for f in flags)
