@@ -145,7 +145,7 @@ def said(text: str, *, unaligned: list[object] | None = None) -> Output:
 
 
 ENGLISH = "so we will talk later."
-MIXED = "so we 周末从来不看手机 later."
+MIXED = "so we 蓝色气球飞走了 later."
 
 
 @pytest.mark.parametrize(
@@ -154,7 +154,7 @@ MIXED = "so we 周末从来不看手机 later."
         pytest.param(said(ENGLISH), said(MIXED), MIXED, id="mandarin dropped"),
         pytest.param(said(LOOP), said(MIXED), MIXED, id="english loops"),
         pytest.param(said(ENGLISH, unaligned=[{}]), said(MIXED), MIXED, id="english untimed"),
-        pytest.param(said(ENGLISH), said("我们周末从来不看手机。"), ENGLISH, id="english translated"),
+        pytest.param(said(ENGLISH), said("蓝色的气球慢慢飞走了。"), ENGLISH, id="english translated"),
         pytest.param(said(ENGLISH), said("so we will 好的 later."), ENGLISH, id="a stray word"),
         pytest.param(said(ENGLISH), said(MIXED, unaligned=[{}]), ENGLISH, id="mandarin untimed"),
         pytest.param(said(MIXED.replace("so we ", "")), said(MIXED), MIXED, id="both hold it"),
