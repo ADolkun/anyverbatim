@@ -413,9 +413,10 @@ def _engine_id(asr: config.AsrOptions, *, known: bool) -> str:
     # w-prod's single whole-file detection.
     if known or not asr.languages:
         return "w-prod"
-    # Cohere decodes only Mandarin and English here, so for other allowed sets whole Whisper runs stay the better path.
+    # c-lid was measured on Mandarin and English only, and its Whisper chunks get no speaker lag, so a set with any other
+    # language keeps whole Whisper runs.
     codes = {code.split("-")[0].split("_")[0].strip().lower() for code in asr.languages}
-    return _MIXED_ENGINE if codes & _COHERE_LANGUAGES else _WHISPER_RUNS
+    return _MIXED_ENGINE if codes <= _COHERE_LANGUAGES else _WHISPER_RUNS
 
 
 def check_dependencies(options: config.Options | None = None, *, source: SourceKind = "youtube") -> None:

@@ -468,6 +468,23 @@ def test_a_forced_language_keeps_w_prod_and_the_keys_it_had_without_languages(
     )
 
 
+@pytest.mark.parametrize(
+    ("languages", "engine"),
+    [
+        (("zh-CN", "en"), "c-lid"),
+        (("zh",), "c-lid"),
+        (("en",), "c-lid"),
+        (("es", "en"), "w-runs-lid"),
+        (("zh", "en", "ja"), "w-runs-lid"),
+        (("es",), "w-runs-lid"),
+    ],
+)
+def test_only_a_mandarin_and_english_set_gets_c_lid(
+    session_kit: SessionKit, languages: tuple[str, ...], engine: str
+) -> None:
+    assert settings(session_kit, "recording", languages=languages).engine(None)[0].spec.id == engine
+
+
 def test_a_youtube_video_without_a_declared_language_gets_c_lid_with_zh_and_en(session_kit: SessionKit) -> None:
     youtube = settings(session_kit, "youtube")
     assert youtube.engine(None) == (registry.get("c-lid"), ("zh", "en"))
