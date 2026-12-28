@@ -345,7 +345,7 @@ def numerals(stretches: Sequence[Stretch], language: str) -> tuple[Stretch, ...]
     A figure cut in two by a change of speaker stays as said: `build_document` may give both halves to one speaker,
     and halves rewritten apart would then read as another number ("二十" and "五万" as "205万").
     """
-    cut = _cut_figures(stretches)
+    cut = cut_figures(stretches)
     out: list[Stretch] = []
     for index, stretch in enumerate(stretches):
         if not seg.is_zh(stretch.language_or(language)):
@@ -365,7 +365,7 @@ def numerals(stretches: Sequence[Stretch], language: str) -> tuple[Stretch, ...]
     return tuple(out)
 
 
-def _cut_figures(stretches: Sequence[Stretch]) -> dict[int, list[tuple[int, int]]]:
+def cut_figures(stretches: Sequence[Stretch]) -> dict[int, list[tuple[int, int]]]:
     """Span the figures that end one speaker's stretch and open the next one's, by stretch."""
     cut: dict[int, list[tuple[int, int]]] = collections.defaultdict(list)
     spoken = [(index, stretch) for index, stretch in enumerate(stretches) if _reads(stretch.text)]

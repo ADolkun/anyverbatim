@@ -225,9 +225,14 @@ def test_a_chinese_number_is_not_split_between_two_speakers() -> None:
     assert attribution.carry_over(spoken, ["S1", "S1", "S2"], ends) == ["S1", "S2", "S2"]
 
 
-def test_a_chinese_number_of_several_units_moves_as_one() -> None:
-    spoken = punctuated(("多少", 0, 0.5), ("二", 0.5, 0.7), ("十", 0.7, 0.9), ("万块", 0.9, 1.5))
-    assert attribution.carry_over(spoken, ["S1", "S1", "S1", "S2"], ends) == ["S1", "S2", "S2", "S2"]
+@pytest.mark.parametrize(
+    "number",
+    [("二", "十", "万块"), ("二", "十", "五", "万"), ("二十五", "万"), ("三", "百", "五", "十块")],
+)
+def test_a_chinese_number_of_several_words_moves_as_one(number: tuple[str, ...]) -> None:
+    spoken = punctuated(("多少", 0, 0.5), *[(word, 0.5 + i * 0.2, 0.7 + i * 0.2) for i, word in enumerate(number)])
+    before = ["S1", *["S1"] * (len(number) - 1), "S2"]
+    assert attribution.carry_over(spoken, before, ends) == ["S1", *["S2"] * len(number)]
 
 
 @pytest.mark.parametrize(

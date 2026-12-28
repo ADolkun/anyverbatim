@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from click.testing import CliRunner
 
 from anyverbatim.contract.models import Word
 from anyverbatim.diarize import attribution, worker
@@ -13,7 +14,7 @@ from anyverbatim.diarize.protocol import Turn as RawTurn
 from anyverbatim.diarize.runner import DiarizeResult
 from anyverbatim.errors import ConfigError, EngineError
 from evals.diarization import Turn
-from evals.recordings_data import CorpusIndex, RefUtterance, wav_bytes, write_index, write_recording
+from evals.recordings_data import CorpusIndex, RefUtterance, recordings_dir, wav_bytes, write_index, write_recording
 from evals.run_diarization import (
     ExternalBackend,
     ProductionBackend,
@@ -26,6 +27,7 @@ from evals.run_diarization import (
     der_rates,
     input_digest,
     load_words,
+    main,
     make_backend,
     recordings_of,
     run_corpora,
@@ -110,6 +112,19 @@ def test_run_corpora_resumes_from_stored_scores(tmp_path: Path) -> None:
     assert backend.calls == 1
     assert first == second
     assert first[0].der[0].rate == 0
+
+
+def test_summary_refuses_scores_made_under_other_attribution_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANYVERBATIM_EVAL_DIR", str(tmp_path))
+    recording = make_corpus(recordings_dir())
+    backend = FakeBackend([Turn(0, 10, "x"), Turn(10, 20, "y"), Turn(20, 30, "x")])
+    run_corpora(backend, "d-fake", [recording], recordings_dir() / "runs" / "diarization")
+    assert CliRunner().invoke(main, ["summary", "--diarizer", "d-fake"]).exit_code == 0
+    monkeypatch.setattr(attribution, "VERSION", "attribution-next")
+    refused = CliRunner().invoke(main, ["summary", "--diarizer", "d-fake"])
+    assert isinstance(refused.exception, ConfigError), refused.output
 
 
 def test_summarize_reports_macro_and_pooled_der_by_corpus_without_recording_ids(tmp_path: Path) -> None:

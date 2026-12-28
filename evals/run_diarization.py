@@ -614,6 +614,9 @@ def compare_command(challenger: str, incumbent: str, seed: int) -> None:
 def summary(diarizer: str) -> None:
     """Re-aggregate the per-recording scores already on disk."""
     scores: list[RecordingScore | OwnerScore] = [*_stored_scores(diarizer), *_stored_owner_scores(diarizer)]
+    stale = sum(s.inputs != input_digest(recordings_of(s.corpus, (s.recording,))[0]) for s in scores)
+    if stale:
+        raise ConfigError(f"{stale} stored score(s) of {diarizer} are out of date; score them again with `run`")
     click.echo(json.dumps(summarize(scores), indent=2))
 
 

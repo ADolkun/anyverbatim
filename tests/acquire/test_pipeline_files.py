@@ -853,6 +853,34 @@ def test_a_two_voice_recording_gets_speaker_paragraphs_and_reuses_both_workers(
     assert load_document(rdir / "context.json").segments == doc.segments
 
 
+def test_a_numerals_result_stored_before_cut_figures_were_kept_is_not_reused(
+    session_kit: SessionKit,
+    media: Media,
+    worker: Worker,
+    diarizer: Diarizer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # One voice asks and says "二十", the other goes on with "五万".
+    worker.spoken = ("多少", "二十", "五万")
+    diarizer.turns = [(0, 2, 0), (2, 8, 3)]
+    path = media.add(tmp_path / "meeting.m4a")
+    options = config.load_options(overrides={"asr": {"language": "zh"}})
+
+    def none_cut(_stretches: object) -> dict[int, list[tuple[int, int]]]:
+        return {}
+
+    with monkeypatch.context() as before:
+        before.setattr("anyverbatim.stages.cut_figures", none_cut)
+        run_files(session_kit, [path], options)
+    rdir = session_kit.out / rec_id()
+    assert [s.text.split()[-1] for s in load_document(rdir / "context.json").segments] == ["20", "5万"]
+
+    (rdir / ".stages" / "context.json").unlink()
+    run_files(session_kit, [path], options)
+    assert [s.text.split()[-1] for s in load_document(rdir / "context.json").segments] == ["二十", "五万"]
+
+
 def test_the_asr_stage_stores_the_assignment_digest(
     session_kit: SessionKit, media: Media, worker: Worker, diarizer: Diarizer, tmp_path: Path
 ) -> None:

@@ -73,7 +73,8 @@ Boundary errors of 875, all recordings.
 - A second addition, after the pipeline was run through on one seen case: the punctuator wrote the "？" the carry rule
   needs in 1 of 5 tries, so "一" and "千" of one number stayed with two speakers. A Chinese digit whose unit follows at
   once now takes the unit's speaker, and the case came out right in 5 of 5. Its evidence is that one case: it is the
-  only number split between speakers in the 13 transcripts below.
+  only number split between speakers in the 13 transcripts below. Review widened it from the last digit to the whole
+  number before a unit, since moving one digit of "二十五" left two other numbers.
 
 ## Shipped
 

@@ -19,8 +19,9 @@ Rules (plan §2.5):
 - `carry_over` runs once the text is punctuated: one or two words that follow a sentence end, and that the same
   sentence continues under another speaker within `CARRY_GAP_S`, take that speaker. A sentence of their own
   ("Yeah.", "对。") keeps its speaker, and so does a word that ends at a comma ("对，"): an answer as often as not.
-  A Chinese digit whose unit ("一" before "千") follows at once under another speaker takes that speaker, sentence
-  end or not. A number cut anywhere else can stay split; `stages.numerals` leaves such a one in characters.
+  A Chinese number that runs at once into a word opening with a unit ("一" before "千", "二十五" before "万") goes whole
+  to that word's speaker, sentence end or not. A number cut anywhere else can stay split; `stages.numerals` leaves such
+  a one in characters.
 """
 
 import math
@@ -44,7 +45,7 @@ HANDOVER_SHARE = 0.5
 CARRY_WORDS = 2
 CARRY_GAP_S = 0.3
 _PAUSE_MARKS = (",", "，", "、")
-_HAN_DIGITS = re.compile("[零〇一二两兩三四五六七八九十]+")
+_HAN_NUMBER = re.compile("[零〇一二两兩三四五六七八九十百千万萬亿億]+")
 _HAN_UNITS = ("十", "百", "千", "万", "萬", "亿", "億")
 # What the pipeline runs; evals compare both settings.
 SMOOTHING = True
@@ -90,15 +91,17 @@ def carry_over(
     """Each word's speaker after the carry rule of the module docstring; `words` must be punctuated."""
     moved = list(speakers)
     ends = [ends_sentence(word.text) for word in words]
-    # From the end, so that in 二·十·万 the new speaker of "十" reaches "二" too.
-    for first in reversed(range(len(words) - 1)):
-        digit, unit = words[first], words[first + 1]
-        if (
-            _HAN_DIGITS.fullmatch(digit.text)
-            and unit.text.startswith(_HAN_UNITS)
-            and unit.start - digit.end < CARRY_GAP_S
+    for unit in range(1, len(words)):
+        if not words[unit].text.startswith(_HAN_UNITS):
+            continue
+        first = unit
+        while (
+            first
+            and _HAN_NUMBER.fullmatch(words[first - 1].text)
+            and words[first].start - words[first - 1].end < CARRY_GAP_S
         ):
-            moved[first] = moved[first + 1]
+            first -= 1
+        moved[first:unit] = [moved[unit]] * (unit - first)
     for first in range(1, len(words)):
         if not ends[first - 1]:
             continue
