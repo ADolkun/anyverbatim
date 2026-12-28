@@ -670,10 +670,11 @@ def test_a_passing_edit_of_a_later_proposal_keeps_the_earlier_ones() -> None:
         ("we go on Monday.", "is fine", "Monday is fine", "", "Monday is fine"),
         ("", "please welcome Zorbyx.", "please welcome Zor Byx.", "Zor Byx is here", "please welcome Zor Byx."),
         ("", "we use zorbindex", "we use Zorb Index", "Zorb Index is great", "we use Zorb Index"),
+        ("", "please welcome Zorbyxa", "please welcome Zorb Yxo", "Zorb Yxo is here", "please welcome Zorb Yxo"),
         ("", "先看前章的内容", "先看前瞻的内容", "前瞻的内容很多", "先看前瞻的内容"),
     ],
 )
 def test_words_a_neighbour_holds_are_not_added(
     previous: str, original: str, fixed: str, following: str, kept: str
 ) -> None:
-    assert drop_copies(original, fixed, previous, following) == kept
+    assert drop_copies(original, fixed, (previous, previous), (following, following)) == kept

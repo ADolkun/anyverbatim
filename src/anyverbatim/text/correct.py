@@ -225,6 +225,8 @@ class _Run:
         self._known = evidence(headline=context.headline, description=context.description or "", transcript=texts)
         self.edits: list[list[Edit]] = [[] for _ in texts]
         self.rejections: list[Rejection] = []
+        # The pass that last changed each edited segment.
+        self._passes: dict[int, Pass] = {}
         self.meter = UsageMeter()
         self.batches = 0
         self._client = client
@@ -260,23 +262,26 @@ class _Run:
         if text == current:
             return
         self.texts[index] = text
+        self._passes[index] = pass_
         self.edits[index].append(Edit(stage="correction", before=current, after=text, llm=self._client.id))
 
     def drop_copies(self) -> None:
         """Take back words a fix added that the neighbour still holds, which shows only once every batch is applied."""
+
+        def side(index: int) -> tuple[str, str]:
+            return (self._originals[index], self.texts[index]) if 0 <= index < len(self.texts) else ("", "")
+
         for index, current in enumerate(self.texts):
             if not self.edits[index]:
                 continue
             original = self._originals[index]
-            previous = self.texts[index - 1] if index else ""
-            following = self.texts[index + 1] if index + 1 < len(self.texts) else ""
-            text = drop_copies(original, current, previous, following, known=self._known)
+            text = drop_copies(original, current, side(index - 1), side(index + 1), known=self._known)
             if text == current:
                 continue
             self.texts[index] = text
             kept = Edit(stage="correction", before=original, after=text, llm=self._client.id)
             self.edits[index] = [kept] if text != original else []
-            self.rejections.append(Rejection(index, "first", text, current, "neighbour"))
+            self.rejections.append(Rejection(index, self._passes[index], text, current, "neighbour"))
 
     def _prompt(self, indices: list[int], pass_: Pass) -> str:
         items = [self._item(i) for i in indices]

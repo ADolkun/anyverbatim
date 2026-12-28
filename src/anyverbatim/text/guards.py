@@ -195,6 +195,10 @@ _DIRECTION_WORD = re.compile(
 )
 
 
+# A neighbouring segment as recognized and as corrected; both empty where there is none.
+Side = tuple[str, str]
+
+
 @dataclass(frozen=True, slots=True)
 class EntityChange:
     """One respelled acronym, ticker or name; the offsets are half-open into the corrected text."""
@@ -348,36 +352,44 @@ def _overlap(left: list[str], right: list[str]) -> int:
     return next((n for n in range(min(len(left), len(right)), 0, -1) if left[-n:] == right[:n]), 0)
 
 
-def _copies_neighbour(original: str, fixed: str, previous: str, following: str) -> bool:
-    """Whether words are added at an edge of the segment that the neighbour on that side already holds there.
+def _copies_neighbour(original: str, fixed: str, previous: Side, following: Side) -> bool:
+    """Whether words are added at an edge of the segment that the neighbour on that side still holds there.
 
-    Only added words count, not a close respelling that splits one (lamaindex→Llama Index): a speaker does repeat
-    across a break. Across a sentence end that is ordinary speech, so such an edge is not judged.
+    Words the neighbour gave up were moved, not copied, and taking them back would lose them from both. Only added words
+    count, not a close respelling that splits one (lamaindex→Llama Index): a speaker does repeat across a break. Across
+    a sentence end that is ordinary speech, so such an edge is not judged.
     """
     old, new = _spoken(original), _spoken(fixed)
     added: list[tuple[int, int]] = []
     for _, i1, i2, j1, j2 in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         heard, written = "".join(old[i1:i2]), "".join(new[j1:j2])
-        respelled = Levenshtein.distance(heard, written) < _RELATED * max(len(heard), len(written))
+        respelled = Levenshtein.distance(heard, written) <= _RELATED * max(len(heard), len(written))
         if j2 - j1 > i2 - i1 and not respelled:
             added.append((j1, j2))
-    before, after = _spoken(previous), _spoken(following)
+
+    def held(side: Side, edge: list[tuple[int, int]]) -> bool:
+        given_up = Counter(_spoken(side[0])) - Counter(_spoken(side[1]))
+        return bool(edge) and not any(word in given_up for j1, j2 in edge for word in new[j1:j2])
+
+    before, after = _spoken(previous[1]), _spoken(following[1])
     head = _overlap(before, new)
-    if not _ends_sentence(previous) and head > _overlap(before, old) and any(j1 < head for j1, _ in added):
+    at_head = [(j1, j2) for j1, j2 in added if j1 < head]
+    if not _ends_sentence(previous[0]) and head > _overlap(before, old) and held(previous, at_head):
         return True
     tail = _overlap(new, after)
-    return not _ends_sentence(original) and tail > _overlap(old, after) and any(j2 > len(new) - tail for _, j2 in added)
+    if not _ends_sentence(original) and tail > _overlap(old, after):
+        return held(following, [(j1, j2) for j1, j2 in added if j2 > len(new) - tail])
+    return False
 
 
 def _ends_sentence(text: str) -> bool:
     return text.rstrip(" \t\n\"'”’)]»").endswith(tuple(_SENTENCE_END))
 
 
-def drop_copies(original: str, fixed: str, previous: str, following: str, *, known: Evidence = Evidence()) -> str:
+def drop_copies(original: str, fixed: str, previous: Side, following: Side, *, known: Evidence = Evidence()) -> str:
     """Return ``fixed`` without its edits that add words a neighbour holds, or ``original`` if the rest breaks a guard.
 
-    ``previous`` and ``following`` are the neighbouring segments as corrected, so a word the fixes moved across the
-    break is held once and stays.
+    ``previous`` and ``following`` are the neighbouring segments as recognized and as corrected.
     """
     edits = _word_edits(original, fixed)
     kept = [

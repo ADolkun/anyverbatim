@@ -218,7 +218,7 @@ To steer correction toward names and jargon it would otherwise mishear, set `[te
 Each proposed fix is checked against what was recognized. An edit that breaks a check is dropped, with the other edits of its clause; those in the segment's other clauses still apply. A refused ticker or name also drops the proposal's dissimilar name changes in every clause, and a proposal that rewrites the segment is dropped whole.
 
 - Numbers, amounts and buy/sell or up/down words stay.
-- Words are not added at a segment's edge when the segment next to it, once corrected, still has them there and no sentence ends between the two. Such an edit is dropped alone.
+- Words are not added at a segment's edge when the segment next to it, once corrected, still has them there and no sentence ends between the two. Such an edit is dropped alone. Words the neighbour gave up were moved across the break, and stay.
 - A negation stays, and no word is added or dropped right before one. The one exception is 非 and the characters that sound like it (费, 飞 and the like), which may be swapped for one another: 非 misheard for 费城.
 - A ticker or acronym may change case, or take one inserted, deleted or transposed letter.
 - It may also become a ticker from the video's title, tags, pinned note or your glossary with the same first letter and one letter substituted, added or both. It may become a word from those or from the description, if it has at least three letters, the word more than three, and they share the first letter and about half the rest. Neither happens to a well-known ticker or term (TSM, CEO, CPI and the like), to one any of those texts holds, or to one the recording says five times or more.
