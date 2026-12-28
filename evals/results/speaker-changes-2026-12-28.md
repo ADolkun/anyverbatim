@@ -29,6 +29,9 @@ half, used to pick parameters.
 
 E1 reports 0.2-0.5% WDER for AMI and AliMeeting.
 
+The counts cover only words the engine got: a reference token with no matching text nearby is not counted. Of the
+boundary tokens, 355 of 557 matched on AMI, 485 of 738 on AliMeeting and 35 of 53 on ASCEND.
+
 ## Cause
 
 At the edges of a turn Whisper's word times run early against the reference: the first word of a turn starts a median
@@ -58,6 +61,7 @@ Boundary errors of 875, all recordings.
 | **read 0.2 s later, only once the earlier speaker has stopped** | 44 | added after that finding; the same rule judged it |
 | the same plus the carry rule | 40 | shipped |
 
+- Held-out half, boundary errors: 47 today, 29 with the shipped rules (dev half: 31 to 11).
 - Lag: from 0.15 to 0.3 s all did about as well (38-44 without the carry rule); 0.4 s gave 52 and 0.5 s 72.
 - Reading later passes on its own (change in boundary error -6.0 to -1.9 points, 95% CI). The carry rule on Whisper's
   own punctuation adds no significant gain (-1.4 to +0.1 points). It is in for punctuated text, below, and because the
@@ -115,18 +119,20 @@ puts no full stop before it.
 
 ## Against the audio
 
-120 moved word groups from the 13 transcripts, sampled at random (60 moved by the later reading, 60 by the carry
-rule). Whisper large-v3 transcribed the 3 s on each side of the diarizer's turn edge, and the side that holds the moved
+Two sets of moved word groups from the 13 transcripts: 120 sampled at random from those that join a neighbour's speaker
+(60 moved by the later reading, 60 by the carry rule), and all those that end up alone between two other speakers' words
+(90 judged). Whisper large-v3 transcribed the 3 s on each side of the diarizer's turn edge, and the side that holds the moved
 words judged the move. This tests which side of the diarizer's edge a word was spoken on, not the edge itself. One
 recording had no audio and is not sampled.
 
-| moved by | right | wrong | heard on neither side | on both | no turn edge near |
+| moved | right | wrong | heard on neither side | on both | no turn edge near |
 |---|---|---|---|---|---|
-| later reading | 41 | 3 | 15 | 1 | 0 |
-| carry rule | 28 | 1 | 21 | 1 | 9 |
+| to a neighbour, later reading | 41 | 3 | 15 | 1 | 0 |
+| to a neighbour, carry rule | 28 | 1 | 21 | 1 | 9 |
+| alone | 49 | 4 | 28 | 2 | 7 |
 
-Of the 73 the audio settled, 69 moves are right. Three of the 4 wrong ones push a sentence's last word to the next
-speaker.
+Of those the audio settled, 69 of 73 moves to a neighbour are right and 49 of 53 moves that stand alone. Three of the 4
+wrong moves to a neighbour push a sentence's last word to the next speaker.
 
 That cost shows in the transcripts too: one or two words that close a sentence but sit with the next speaker go from
 191 to 239. A mirror rule that gives them back was tried and left out. It brought the count to 125 and the punctuated
@@ -138,8 +144,14 @@ of a seen case it moved a question back to the wrong speaker.
 - Words Whisper timed wrongly by most of a second stay wherever their times put them unless punctuation shows the
   sentence they belong to.
 - A sentence's last word can now go to the next speaker (above).
+- E1's WDER, which scores only words inside one reference speaker, rises with the later reading (no carry rule there):
+  errors 111 to 113 of 18914 on AMI, 72 to 88 of 33378 on AliMeeting, 355 to 356 of 4978 on ASCEND.
 - Short answers are still wrong 28 times in 66. Against today, 10 short-turn tokens became right and 2 wrong, both by
   the later reading.
 - A diarizer that holds one voice as two channels at once still labels it by a near coin flip.
 - ASCEND is stitched from utterances and did not move.
-- Only Whisper's word times are read later; other engines are unmeasured and unchanged.
+- Only Whisper's word times are read later. The carry and number rules run for every engine and are unmeasured outside
+  Whisper.
+- A number can stay split where the number rule does not reach ("二十" and "五万"). `numerals` then leaves both halves
+  in characters, also where they are two figures by two speakers: 8 of 10322 speaker changes in the stored library have
+  a figure on both sides.

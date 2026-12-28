@@ -136,7 +136,7 @@ def label_mapping(tokens: Sequence[Token], assigned: Sequence[str | None]) -> di
             shared[label, token.speaker] += 1
     labels = sorted({label for label, _ in shared})
     speakers = sorted({speaker for _, speaker in shared})
-    # Exhaustive: the diarizer has at most four channels.
+    # Exhaustive: labels are at most the diarizer's eight channels, and a session has few speakers.
     padded = speakers + [""] * max(len(labels) - len(speakers), 0)
     best = max(
         itertools.permutations(padded, len(labels)),

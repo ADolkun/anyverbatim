@@ -136,6 +136,13 @@ run from this repository. The third, name flags, ships.
 
 # Diarization results
 
+`speaker-changes-<date>.md` is written by hand from `evals.run_boundaries`, with and without `--punctuator`, over the
+stored rows and diarizations of the public corpora; counts only, never transcript or reference text.
+
+```sh
+uv run --group eval python -m evals.run_boundaries --punctuator sonnet
+```
+
 Each `diarization-<date>.md` here is written by hand from what `evals.run_diarization run`, `compare` and the
 per-recording `score.json` files give, over the public meeting corpora. It holds DER, WDER with and without smoothing,
 speaker-count error, speed and memory, and the paired intervals, never transcript or reference text:

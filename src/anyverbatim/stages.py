@@ -15,6 +15,7 @@ flag and edit onto the sentence that holds it. Nothing here performs I/O.
 import collections
 import difflib
 import itertools
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
@@ -69,6 +70,11 @@ CAPTION_MANUAL = "caption_manual"
 _ANOMALY_FLAG = "decoder_anomaly"
 
 Seconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+# Punctuation and spaces may stand between the two halves; a Chinese character is a word character.
+_FIGURE = f"[0-9０-９{numbers.NUMERALS}]+"
+_OPENING_FIGURE = re.compile(rf"[\W_]*({_FIGURE})")
+_CLOSING_FIGURE = re.compile(rf"({_FIGURE})[\W_]*$")
 
 
 class _Model(BaseModel):
@@ -336,13 +342,16 @@ def numerals(stretches: Sequence[Stretch], language: str) -> tuple[Stretch, ...]
     Words covering a rewritten figure become one word with the display text, so `build_document` still times the
     figure by the engine. A figure its words only partly match stays as said, so no word loses its time. Edits carry
     the same rewrites, so they read in the form of the text they lead to. Only stretches spoken in Mandarin change.
+    A figure cut in two by a change of speaker stays as said: `build_document` may give both halves to one speaker,
+    and halves rewritten apart would then read as another number ("二十" and "五万" as "205万").
     """
+    cut = _cut_figures(stretches)
     out: list[Stretch] = []
-    for stretch in stretches:
+    for index, stretch in enumerate(stretches):
         if not seg.is_zh(stretch.language_or(language)):
             out.append(stretch)
             continue
-        changes = _timeable_conversions(stretch)
+        changes = _timeable_conversions(stretch, cut.get(index, []))
         out.append(
             stretch.model_copy(
                 update={
@@ -356,8 +365,23 @@ def numerals(stretches: Sequence[Stretch], language: str) -> tuple[Stretch, ...]
     return tuple(out)
 
 
-def _timeable_conversions(stretch: Stretch) -> list[numerals_module.Conversion]:
-    changes = numerals_module.conversions(stretch.text)
+def _cut_figures(stretches: Sequence[Stretch]) -> dict[int, list[tuple[int, int]]]:
+    """Span the figures that end one speaker's stretch and open the next one's, by stretch."""
+    cut: dict[int, list[tuple[int, int]]] = collections.defaultdict(list)
+    spoken = [(index, stretch) for index, stretch in enumerate(stretches) if _reads(stretch.text)]
+    for (first, before), (second, after) in itertools.pairwise(spoken):
+        tail, head = _CLOSING_FIGURE.search(before.text), _OPENING_FIGURE.match(after.text)
+        if before.speaker != after.speaker and tail and head:
+            cut[first].append(tail.span(1))
+            cut[second].append(head.span(1))
+    return cut
+
+
+def _timeable_conversions(stretch: Stretch, cut: Sequence[tuple[int, int]]) -> list[numerals_module.Conversion]:
+    def uncut(change: numerals_module.Conversion) -> bool:
+        return all(change[1] <= start or change[0] >= end for start, end in cut)
+
+    changes = numerals_module.conversions(stretch.text, allowed=uncut)
     if not changes or not stretch.words:
         return changes
     covered = {i for a, b in seg.word_spans(stretch.text, stretch.words).values() for i in range(a, b)}
@@ -369,7 +393,7 @@ def _timeable_conversions(stretch: Stretch) -> list[numerals_module.Conversion]:
 
     if all(whole_or_untimed(change) for change in changes):
         return changes
-    return numerals_module.conversions(stretch.text, allowed=whole_or_untimed)
+    return numerals_module.conversions(stretch.text, allowed=lambda change: uncut(change) and whole_or_untimed(change))
 
 
 def _carried_edits(edits: Sequence[Edit], changes: Sequence[numerals_module.Conversion]) -> tuple[Edit, ...]:

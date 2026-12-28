@@ -71,6 +71,8 @@ def test_each_rule_is_added_in_turn_and_counted_per_corpus_and_over_all() -> Non
         f"{corpus} {name}" for name in ("stamped", "lag", "lag+carry") for corpus in ("alimeeting", "all")
     ]
     assert report["all stamped"] == report["alimeeting stamped"]
+    # 一 is wrong until the carry rule: the later reading alone leaves it, since the asker still speaks over it.
+    assert [report[f"all {name}"]["boundary"] for name in ("stamped", "lag", "lag+carry")] == ["1/2", "1/2", "0/2"]
 
 
 def test_with_a_punctuator_the_carry_rule_is_measured_on_punctuated_sentences() -> None:

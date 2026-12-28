@@ -15,6 +15,7 @@ from anyverbatim.stages import (
     Stretch,
     Transcribed,
     build_document,
+    final_sentences,
     from_asr_rows,
     from_captions,
     normalize,
@@ -403,6 +404,41 @@ def test_the_numerals_stage_leaves_other_languages_alone() -> None:
     stretch = Stretch(text="三万美元 is 30,000 dollars", start=0.0, end=2.0)
     assert numerals((stretch,), "en") == (stretch,)
     assert numerals((stretch,), "zh")[0].text == "3万美元 is 30,000 dollars"
+
+
+def _turns(*turns: tuple[str, str]) -> tuple[Stretch, ...]:
+    """One stretch per (text, speaker) turn, a word per character, each following the last at once."""
+    stretches: list[Stretch] = []
+    at = 0.0
+    for text, speaker in turns:
+        words = tuple(
+            Word(text=char, start=at + i * 0.2, end=at + (i + 1) * 0.2)
+            for i, char in enumerate(c for c in text if c.isalnum())
+        )
+        stretches.append(Stretch(text=text, start=at, end=words[-1].end, words=words, word_timed=True, speaker=speaker))
+        at = words[-1].end
+    return tuple(stretches)
+
+
+@pytest.mark.parametrize("mark", ["？", ""])
+@pytest.mark.parametrize(
+    ("number", "split"),
+    [
+        (number, split)
+        for number in ("二十万", "二十五万", "三十块", "一百二十", "三百五十", "两千五百")
+        for split in range(1, len(number))
+    ],
+)
+def test_a_number_cut_by_a_change_of_speaker_is_never_rewritten_as_another(number: str, split: int, mark: str) -> None:
+    stretches = _turns((f"多少{mark}{number[:split]}", "S1"), (f"{number[split:]}。", "S2"))
+    sentences = final_sentences(numerals(stretches, "zh"), "zh")
+    whole = f"多少{mark}{number}。"
+    assert "".join(sentence.text for sentence in sentences) in {whole, apply(whole, conversions(whole))}
+
+
+def test_a_figure_no_change_of_speaker_cuts_is_still_written_in_digits() -> None:
+    stretches = _turns(("收入三十万，", "S1"), ("好。", "S2"), ("三十万。", "S2"))
+    assert [s.text for s in numerals(stretches, "zh")] == ["收入30万，", "好。", "30万。"]
 
 
 _PHRASES = (

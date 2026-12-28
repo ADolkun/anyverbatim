@@ -5,8 +5,8 @@ Rules (plan §2.5):
   before their own. So with `lag_s` (`WHISPER_LAG_S` for Whisper's words) a word is also read that much later, and
   takes the channel found there, unless the channel found at its own times still speaks over more than
   `HANDOVER_SHARE` of the later frames: nobody has handed over.
-- At either of the two readings, a word goes to the channel with the largest summed probability over its frames, among the channels active (above
-  the diarizer's threshold) in at least one of them.
+- At either of the two readings, a word goes to the channel with the largest summed probability over its frames, among
+  the channels active (above the diarizer's threshold) in at least one of them.
 - A word with no active channel takes the speaker of the nearest active frame within `GAP_S`, else the previous
   word's speaker; leading words with neither take the first attributed word's speaker.
 - A word is overlapped when one other channel is active together with the chosen one over at least half of its
@@ -19,8 +19,8 @@ Rules (plan §2.5):
 - `carry_over` runs once the text is punctuated: one or two words that follow a sentence end, and that the same
   sentence continues under another speaker within `CARRY_GAP_S`, take that speaker. A sentence of their own
   ("Yeah.", "对。") keeps its speaker, and so does a word that ends at a comma ("对，"): an answer as often as not.
-  It also keeps a Chinese number whole, punctuated or not: a digit whose unit ("一" before "千") follows at once from
-  another speaker takes that speaker.
+  A Chinese digit whose unit ("一" before "千") follows at once under another speaker takes that speaker, sentence
+  end or not. A number cut anywhere else can stay split; `stages.numerals` leaves such a one in characters.
 """
 
 import math
@@ -90,7 +90,8 @@ def carry_over(
     """Each word's speaker after the carry rule of the module docstring; `words` must be punctuated."""
     moved = list(speakers)
     ends = [ends_sentence(word.text) for word in words]
-    for first in range(len(words) - 1):
+    # From the end, so that in 二·十·万 the new speaker of "十" reaches "二" too.
+    for first in reversed(range(len(words) - 1)):
         digit, unit = words[first], words[first + 1]
         if (
             _HAN_DIGITS.fullmatch(digit.text)

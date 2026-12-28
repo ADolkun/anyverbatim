@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from anyverbatim.contract.models import Word
+from anyverbatim.diarize import attribution, worker
 from anyverbatim.diarize import registry as diarize_registry
-from anyverbatim.diarize import worker
 from anyverbatim.diarize.protocol import DiarizerDef, DiarizeRequest, RawDiarization
 from anyverbatim.diarize.protocol import Turn as RawTurn
 from anyverbatim.diarize.runner import DiarizeResult
@@ -188,6 +188,18 @@ def test_a_cached_score_is_recomputed_when_the_words_appear_but_keeps_its_timing
         before.peak_footprint_bytes,
     )
     assert after.inputs != before.inputs == input_digest(make_corpus(tmp_path / "other"))
+
+
+def test_a_cached_score_is_recomputed_when_the_attribution_rules_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recording = make_corpus(tmp_path / "data")
+    backend = FakeBackend([Turn(0, 10, "x"), Turn(10, 20, "y"), Turn(20, 30, "x")])
+    (before,) = run_corpora(backend, "d-fake", [recording], tmp_path / "runs")
+    monkeypatch.setattr(attribution, "VERSION", "attribution-next")
+    (after,) = run_corpora(backend, "d-fake", [recording], tmp_path / "runs")
+    assert after.inputs != before.inputs
+    assert backend.calls == 2
 
 
 def test_attributed_speaker_counts_and_unattributed_words_are_reported(tmp_path: Path) -> None:

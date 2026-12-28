@@ -796,3 +796,14 @@ def test_a_long_turn_repeats_its_label_on_each_paragraph_and_a_backchannel_is_it
         "**Speaker 1:**",
     ]
     assert lines[2].endswith("**Speaker 2:** yeah sure.")
+
+
+@pytest.mark.parametrize(
+    ("engine", "heard"),
+    [("w-prod", [("one", "S1"), ("two", "S2")]), ("q-base", [("one two", "S1")])],
+)
+def test_only_whisper_words_are_read_later(engine: str, heard: list[tuple[str, str]]) -> None:
+    said = (Word(text=" one", start=0.5, end=1.0), Word(text=" two", start=1.0, end=1.3))
+    rows = [row(0, "one two", 0.0, 3.0, chunk_words=said)]
+    source = from_asr_rows(rows, registry.get(engine), "en", diarized([(0.0, 1.0, 0), (1.0, 3.0, 1)]))
+    assert [(s.text, s.speaker) for s in source.stretches] == heard

@@ -498,7 +498,8 @@ def test_other_languages_replace_the_default_set(session_kit: SessionKit) -> Non
 
 
 # Computed with the same helpers on 8bf7b93, the commit before Mandarin and English became the default; they move with
-# each stage version bump and attribution rule change. YouTube's run key never held its declared language, so one value serves both cases.
+# each stage version bump and attribution rule change. YouTube's run key never held its declared language, so one value
+# serves both cases.
 BEFORE_DEFAULT = {
     "recording_forced_zh": (
         "ddf9ff57b0824d909b1c41e69852070aa4b9dd77b6f49dc0163bc39812e0fd32",
