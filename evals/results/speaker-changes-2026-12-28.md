@@ -109,12 +109,35 @@ one speaker while the sentence goes on with another.
 
 About 1.3% of words change speaker. Most fragments left are "yeah,", "no,", "okay," and "right,": the comma guard leaves
 them with whoever the diarizer heard. The two cases seen (a number's first character and a word's first character left
-with the previous speaker) come out right.
+with the previous speaker) come out right. Run through the build path with fresh punctuation, the number stays whole in
+5 of 5 tries, but the word before the question still stays with the previous speaker in the 4 tries where the punctuator
+puts no full stop before it.
+
+## Against the audio
+
+120 moved word groups from the 13 transcripts, sampled at random (60 moved by the later reading, 60 by the carry
+rule). Whisper large-v3 transcribed the 3 s on each side of the diarizer's turn edge, and the side that holds the moved
+words judged the move. This tests which side of the diarizer's edge a word was spoken on, not the edge itself. One
+recording had no audio and is not sampled.
+
+| moved by | right | wrong | heard on neither side | on both | no turn edge near |
+|---|---|---|---|---|---|
+| later reading | 41 | 3 | 15 | 1 | 0 |
+| carry rule | 28 | 1 | 21 | 1 | 9 |
+
+Of the 73 the audio settled, 69 moves are right. Three of the 4 wrong ones push a sentence's last word to the next
+speaker.
+
+That cost shows in the transcripts too: one or two words that close a sentence but sit with the next speaker go from
+191 to 239. A mirror rule that gives them back was tried and left out. It brought the count to 125 and the punctuated
+boundary errors from 28 to 27, but against the audio it was right 21 times and wrong 11 (48 unsettled), and on one build
+of a seen case it moved a question back to the wrong speaker.
 
 ## What it does not fix
 
 - Words Whisper timed wrongly by most of a second stay wherever their times put them unless punctuation shows the
   sentence they belong to.
+- A sentence's last word can now go to the next speaker (above).
 - Short answers are still wrong 28 times in 66. Against today, 10 short-turn tokens became right and 2 wrong, both by
   the later reading.
 - A diarizer that holds one voice as two channels at once still labels it by a near coin flip.
