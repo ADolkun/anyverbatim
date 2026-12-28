@@ -81,6 +81,62 @@ def test_rejected_fixes_are_reported_with_their_guard(tmp_path: Path) -> None:
     assert [(r.segment, r.reason) for r in result.rejections] == [(0, "empty"), (1, "digits"), (2, "direction")]
 
 
+def test_the_passing_part_of_a_refused_proposal_is_applied(tmp_path: Path) -> None:
+    client = FakeClient([fixed((0, "we do not buy the dip. Thanks"))])
+    result = run(["we do buy the dip. Thankz"], client, tmp_path, language="en")
+    kept = "we do buy the dip. Thanks"
+    assert result.texts == (kept,)
+    assert result.edits[0] == (Edit(stage="correction", before="we do buy the dip. Thankz", after=kept, llm=CLIENT_ID),)
+    assert result.rejections == (Rejection(0, "first", kept, "we do not buy the dip. Thanks", "negation"),)
+
+
+def test_words_a_fix_copies_from_the_next_segment_are_taken_back(tmp_path: Path) -> None:
+    client = FakeClient([fixed((0, "we will go there on Monday"))])
+    result = run(["we will go there on", "Monday and stay a week"], client, tmp_path, language="en")
+    assert result.texts == ("we will go there on", "Monday and stay a week")
+    assert result.edits == ((), ())
+    assert [(r.segment, r.reason) for r in result.rejections] == [(0, "neighbour")]
+
+
+@pytest.mark.parametrize("batch_chars", [1800, 10])
+@pytest.mark.parametrize(
+    ("heard", "moved"),
+    [
+        (
+            ["last week we met Zorbyx", "Quillon who told us a lot"],
+            ["last week we met Zorbyx Quillon", "who told us a lot"],
+        ),
+        (["接下来我们来看一下市", "盈率现在到底是多少"], ["接下来我们来看一下市盈率", "现在到底是多少"]),
+        (["最近一段时间大家都在买美", "国国债的收益率很高"], ["最近一段时间大家都在买美国", "国债的收益率很高"]),
+        (["接下来我们来看一下市", "盈率率先回升的公司"], ["接下来我们来看一下市盈率", "率先回升的公司"]),
+        (["今天我们先来聊一聊美国国", "债收益率"], ["今天我们先来聊一聊美国", "国债收益率"]),
+        (["I really think", "that that is the point"], ["I really think that", "that is the point"]),
+        (
+            ["we think that we are now in a", "rate hiking hiking cycle again"],
+            ["we think that we are now in a rate hiking", "hiking cycle again"],
+        ),
+    ],
+)
+def test_a_word_moved_across_a_segment_break_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heard: list[str], moved: list[str], batch_chars: int
+) -> None:
+    monkeypatch.setattr(correct, "BATCH_CHARS", batch_chars)
+    replies = [fixed(*enumerate(moved))] if batch_chars > 100 else [fixed((0, moved[0])), fixed((1, moved[1]))]
+    result = run(heard, FakeClient(replies), tmp_path)
+    assert result.texts == tuple(moved)
+
+
+def test_the_uploader_s_words_reach_the_prompt_and_the_guards(tmp_path: Path) -> None:
+    client = FakeClient([fixed((0, "PANW reports tonight"))])
+    context = CorrectionContext(title="PANW earnings", description="d" * 2000)
+    result = run(["PMW reports tonight"], client, tmp_path, context=context, language="en")
+    assert result.texts == ("PANW reports tonight",)
+    assert [flag.note for flag in result.flags[0]] == ["PMW → PANW"]
+    assert '"title": "PANW earnings"' in client.requests[0].user
+    assert "d" * 1500 + "…" in client.requests[0].user
+    assert "d" * 1501 not in client.requests[0].user
+
+
 def test_bad_and_repeated_indices_are_skipped(tmp_path: Path) -> None:
     client = FakeClient([fixed((5, "越界索引"), (0, "动态市盈率"), (0, "动态适应律"))])
     result = run(["动态适应率"], client, tmp_path)
