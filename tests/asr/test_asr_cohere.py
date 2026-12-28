@@ -1,13 +1,14 @@
 """The Cohere adapter with a stubbed mlx-audio model and a stubbed Whisper fallback."""
 
 import importlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 
+from anyverbatim.asr.chunks import Region
 from anyverbatim.asr.engines import cohere_mlx
 from anyverbatim.asr.protocol import AsrContext, EngineSpec, RawChunk
 from anyverbatim.contract.models import Word
@@ -48,10 +49,14 @@ def output(text: str, *words: str, unaligned: list[object] | None = None) -> Out
 class Model:
     reply: Output
     as_mandarin: Output | None = None
+    # What it reads when handed less than the whole chunk.
+    alone: Output | None = None
     calls: list[Mapping[str, object]] = field(default_factory=list)
 
-    def generate(self, _audio: object, **kwargs: object) -> Output:
+    def generate(self, audio: NDArray[np.float32], **kwargs: object) -> Output:
         self.calls.append(kwargs)
+        if len(audio) < len(AUDIO) and self.alone is not None:
+            return self.alone
         if kwargs["language"] == "zh" and self.as_mandarin is not None:
             return self.as_mandarin
         return self.reply
@@ -76,7 +81,9 @@ class Fallback:
         return RawChunk(text=self.text, language=language, words=(Word(text=self.text, start=0, end=1),))
 
 
-def engine(monkeypatch: pytest.MonkeyPatch, model: Model, fallback: Fallback) -> cohere_mlx.CohereEngine:
+def engine(
+    monkeypatch: pytest.MonkeyPatch, model: Model, fallback: Fallback, speech: Sequence[Region] = ()
+) -> cohere_mlx.CohereEngine:
     class Utils:
         @staticmethod
         def load(repo: str, *, revision: str) -> Model:
@@ -88,6 +95,14 @@ def engine(monkeypatch: pytest.MonkeyPatch, model: Model, fallback: Fallback) ->
         return Utils
 
     monkeypatch.setattr(importlib, "import_module", import_utils)
+
+    def detect(_samples: NDArray[np.float32]) -> list[Region]:
+        return list(speech)
+
+    def load_detector() -> Callable[[NDArray[np.float32]], list[Region]]:
+        return detect
+
+    monkeypatch.setattr(cohere_mlx, "load_detector", load_detector)
     built = cohere_mlx.CohereEngine(SPEC, fallback)
     built.load()
     return built
@@ -253,3 +268,43 @@ def test_a_variant_without_the_fallback_model_is_refused() -> None:
 
     built = cohere_mlx.create(SPEC, {"fallback_repo": "org/whisper", "fallback_revision": "def"})
     assert isinstance(built, cohere_mlx.CohereEngine)
+
+
+# The chunk's words lie in its first second and a half; speech goes on to its end.
+UNHEARD = [Region(0.0, 4.0)]
+
+
+@pytest.mark.parametrize(
+    ("first", "alone", "text"),
+    [
+        pytest.param("so we", output("好的。", "好的"), "so we 好的。", id="another language"),
+        pytest.param("so we", output("and later.", "and", "later"), "so we and later.", id="the same language"),
+        pytest.param("我们 走", output("好的。", "好的"), "我们 走好的。", id="no space inside Chinese"),
+    ],
+)
+def test_speech_the_chunk_has_no_words_for_is_decoded_alone(
+    monkeypatch: pytest.MonkeyPatch, first: str, alone: Output, text: str
+) -> None:
+    model = Model(said(first), alone=alone)
+    raw = decode(engine(monkeypatch, model, Fallback(), UNHEARD), "zh")
+
+    assert (raw.text, "".join(w.text for w in raw.words)) == (text, text)
+    assert 1.5 <= raw.words[-1].start <= raw.words[-1].end <= 4.0
+    assert [call["language"] for call in model.calls] == ["zh", "zh"]
+
+
+@pytest.mark.parametrize(
+    ("speech", "alone"),
+    [
+        pytest.param([], output("好的。", "好的"), id="no speech there"),
+        pytest.param(UNHEARD, output("嗯, 啊", "嗯", "啊"), id="hesitations only"),
+        pytest.param(UNHEARD, output(LOOP, *["蓝气球"] * 20), id="a loop"),
+        pytest.param(UNHEARD, output("好的。", "好的", unaligned=[{}]), id="untimed"),
+    ],
+)
+def test_nothing_is_added_that_was_not_heard(
+    monkeypatch: pytest.MonkeyPatch, speech: list[Region], alone: Output
+) -> None:
+    raw = decode(engine(monkeypatch, Model(said("so we"), alone=alone), Fallback(), speech), "zh")
+
+    assert raw.text == "so we"

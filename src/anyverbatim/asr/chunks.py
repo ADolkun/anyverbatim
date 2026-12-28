@@ -14,6 +14,11 @@ SILERO_REPO = "mlx-community/silero-vad"
 # Pinned so the VAD weights, and therefore the chunk plan, cannot change under a recorded run.
 SILERO_REVISION = "7bc17f22d3c0451bd3a6cd71e759b009271ff49a"
 
+# The aligner stretches a word over speech it gave no word, so none is taken to cover more than this.
+_WORD_S = 1.0
+_UNHEARD_GAP_S = 2.0
+_UNHEARD_SPEECH_S = 1.0
+
 
 @dataclass(frozen=True, slots=True)
 class VadParams:
@@ -119,6 +124,22 @@ def cover_pauses(chunks: Sequence[Chunk], *, max_chunk_s: float) -> list[Chunk]:
         start = min(following.start, max(end, following.end - max_chunk_s))
         covered[i + 1] = replace(following, start=start)
     return covered
+
+
+def unheard(words: Sequence[tuple[float, float]], speech: Sequence[Region], *, seconds: float) -> list[Region]:
+    """Return the stretches of `seconds` of audio that no word covers and that hold speech.
+
+    `words` are (start, end) pairs. Each stretch runs from the first speech in it to the last.
+    """
+    found: list[Region] = []
+    at = 0.0
+    for start, end in [*sorted((start, min(end, start + _WORD_S)) for start, end in words), (seconds, seconds)]:
+        if start - at >= _UNHEARD_GAP_S:
+            inside = [(max(r.start, at), min(r.end, start)) for r in speech if r.start < start and r.end > at]
+            if sum(b - a for a, b in inside) >= _UNHEARD_SPEECH_S:
+                found.append(Region(inside[0][0], inside[-1][1]))
+        at = max(at, end)
+    return found
 
 
 def alignment_windows(
