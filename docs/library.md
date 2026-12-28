@@ -137,7 +137,7 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 A recording, or a video that declares no language, now defaults to `c-lid` instead of `w-runs-lid`, which wrote some mixed Mandarin and English speech as a translation ([evaluation](../evals/results/cohere-2026-12-28.md), [how it works](recordings.md#mandarin-and-english)). `AsrOptions.engine` still wins, and `AsrOptions(engine="w-runs-lid")` keeps the old path.
 
 - **Model and memory.** The first such run downloads Cohere Transcribe 2 (2.6 GB). The speech worker needs a memory cap of 10 GiB. Without the memory, the disk room or the download, `process` returns a `w-runs-lid` document and its notices say why.
-- **Existing documents.** Those made with `w-runs-lid` by default are not current any more. The next `run` or `process` that selects one decodes it again, keeps the diarization, asks the LLM again for the batches whose text changed, and drops speaker names with a warning. A recording needs its file passed again; `memos:new` never selects a finished memo. Where `c-lid` cannot run, they stay current.
+- **Existing documents.** Where `languages` holds only `zh` and `en`, those made with `w-runs-lid` by default are not current any more. The next `run` or `process` that selects one decodes it again, keeps the diarization, asks the LLM again for the batches whose text changed, and drops speaker names with a warning. A recording needs its file passed again; `memos:new` never selects a finished memo. Where `c-lid` cannot run, they stay current.
 
 ### Next release: correction keeps the passing part of a refused fix
 
@@ -152,6 +152,8 @@ A recording, or a video that declares no language, now defaults to `c-lid` inste
 - With the default options nothing changes: no `edit` event, no `edited.md` and no extra LLM call.
 
 ### Next release: Mandarin and English by default when a source's language is unknown
+
+Where this section says `w-runs-lid`, a `languages` of only `zh` and `en` now gets `c-lid`, as [the section on Cohere Transcribe](#next-release-cohere-transcribe-for-sources-whose-language-is-unknown) says.
 
 `AsrOptions.languages` now defaults to `("zh", "en")`, not `()`, and one rule picks the engine for every source when `AsrOptions.engine` is `None`:
 

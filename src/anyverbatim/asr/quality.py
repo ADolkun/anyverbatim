@@ -36,6 +36,8 @@ _DECODER_REPEAT = re.compile(r"(.{1,80}?)\1{7,}", re.DOTALL)
 _SEPARATORS = re.compile(r"[\W_]+")
 _CJK = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
 _REPETITION_UNIT = re.compile(r"[㐀-䶿一-鿿豈-﫿]|[^\W㐀-䶿一-鿿豈-﫿]+")
+# In the measured readings, speech repeated a word at most 9 times and a looping decoder at least 51 times.
+_LOOP_REPEATS = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,11 +211,9 @@ def repetition_runs(units: Sequence[str], min_repeats: int = 4, max_period: int 
 
 
 def is_looping(text: str) -> bool:
-    """Whether any run of up to eight CJK characters or other words repeats four or more times in a row.
-
-    Stricter than the anomaly detectors: it only decides which of two decodes of the same audio to keep.
-    """
-    return bool(repetition_runs(_REPETITION_UNIT.findall(unicodedata.normalize("NFKC", text).casefold())))
+    """Whether any run of up to eight CJK characters or other words is a decoder loop."""
+    units = _REPETITION_UNIT.findall(unicodedata.normalize("NFKC", text).casefold())
+    return bool(repetition_runs(units, min_repeats=_LOOP_REPEATS))
 
 
 def repetition_spans(normalized: str) -> list[tuple[int, int, int]]:

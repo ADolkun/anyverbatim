@@ -87,10 +87,10 @@ class CohereEngine(Engine):
             raise RuntimeError("CohereEngine.transcribe called before load()")
         if language is None or language not in LANGUAGES:
             return self._fallback.transcribe(audio, language=language, context=context)
-        decoded = self._decode(audio, language)
+        text, decoded = self._decode(audio, language)
         if language == "en":
-            mandarin = self._decode(audio, "zh")
-            if mandarin is not None and _holds_more_mandarin(mandarin, decoded):
+            _, mandarin = self._decode(audio, "zh")
+            if mandarin is not None and _holds_more_mandarin(mandarin, text):
                 decoded = mandarin
         if decoded is not None and not is_looping(decoded.text):
             return decoded
@@ -100,8 +100,8 @@ class CohereEngine(Engine):
             return decoded
         return replace(other, flags=(*other.flags, "redecoded"))
 
-    def _decode(self, audio: NDArray[np.float32], language: str) -> RawChunk | None:
-        """Return Cohere's reading of the chunk in `language`, or None when a word of it got no time."""
+    def _decode(self, audio: NDArray[np.float32], language: str) -> tuple[str, RawChunk | None]:
+        """Return the text Cohere read in `language`, and the chunk unless a word of it got no time."""
         if self._model is None:
             raise RuntimeError("CohereEngine.transcribe called before load()")
         output = self._model.generate(
@@ -110,20 +110,21 @@ class CohereEngine(Engine):
         text = output.text.strip()
         words = None if output.unaligned_words else words_from_text(text, _timed(output, len(audio) / SAMPLE_RATE))
         if words is None:
-            return None
-        return RawChunk(
+            return text, None
+        return text, RawChunk(
             text=text, language=language, generated_tokens=output.generation_tokens, max_tokens=_MAX_TOKENS, words=words
         )
 
 
-def _holds_more_mandarin(mandarin: RawChunk, english: RawChunk | None) -> bool:
+def _holds_more_mandarin(mandarin: RawChunk, english: str) -> bool:
     han = _mandarin(mandarin.text)
     if han < _MIN_HAN or is_looping(mandarin.text):
         return False
-    if english is None or is_looping(english.text):
+    # A looping reading is no record of the English said.
+    if is_looping(english):
         return True
     kept = len(_ENGLISH_WORD.findall(mandarin.text))
-    return han >= _mandarin(english.text) and kept >= _KEPT_ENGLISH * len(_ENGLISH_WORD.findall(english.text))
+    return han >= _mandarin(english) and kept >= _KEPT_ENGLISH * len(_ENGLISH_WORD.findall(english))
 
 
 def _timed(output: _Output, seconds: float) -> list[tuple[str, float, float]]:

@@ -262,7 +262,7 @@ The default engine follows one rule for every source:
 
 A YouTube video declares no language when yt-dlp reports none for it: the video has no audio-track language and no original-language automatic captions. Nothing else, such as the title, the channel or the caption tracks, is consulted. `source.language` in `context.json` stays empty for it.
 
-**Sources transcribed before this default.** These are not current any more, and the next `run` that selects one makes it again:
+**Sources transcribed before this default.** These are not current any more, and the next `run` that selects one makes it again. One made with `w-runs-lid` stays current instead where `c-lid` cannot run, or where `[asr] languages` holds any language besides `zh` and `en`:
 
 - a recording transcribed with no `[asr] engine` set and no forced language, again with `c-lid`;
 - a recording transcribed with `--language` while `[asr] languages` was set, again with `w-prod` in that language;
@@ -296,7 +296,7 @@ Whisper sometimes writes speech in one of the two as a translation into the othe
 - Whisper names each chunk's language. Cohere decodes a Mandarin or English chunk; a chunk in another language of `[asr] languages` goes to Whisper.
 - A chunk Whisper calls English is also decoded as Mandarin, and that reading is kept when it has at least four Chinese characters besides hesitations, at least as many as the English reading, and part of its English. A chunk with a sentence of each can still lose one of them.
 - Chunks reach across the pauses between them, so speech the voice detector missed is still decoded.
-- Whisper decodes the chunk instead when Cohere gives a word no time, or repeats itself where Whisper does not. Its flags then include `redecoded`.
+- Whisper decodes the chunk instead when Cohere gives a word no time, or loops where Whisper does not. Its flags then include `redecoded`, and Whisper may write such a chunk as a translation.
 
 The model is 2.6 GB, downloaded once into the Hugging Face cache, and the speech worker needs a memory cap of 10 GiB (`[asr] memory_cap_gib`; the default is half of physical memory). When the cap is lower, there is not 4 GiB of free disk for the download, or the download fails, the source is transcribed with `w-runs-lid` and the run prints why. A later run does not redo such a document until `c-lid` can run.
 

@@ -28,7 +28,7 @@ SPEC = EngineSpec(
     sample_rate=16_000,
 )
 AUDIO = np.zeros(16_000 * 4, dtype=np.float32)
-LOOP = "蓝气球，蓝气球，蓝气球，蓝气球。"
+LOOP = "蓝气球，" * 20
 
 
 @dataclass
@@ -121,7 +121,7 @@ def test_another_language_goes_to_whisper_unflagged(monkeypatch: pytest.MonkeyPa
         output("hello there", "hello", unaligned=[{"word": "there"}]),
         output("hello there", "goodbye"),
         output("hello there"),
-        output(LOOP, "蓝气球", "蓝气球", "蓝气球", "蓝气球"),
+        output(LOOP, *["蓝气球"] * 20),
     ],
     ids=["unaligned", "word not in text", "no words", "loop"],
 )
@@ -133,7 +133,7 @@ def test_what_cohere_cannot_do_is_decoded_by_whisper(monkeypatch: pytest.MonkeyP
 
 
 def test_a_repeat_both_engines_hear_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    reply = output(LOOP, "蓝气球", "蓝气球", "蓝气球", "蓝气球")
+    reply = output(LOOP, *["蓝气球"] * 20)
     raw = decode(engine(monkeypatch, Model(reply), Fallback(text=LOOP)), "zh")
 
     assert (raw.text, raw.flags) == (LOOP, ())
@@ -169,6 +169,19 @@ def test_an_english_chunk_keeps_the_mandarin_said_in_it(
     raw = decode(engine(monkeypatch, model, fallback), "en")
 
     assert (raw.text, raw.language, fallback.calls) == (kept, "zh" if kept != ENGLISH else "en", [])
+
+
+@pytest.mark.parametrize(
+    "english",
+    [said("no, no, no, no, we should wait."), said(ENGLISH, unaligned=[{}])],
+    ids=["a spoken repeat", "untimed"],
+)
+def test_a_translation_of_the_english_is_never_taken(monkeypatch: pytest.MonkeyPatch, english: Output) -> None:
+    model = Model(english, as_mandarin=said("不，我们应该等到明天再决定。"))
+    raw = decode(engine(monkeypatch, model, Fallback()), "en")
+
+    assert raw.text in {english.text, "whisper heard this"}
+    assert raw.language == "en"
 
 
 def test_a_mandarin_chunk_is_decoded_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -218,17 +231,20 @@ def test_language_detection_is_whispers(monkeypatch: pytest.MonkeyPatch) -> None
     [
         # Subword pieces of one Latin word, as the aligner returns them inside Mandarin.
         ("学computer science。", ["学", "com", "put", "er", "science"], ["学", "computer", " science。"]),
-        ("about $27 (maybe) 3.5 go-down", ["about", "27", "maybe", "3", "5", "go", "down"], None),
+        (
+            "about $27 (maybe) 3.5 go-down",
+            ["about", "27", "maybe", "3", "5", "go", "down"],
+            ["about", " $27", " (maybe)", " 3.5", " go-down"],
+        ),
         ("I don't, U.S. ok", ["I", "don", "t", "U", "S", "ok"], ["I", " don't,", " U.", "S.", " ok"]),
     ],
 )
-def test_words_concatenate_to_the_text(text: str, timed: list[str], words: list[str] | None) -> None:
+def test_words_concatenate_to_the_text(text: str, timed: list[str], words: list[str]) -> None:
     cut = cohere_mlx.words_from_text(text, [(word, i, i + 1) for i, word in enumerate(timed)])
 
     assert cut is not None
     assert "".join(w.text for w in cut) == text
-    expected = words or ["about", " $27", " (maybe)", " 3.5", " go-down"]
-    assert [w.text for w in cut] == expected
+    assert [w.text for w in cut] == words
 
 
 def test_a_variant_without_the_fallback_model_is_refused() -> None:

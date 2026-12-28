@@ -311,8 +311,10 @@ def test_repetition_runs() -> None:
 @pytest.mark.parametrize(
     ("text", "looping"),
     [
-        ("蓝气球，蓝气球，蓝气球，蓝气球。", True),
-        ("No, no, No, NO.", True),
+        ("蓝气球，" * 20, True),
+        ("No, NO. " * 10, True),
+        ("蓝气球，" * 19, False),
+        ("yes, " * 9, False),
         ("对对对，我们就这么办。", False),
         ("we can, we can do that", False),
     ],

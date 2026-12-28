@@ -635,6 +635,9 @@ def test_where_cohere_cannot_run_whisper_does_and_the_document_says_so(
     assert "no room" in notice
     assert "translation" in notice
 
+    _, _, events = run_files(session_kit, [path])
+    assert [e.stage for e in events] == ["skip"], "kept while Cohere still cannot run"
+
     cannot_run(monkeypatch, None)
     run_files(session_kit, [path])
     assert [r.engine.spec.id for r in worker.calls] == ["w-runs-lid", "c-lid"], "redone once Cohere can run"
