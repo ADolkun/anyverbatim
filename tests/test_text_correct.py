@@ -90,13 +90,32 @@ def test_the_passing_part_of_a_refused_proposal_is_applied(tmp_path: Path) -> No
     assert result.rejections == (Rejection(0, "first", kept, "we do not buy the dip. Thanks", "negation"),)
 
 
-def test_the_guards_see_the_segments_on_both_sides(tmp_path: Path) -> None:
-    client = FakeClient([fixed((1, "Monday and we stay there for a week then"))])
-    result = run(
-        ["we go on Monday", "and we stay there for a week", "then we fly back"], client, tmp_path, language="en"
-    )
-    assert result.texts[1] == "and we stay there for a week"
-    assert [r.reason for r in result.rejections] == ["neighbour"]
+def test_words_a_fix_copies_from_the_next_segment_are_taken_back(tmp_path: Path) -> None:
+    client = FakeClient([fixed((0, "we will go there on Monday"))])
+    result = run(["we will go there on", "Monday and stay a week"], client, tmp_path, language="en")
+    assert result.texts == ("we will go there on", "Monday and stay a week")
+    assert result.edits == ((), ())
+    assert [(r.segment, r.reason) for r in result.rejections] == [(0, "neighbour")]
+
+
+@pytest.mark.parametrize("batch_chars", [1800, 10])
+@pytest.mark.parametrize(
+    ("heard", "moved"),
+    [
+        (
+            ["last week we met Zorbyx", "Quillon who told us a lot"],
+            ["last week we met Zorbyx Quillon", "who told us a lot"],
+        ),
+        (["接下来我们来看一下市", "盈率现在到底是多少"], ["接下来我们来看一下市盈率", "现在到底是多少"]),
+    ],
+)
+def test_a_word_moved_across_a_segment_break_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heard: list[str], moved: list[str], batch_chars: int
+) -> None:
+    monkeypatch.setattr(correct, "BATCH_CHARS", batch_chars)
+    replies = [fixed(*enumerate(moved))] if batch_chars > 100 else [fixed((0, moved[0])), fixed((1, moved[1]))]
+    result = run(heard, FakeClient(replies), tmp_path)
+    assert result.texts == tuple(moved)
 
 
 def test_the_uploader_s_words_reach_the_prompt_and_the_guards(tmp_path: Path) -> None:

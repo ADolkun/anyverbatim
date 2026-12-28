@@ -5,6 +5,7 @@ from anyverbatim.text.guards import (
     apply_fix,
     check_fix,
     check_numeric_fix,
+    drop_copies,
     evidence,
     name_changes,
     symbol_changes,
@@ -659,26 +660,20 @@ def test_a_passing_edit_of_a_later_proposal_keeps_the_earlier_ones() -> None:
 
 
 @pytest.mark.parametrize(
-    ("previous", "original", "fixed", "following", "guard"),
+    ("previous", "original", "fixed", "following", "kept"),
     [
-        ("we go there on Monday", "and stay a week", "Monday and stay a week", "", "neighbour"),
-        ("", "and stay a week", "and stay a week then", "then we fly back", "neighbour"),
-        ("", "然后我们看一下", "然后我们看一下总", "总结一下今天的内容", "neighbour"),
-        ("we go there on Monday", "and stay a week", "so and stay a week", "", None),
-        ("", "先看前章的内容", "先看前瞻的内容", "前瞻的内容很多", None),
-        ("see you on Monday", "Monday is fine", "Monday is fine.", "", None),
+        ("we go there on Monday", "and stay a week", "Monday and stay a week", "", "and stay a week"),
+        ("", "and stay a week", "and stay a week then", "then we fly back", "and stay a week"),
+        ("", "然后我们看一下", "然后我们看一下总", "总结一下今天的内容", "然后我们看一下"),
+        ("", "the yeild rose", "the yield rose there", "there was more", "the yield rose"),
+        ("we go there on Monday", "and stay a week", "so and stay a week", "", "so and stay a week"),
+        ("we go on Monday.", "is fine", "Monday is fine", "", "Monday is fine"),
+        ("", "please welcome Zorbyx.", "please welcome Zor Byx.", "Zor Byx is here", "please welcome Zor Byx."),
+        ("", "we use zorbindex", "we use Zorb Index", "Zorb Index is great", "we use Zorb Index"),
+        ("", "先看前章的内容", "先看前瞻的内容", "前瞻的内容很多", "先看前瞻的内容"),
     ],
 )
-def test_words_of_a_neighbour_are_not_added(
-    previous: str, original: str, fixed: str, following: str, guard: str | None
+def test_words_a_neighbour_holds_are_not_added(
+    previous: str, original: str, fixed: str, following: str, kept: str
 ) -> None:
-    assert check_fix(original, fixed, neighbours=(previous, following)).rejected_by == guard
-
-
-def test_a_neighbour_s_words_are_dropped_alone() -> None:
-    original = "the yeild rose and stayed"
-    fixed = "the yield rose and stayed there"
-    assert apply_fix(original, original, fixed, neighbours=("", "there was more")) == (
-        "the yield rose and stayed",
-        "neighbour",
-    )
+    assert drop_copies(original, fixed, previous, following) == kept

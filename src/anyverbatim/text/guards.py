@@ -245,11 +245,8 @@ def check_fix(
     *,
     min_keep_ratio: float = MIN_KEEP_RATIO,
     known: Evidence = Evidence(),
-    neighbours: tuple[str, str] = ("", ""),
 ) -> GuardVerdict:
     """Accept ``fixed`` as a correction of ``original``, or name the first guard it breaks.
-
-    ``neighbours`` are the recognized segments before and after this one, empty where there is none.
 
     An accepted fix lists every acronym or ticker it respelled, so the caller can flag each one.
     """
@@ -266,8 +263,6 @@ def check_fix(
         ("direction", lambda: _direction_flipped(original, fixed)),
         ("symbols", lambda: _symbols_changed(original, fixed, known)),
         ("names", lambda: _name_replaced(original, fixed, known)),
-        # Last: `apply_fix` drops such an edit alone, so it must not hide a guard that takes the clause with it.
-        ("neighbour", lambda: _copies_neighbour(original, fixed, *neighbours)),
     )
     for name, broken in checks:
         if broken():
@@ -293,23 +288,17 @@ def _rewrite_guard(original: str, fixed: str, min_keep_ratio: float) -> GuardNam
 
 
 def apply_fix(
-    original: str,
-    current: str,
-    proposed: str,
-    *,
-    known: Evidence = Evidence(),
-    neighbours: tuple[str, str] = ("", ""),
+    original: str, current: str, proposed: str, *, known: Evidence = Evidence()
 ) -> tuple[str, GuardName | None]:
     """Return what of ``proposed`` may replace ``current``, and the guard that refused the rest.
 
     ``original`` is what was recognized and every result is checked against it. When the whole proposal breaks a guard,
     each of its separate edits that passes alone is still applied, unless a refused edit shares its clause: half of
-    "不是在加息→就是在降息" would say what neither text does. A neighbour's words are dropped alone, as they change nothing
-    the segment says. A rewrite of the segment is refused outright.
+    "不是在加息→就是在降息" would say what neither text does. A rewrite of the segment is refused outright.
     """
 
     def check(text: str) -> GuardName | None:
-        return check_fix(original, text, known=known, neighbours=neighbours).rejected_by
+        return check_fix(original, text, known=known).rejected_by
 
     refused = check(proposed)
     if refused is None:
@@ -328,15 +317,14 @@ def apply_fix(
 
     edits = _word_edits(current, proposed)
     failed = {edit: check(_splice(current, proposed, [edit])) for edit in edits}
-    blocked = {clause for edit, guard in failed.items() if guard not in {None, "neighbour"} for clause in clauses(edit)}
+    blocked = {clause for edit, guard in failed.items() if guard is not None for clause in clauses(edit)}
     # A refused ticker or name is tied to the other names its proposal rewrites, whatever clause they are in: only a
     # close spelling of what was heard still applies (fax set→FactSet, not Palantir→Palo Alto).
     swapped = any(guard in {"symbols", "names"} for guard in failed.values())
     passing = [
         (i1, i2, j1, j2)
         for i1, i2, j1, j2 in edits
-        if failed[i1, i2, j1, j2] is None
-        and blocked.isdisjoint(clauses((i1, i2, j1, j2)))
+        if blocked.isdisjoint(clauses((i1, i2, j1, j2)))
         and not (swapped and _another_name(current[i1:i2], proposed[j1:j2]))
     ]
     kept = _splice(current, proposed, passing)
@@ -363,17 +351,42 @@ def _overlap(left: list[str], right: list[str]) -> int:
 def _copies_neighbour(original: str, fixed: str, previous: str, following: str) -> bool:
     """Whether words are added at an edge of the segment that the neighbour on that side already holds there.
 
-    Only added words count: a speaker does repeat across the break, and a fix may restore one word of the repeat.
+    Only added words count, not a close respelling that splits one (lamaindex→Llama Index): a speaker does repeat
+    across a break. Across a sentence end that is ordinary speech, so such an edge is not judged.
     """
     old, new = _spoken(original), _spoken(fixed)
-    opcodes = SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
-    added = [(j1, j2) for _, i1, i2, j1, j2 in opcodes if j2 - j1 > i2 - i1]
+    added: list[tuple[int, int]] = []
+    for _, i1, i2, j1, j2 in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        heard, written = "".join(old[i1:i2]), "".join(new[j1:j2])
+        respelled = Levenshtein.distance(heard, written) < _RELATED * max(len(heard), len(written))
+        if j2 - j1 > i2 - i1 and not respelled:
+            added.append((j1, j2))
     before, after = _spoken(previous), _spoken(following)
     head = _overlap(before, new)
-    if head > _overlap(before, old) and any(j1 < head for j1, _ in added):
+    if not _ends_sentence(previous) and head > _overlap(before, old) and any(j1 < head for j1, _ in added):
         return True
     tail = _overlap(new, after)
-    return tail > _overlap(old, after) and any(j2 > len(new) - tail for _, j2 in added)
+    return not _ends_sentence(original) and tail > _overlap(old, after) and any(j2 > len(new) - tail for _, j2 in added)
+
+
+def _ends_sentence(text: str) -> bool:
+    return text.rstrip(" \t\n\"'”’)]»").endswith(tuple(_SENTENCE_END))
+
+
+def drop_copies(original: str, fixed: str, previous: str, following: str, *, known: Evidence = Evidence()) -> str:
+    """Return ``fixed`` without its edits that add words a neighbour holds, or ``original`` if the rest breaks a guard.
+
+    ``previous`` and ``following`` are the neighbouring segments as corrected, so a word the fixes moved across the
+    break is held once and stays.
+    """
+    edits = _word_edits(original, fixed)
+    kept = [
+        edit for edit in edits if not _copies_neighbour(original, _splice(original, fixed, [edit]), previous, following)
+    ]
+    if len(kept) == len(edits):
+        return fixed
+    text = _splice(original, fixed, kept)
+    return text if check_fix(original, text, known=known).ok else original
 
 
 def check_numeric_fix(original: str, fixed: str, suspects: list[str]) -> bool:

@@ -31,7 +31,7 @@ from anyverbatim.llm.jsonio import complete_json
 from anyverbatim.llm.protocol import LLMClient, LLMRequest
 from anyverbatim.llm.usage import UsageMeter
 from anyverbatim.text.batching import index_batches
-from anyverbatim.text.guards import GuardName, apply_fix, evidence, name_changes, symbol_changes
+from anyverbatim.text.guards import GuardName, apply_fix, drop_copies, evidence, name_changes, symbol_changes
 from anyverbatim.text.segment import is_zh, language_line
 
 _log = logging.getLogger(__name__)
@@ -188,6 +188,7 @@ def correct_segments(
         ]
         for batch in index_batches(run.texts, low, BATCH_CHARS):
             run.correct_batch(batch, "low_confidence")
+    run.drop_copies()
     flags = tuple(
         _entity_flags(before, after, zh=is_zh((languages[index] if languages else None) or language))
         for index, (before, after) in enumerate(zip(segments, run.texts, strict=True))
@@ -253,17 +254,29 @@ class _Run:
             return
         # Guarding against the original, not the previous pass, keeps two allowed steps from adding up to a forbidden
         # one (SAP→GAP→GAAP).
-        neighbours = (
-            self._originals[index - 1] if index else "",
-            self._originals[index + 1] if index + 1 < len(self._originals) else "",
-        )
-        text, refused = apply_fix(self._originals[index], current, proposed, known=self._known, neighbours=neighbours)
+        text, refused = apply_fix(self._originals[index], current, proposed, known=self._known)
         if refused is not None:
             self.rejections.append(Rejection(index, pass_, text, proposed, refused))
         if text == current:
             return
         self.texts[index] = text
         self.edits[index].append(Edit(stage="correction", before=current, after=text, llm=self._client.id))
+
+    def drop_copies(self) -> None:
+        """Take back words a fix added that the neighbour still holds, which shows only once every batch is applied."""
+        for index, current in enumerate(self.texts):
+            if not self.edits[index]:
+                continue
+            original = self._originals[index]
+            previous = self.texts[index - 1] if index else ""
+            following = self.texts[index + 1] if index + 1 < len(self.texts) else ""
+            text = drop_copies(original, current, previous, following, known=self._known)
+            if text == current:
+                continue
+            self.texts[index] = text
+            kept = Edit(stage="correction", before=original, after=text, llm=self._client.id)
+            self.edits[index] = [kept] if text != original else []
+            self.rejections.append(Rejection(index, "first", text, current, "neighbour"))
 
     def _prompt(self, indices: list[int], pass_: Pass) -> str:
         items = [self._item(i) for i in indices]
