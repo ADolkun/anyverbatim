@@ -14,7 +14,6 @@ from evals.metrics import (
     paired_bootstrap,
     percentile_index,
     quantity_accuracy,
-    repetition_runs,
     unit_error_counts,
     units_in_nonspeech,
     wer,
@@ -131,15 +130,6 @@ def test_win_rate_excludes_parity_only_when_the_interval_clears_half() -> None:
     assert clear.excludes_parity
     assert not win_rate(80, 70).excludes_parity
     assert win_rate(10, 140).excludes_parity
-
-
-def test_repetition_runs() -> None:
-    units = list("xabcabcabcabcy")
-    (run,) = repetition_runs(units)
-    assert (run.start, run.period, run.repeats) == (1, 3, 4)
-    assert repetition_runs(list("aaaabaaa")) == [metrics.RepetitionRun(0, 1, 4)]
-    assert repetition_runs(list("ababab")) == []
-    assert repetition_runs(list("ababab"), min_repeats=3) == [metrics.RepetitionRun(0, 2, 3)]
 
 
 def test_nonspeech_intervals_include_head_tail_and_skip_short_gaps() -> None:

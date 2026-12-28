@@ -259,37 +259,6 @@ def translation_incident(reference: ScriptMix, hypothesis: ScriptMix) -> bool:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class RepetitionRun:
-    start: int
-    period: int
-    repeats: int
-
-
-def repetition_runs(units: Sequence[str], min_repeats: int = 4, max_period: int = 8) -> list[RepetitionRun]:
-    """Maximal runs where a block of ``period`` units repeats back to back at least ``min_repeats`` times.
-
-    At each position the block covering the most units wins, so a doubled phrase is not also
-    reported as its own halves.
-    """
-    runs: list[RepetitionRun] = []
-    i = 0
-    while i < len(units):
-        best = RepetitionRun(i, 1, 0)
-        for period in range(1, max_period + 1):
-            repeats = 1
-            while units[i + repeats * period : i + (repeats + 1) * period] == units[i : i + period]:
-                repeats += 1
-            if repeats >= min_repeats and repeats * period > best.repeats * best.period:
-                best = RepetitionRun(i, period, repeats)
-        if best.repeats:
-            runs.append(best)
-            i += best.repeats * best.period
-        else:
-            i += 1
-    return runs
-
-
 def nonspeech_intervals(
     speech: Sequence[Interval], duration_s: float, min_length_s: float = MIN_NONSPEECH_S
 ) -> list[Interval]:

@@ -7,7 +7,7 @@ from anyverbatim.asr import registry
 from anyverbatim.asr.protocol import EngineDef
 from anyverbatim.errors import ConfigError, DependencyError
 
-EXPECTED = {"w-prod", "w-vad", "w-vad-lid", "w-runs-lid", "q-base", "q-ctx", "f-aed", "m-4bit"}
+EXPECTED = {"w-prod", "w-vad", "w-vad-lid", "w-runs-lid", "c-lid", "q-base", "q-ctx", "f-aed", "m-4bit"}
 
 
 def test_every_hypothesis_is_registered_with_a_pinned_revision() -> None:
@@ -31,6 +31,15 @@ def test_variants_distinguish_what_the_spec_shares() -> None:
     assert registry.get("w-vad").variant["mode"] == "chunk"
     assert registry.get("m-4bit").spec.sample_rate == 24_000
     assert registry.get("m-4bit").variant["tokenizer_repo"] == "mlx-community/MiMo-Audio-Tokenizer"
+
+
+def test_cohere_names_the_whisper_weights_it_falls_back_on_and_detects_with() -> None:
+    cohere, whisper = registry.get("c-lid"), registry.get("w-vad-lid")
+    assert (cohere.variant["fallback_repo"], cohere.variant["fallback_revision"]) == (
+        whisper.spec.repo,
+        whisper.spec.revision,
+    )
+    assert registry.detection_languages(cohere) == registry.WHISPER_LANGUAGES
 
 
 def test_unknown_hypothesis_lists_the_known_ones() -> None:
@@ -60,6 +69,7 @@ def test_whisper_passes_the_metadata_language_and_the_challengers_detect_their_o
         "w-vad": "pass",
         "w-vad-lid": "detect",
         "w-runs-lid": "detect",
+        "c-lid": "detect",
         "q-base": "auto",
         "q-ctx": "auto",
         "f-aed": "auto",

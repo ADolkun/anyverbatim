@@ -37,6 +37,8 @@ WHISPER_LANGUAGES = frozenset((
     "ha", "ba", "jw", "su", "yue",
 ))
 # fmt: on
+_COHERE_REPO = "mlx-community/cohere-transcribe-2.0-8bit"
+_COHERE_REVISION = "062c60e1cbad7fdb2591235b569fb8ba6b709f8b"
 _WHISPER = ("mlx_whisper",)
 _MLX_AUDIO = ("mlx_audio",)
 _EXTRAS: Mapping[str, str] = {"mlx_whisper": "whisper", "mlx_audio": "asr"}
@@ -116,6 +118,29 @@ _ENTRIES: tuple[tuple[EngineDef, tuple[str, ...]], ...] = (
     (
         EngineDef(
             EngineSpec(
+                id="c-lid",
+                family="cohere-transcribe",
+                repo=_COHERE_REPO,
+                revision=_COHERE_REVISION,
+                max_chunk_s=30.0,
+                native_timestamps=True,
+                emits_punctuation=True,
+                supports_context=False,
+                sample_rate=16_000,
+            ),
+            "anyverbatim.asr.engines.cohere_mlx.create",
+            {
+                "mode": "chunk",
+                "language": "detect",
+                "fallback_repo": _WHISPER_REPO,
+                "fallback_revision": _WHISPER_REVISION,
+            },
+        ),
+        (*_WHISPER, *_MLX_AUDIO),
+    ),
+    (
+        EngineDef(
+            EngineSpec(
                 id="q-base",
                 family="qwen3-asr",
                 repo=_QWEN3_REPO,
@@ -187,7 +212,11 @@ _ENTRIES: tuple[tuple[EngineDef, tuple[str, ...]], ...] = (
     ),
 )
 HYPOTHESES: Mapping[str, EngineDef] = {definition.spec.id: definition for definition, _ in _ENTRIES}
-_DETECTION_LANGUAGES: Mapping[str, frozenset[str]] = {"w-vad-lid": WHISPER_LANGUAGES, "w-runs-lid": WHISPER_LANGUAGES}
+_DETECTION_LANGUAGES: Mapping[str, frozenset[str]] = {
+    "w-vad-lid": WHISPER_LANGUAGES,
+    "w-runs-lid": WHISPER_LANGUAGES,
+    "c-lid": WHISPER_LANGUAGES,
+}
 _MODULES: Mapping[str, tuple[str, ...]] = {definition.spec.id: modules for definition, modules in _ENTRIES}
 
 

@@ -35,6 +35,14 @@ _WORD_TIMING_MIN_RECORDS = 10
 _DECODER_REPEAT = re.compile(r"(.{1,80}?)\1{7,}", re.DOTALL)
 _SEPARATORS = re.compile(r"[\W_]+")
 _CJK = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
+_REPETITION_UNIT = re.compile(r"[㐀-䶿一-鿿豈-﫿]|[^\W㐀-䶿一-鿿豈-﫿]+")
+
+
+@dataclass(frozen=True, slots=True)
+class RepetitionRun:
+    start: int
+    period: int
+    repeats: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +182,38 @@ def word_timing_collapses(units: Sequence[Unit]) -> list[Anomaly]:
     if burst.is_collapse():
         findings.append(burst.finding())
     return findings
+
+
+def repetition_runs(units: Sequence[str], min_repeats: int = 4, max_period: int = 8) -> list[RepetitionRun]:
+    """Maximal runs where a block of ``period`` units repeats back to back at least ``min_repeats`` times.
+
+    At each position the block covering the most units wins, so a doubled phrase is not also
+    reported as its own halves.
+    """
+    runs: list[RepetitionRun] = []
+    i = 0
+    while i < len(units):
+        best = RepetitionRun(i, 1, 0)
+        for period in range(1, max_period + 1):
+            repeats = 1
+            while units[i + repeats * period : i + (repeats + 1) * period] == units[i : i + period]:
+                repeats += 1
+            if repeats >= min_repeats and repeats * period > best.repeats * best.period:
+                best = RepetitionRun(i, period, repeats)
+        if best.repeats:
+            runs.append(best)
+            i += best.repeats * best.period
+        else:
+            i += 1
+    return runs
+
+
+def is_looping(text: str) -> bool:
+    """Whether any run of up to eight CJK characters or other words repeats four or more times in a row.
+
+    Stricter than the anomaly detectors: it only decides which of two decodes of the same audio to keep.
+    """
+    return bool(repetition_runs(_REPETITION_UNIT.findall(unicodedata.normalize("NFKC", text).casefold())))
 
 
 def repetition_spans(normalized: str) -> list[tuple[int, int, int]]:
