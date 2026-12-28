@@ -2,7 +2,7 @@ import itertools
 
 import pytest
 
-from anyverbatim.asr.chunks import Chunk, Region, alignment_windows, plan_chunks
+from anyverbatim.asr.chunks import Chunk, Region, alignment_windows, cover_pauses, plan_chunks
 
 
 def regions(*pairs: tuple[float, float]) -> list[Region]:
@@ -129,3 +129,21 @@ def test_windows_exceed_the_cap_when_no_boundary_is_safe() -> None:
 
 def test_windows_of_nothing() -> None:
     assert alignment_windows([]) == []
+
+
+@pytest.mark.parametrize(
+    ("chunks", "covered"),
+    [
+        pytest.param([(0, 13), (25, 40)], [(0, 25), (25, 40)], id="pause fits the chunk before"),
+        pytest.param([(0, 25), (40, 55)], [(0, 30), (30, 55)], id="shared"),
+        pytest.param([(0, 25), (80, 105)], [(0, 30), (75, 105)], id="longer than both can take"),
+        pytest.param([(0, 30), (30, 60)], [(0, 30), (30, 60)], id="no pause"),
+        pytest.param([(5, 12)], [(5, 12)], id="one chunk"),
+    ],
+)
+def test_pauses_are_decoded_with_a_neighbouring_chunk(
+    chunks: list[tuple[float, float]], covered: list[tuple[float, float]]
+) -> None:
+    extended = cover_pauses([Chunk(a, b) for a, b in chunks], max_chunk_s=30)
+
+    assert [(c.start, c.end) for c in extended] == covered

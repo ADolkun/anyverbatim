@@ -131,6 +131,7 @@ _ENTRIES: tuple[tuple[EngineDef, tuple[str, ...]], ...] = (
             "anyverbatim.asr.engines.cohere_mlx.create",
             {
                 "mode": "chunk",
+                "cover_pauses": True,
                 "language": "detect",
                 "fallback_repo": _WHISPER_REPO,
                 "fallback_revision": _WHISPER_REVISION,

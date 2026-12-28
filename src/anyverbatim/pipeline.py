@@ -422,7 +422,7 @@ def check_dependencies(options: config.Options | None = None, *, source: SourceK
     """Raise `DependencyError` naming the extra to install when an engine a run of this source needs is missing.
 
     Checks every ASR engine `options` can select for `source`: `[asr] engine` when set; else `w-prod` for a source
-    whose language is known (`[asr] language`, or the language a YouTube video declares) and `w-runs-lid` for one whose
+    whose language is known (`[asr] language`, or the language a YouTube video declares) and `c-lid` for one whose
     language is not, unless `[asr] languages` is empty. A recording's language is known only when forced, while a
     video's declared language is known only after its metadata is fetched, so YouTube is checked for both. It also
     checks the diarizer unless `[diarize] mode` is `off` (YouTube in captions mode too, since a video without a manual

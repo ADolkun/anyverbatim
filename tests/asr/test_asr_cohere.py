@@ -47,10 +47,13 @@ def output(text: str, *words: str, unaligned: list[object] | None = None) -> Out
 @dataclass
 class Model:
     reply: Output
+    as_mandarin: Output | None = None
     calls: list[Mapping[str, object]] = field(default_factory=list)
 
     def generate(self, _audio: object, **kwargs: object) -> Output:
         self.calls.append(kwargs)
+        if kwargs["language"] == "zh" and self.as_mandarin is not None:
+            return self.as_mandarin
         return self.reply
 
 
@@ -95,11 +98,11 @@ def decode(built: cohere_mlx.CohereEngine, language: str | None) -> RawChunk:
 
 
 def test_cohere_decodes_in_the_chunks_language(monkeypatch: pytest.MonkeyPatch) -> None:
-    model, fallback = Model(output("你好，world.", "你好", "world")), Fallback()
+    model, fallback = Model(output("你好，world.", "你", "好", "world")), Fallback()
     raw = decode(engine(monkeypatch, model, fallback), "zh")
 
     assert (raw.text, raw.language, raw.flags) == ("你好，world.", "zh", ())
-    assert [(w.text, w.start, w.end) for w in raw.words] == [("你好，", 0.0, 0.5), ("world.", 1.0, 1.5)]
+    assert [(w.text, w.start, w.end) for w in raw.words] == [("你", 0.0, 0.5), ("好，", 1.0, 1.5), ("world.", 2.0, 2.5)]
     assert (model.calls[0]["language"], model.calls[0]["word_timestamps"]) == ("zh", True)
     assert not fallback.calls
 
@@ -136,6 +139,44 @@ def test_a_repeat_both_engines_hear_is_kept(monkeypatch: pytest.MonkeyPatch) -> 
     assert (raw.text, raw.flags) == (LOOP, ())
 
 
+def said(text: str, *, unaligned: list[object] | None = None) -> Output:
+    words = text.replace("。", " ").replace("，", " ").replace(".", " ").replace(",", " ").split()
+    return output(text, *words, unaligned=unaligned)
+
+
+ENGLISH = "so we will talk later."
+MIXED = "so we 周末从来不看手机 later."
+
+
+@pytest.mark.parametrize(
+    ("english", "mandarin", "kept"),
+    [
+        pytest.param(said(ENGLISH), said(MIXED), MIXED, id="mandarin dropped"),
+        pytest.param(said(LOOP), said(MIXED), MIXED, id="english loops"),
+        pytest.param(said(ENGLISH, unaligned=[{}]), said(MIXED), MIXED, id="english untimed"),
+        pytest.param(said(ENGLISH), said("我们周末从来不看手机。"), ENGLISH, id="english translated"),
+        pytest.param(said(ENGLISH), said("so we will 好的 later."), ENGLISH, id="a stray word"),
+        pytest.param(said(ENGLISH), said(MIXED, unaligned=[{}]), ENGLISH, id="mandarin untimed"),
+        pytest.param(said(MIXED.replace("so we ", "")), said(MIXED), MIXED, id="both hold it"),
+        pytest.param(said(ENGLISH), said(f"so we {LOOP} later."), ENGLISH, id="mandarin loops"),
+    ],
+)
+def test_an_english_chunk_keeps_the_mandarin_said_in_it(
+    monkeypatch: pytest.MonkeyPatch, english: Output, mandarin: Output, kept: str
+) -> None:
+    model, fallback = Model(english, as_mandarin=mandarin), Fallback()
+    raw = decode(engine(monkeypatch, model, fallback), "en")
+
+    assert (raw.text, raw.language, fallback.calls) == (kept, "zh" if kept != ENGLISH else "en", [])
+
+
+def test_a_mandarin_chunk_is_decoded_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = Model(said(MIXED))
+    decode(engine(monkeypatch, model, Fallback()), "zh")
+
+    assert [call["language"] for call in model.calls] == ["zh"]
+
+
 def test_silence_is_no_words(monkeypatch: pytest.MonkeyPatch) -> None:
     fallback = Fallback()
     raw = decode(engine(monkeypatch, Model(output("")), fallback), "en")
@@ -148,6 +189,21 @@ def test_word_times_stay_inside_the_audio(monkeypatch: pytest.MonkeyPatch) -> No
     raw = decode(engine(monkeypatch, Model(reply), Fallback()), "en")
 
     assert [(w.start, w.end) for w in raw.words] == [(4.0, 4.0)]
+
+
+def test_mandarin_the_english_aligner_left_whole_is_timed_by_character(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply = Output(
+        "好的吧, ok",
+        [{"words": [{"word": "好的吧,", "start": 0.0, "end": 3.0}, {"word": "ok", "start": 3.0, "end": 3.5}]}],
+    )
+    raw = decode(engine(monkeypatch, Model(reply, as_mandarin=output("x", "y")), Fallback()), "en")
+
+    assert [(w.text, w.start, w.end) for w in raw.words] == [
+        ("好", 0.0, 1.0),
+        ("的", 1.0, 2.0),
+        ("吧,", 2.0, 3.0),
+        (" ok", 3.0, 3.5),
+    ]
 
 
 def test_language_detection_is_whispers(monkeypatch: pytest.MonkeyPatch) -> None:

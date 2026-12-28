@@ -3,12 +3,14 @@
 Whisper large-v3 writes some mixed Mandarin and English speech as a translation; Cohere keeps what was said. Cohere
 has no language detection worth using and no temperature fallback, so Whisper names each chunk's language, and decodes
 the chunk instead when the language is one Cohere was not evaluated on here, when a word got no time, or when Cohere
-repeats itself and Whisper does not.
+repeats itself and Whisper does not. Told a chunk is English, Cohere can drop or translate the Mandarin in it, so such
+a chunk is decoded as Mandarin too.
 
 ``mlx_audio`` is untyped and heavy, so it is imported on ``load()`` and never leaks past this module.
 """
 
 import importlib
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -30,6 +32,14 @@ SAMPLE_RATE = 16_000
 LANGUAGES = frozenset(("zh", "en"))
 # The adapter's own per-call budget, spelled out so that an mlx-audio upgrade cannot shift results.
 _MAX_TOKENS = 1024
+# Told a chunk of English speech is Mandarin, Cohere sometimes translates it: the English words go and Han appears.
+# A decode counts as holding Mandarin the English one lost only if it also keeps some of the English.
+_MIN_HAN = 4
+_KEPT_ENGLISH = 0.3
+_HAN = re.compile("[\u3400-\u9fff]")
+_ENGLISH_WORD = re.compile("[A-Za-z']+")
+# A Han character, or a run of anything else, within one timed word.
+_TIMED_UNIT = re.compile("[\u3400-\u9fff]|[^\u3400-\u9fff]+")
 
 
 class _Output(Protocol):
@@ -75,27 +85,43 @@ class CohereEngine(Engine):
             raise RuntimeError("CohereEngine.transcribe called before load()")
         if language is None or language not in LANGUAGES:
             return self._fallback.transcribe(audio, language=language, context=context)
-        output = self._model.generate(
-            audio, sample_rate=SAMPLE_RATE, language=language, word_timestamps=True, max_tokens=_MAX_TOKENS
-        )
-        text = output.text.strip()
-        words = None if output.unaligned_words else words_from_text(text, _timed(output, len(audio) / SAMPLE_RATE))
-        decoded = None
-        if words is not None:
-            decoded = RawChunk(
-                text=text,
-                language=language,
-                generated_tokens=output.generation_tokens,
-                max_tokens=_MAX_TOKENS,
-                words=words,
-            )
-            if not is_looping(text):
-                return decoded
+        decoded = self._decode(audio, language)
+        if language == "en":
+            mandarin = self._decode(audio, "zh")
+            if mandarin is not None and _holds_more_mandarin(mandarin, decoded):
+                decoded = mandarin
+        if decoded is not None and not is_looping(decoded.text):
+            return decoded
         other = self._fallback.transcribe(audio, language=language, context=context)
         # Speech that really repeats is repeated by both engines.
         if decoded is not None and is_looping(other.text):
             return decoded
         return replace(other, flags=(*other.flags, "redecoded"))
+
+    def _decode(self, audio: NDArray[np.float32], language: str) -> RawChunk | None:
+        """Return Cohere's reading of the chunk in `language`, or None when a word of it got no time."""
+        if self._model is None:
+            raise RuntimeError("CohereEngine.transcribe called before load()")
+        output = self._model.generate(
+            audio, sample_rate=SAMPLE_RATE, language=language, word_timestamps=True, max_tokens=_MAX_TOKENS
+        )
+        text = output.text.strip()
+        words = None if output.unaligned_words else words_from_text(text, _timed(output, len(audio) / SAMPLE_RATE))
+        if words is None:
+            return None
+        return RawChunk(
+            text=text, language=language, generated_tokens=output.generation_tokens, max_tokens=_MAX_TOKENS, words=words
+        )
+
+
+def _holds_more_mandarin(mandarin: RawChunk, english: RawChunk | None) -> bool:
+    han = len(_HAN.findall(mandarin.text))
+    if han < _MIN_HAN or is_looping(mandarin.text):
+        return False
+    if english is None or is_looping(english.text):
+        return True
+    kept = len(_ENGLISH_WORD.findall(mandarin.text))
+    return han >= len(_HAN.findall(english.text)) and kept >= _KEPT_ENGLISH * len(_ENGLISH_WORD.findall(english.text))
 
 
 def _timed(output: _Output, seconds: float) -> list[tuple[str, float, float]]:
@@ -104,8 +130,20 @@ def _timed(output: _Output, seconds: float) -> list[tuple[str, float, float]]:
     for word in words:
         start = min(max(float(cast("float", word["start"])), 0.0), seconds)
         end = min(max(float(cast("float", word["end"])), start), seconds)
-        timed.append((str(word["word"]).strip(), start, end))
-    return [w for w in timed if w[0]]
+        timed.extend(_split(str(word["word"]).strip(), start, end))
+    return timed
+
+
+def _split(word: str, start: float, end: float) -> list[tuple[str, float, float]]:
+    """Return `word` as one timed piece per Han character, sharing its time out evenly.
+
+    Under the English token the aligner splits at spaces only, so a whole stretch of Mandarin is one word.
+    """
+    units = [u.strip() for u in _TIMED_UNIT.findall(word) if any(c.isalnum() for c in u)]
+    if len(units) < 2 or not _HAN.search(word):
+        return [(word, start, end)] if word else []
+    step = (end - start) / len(units)
+    return [(unit, start + i * step, start + (i + 1) * step) for i, unit in enumerate(units)]
 
 
 def words_from_text(text: str, timed: Sequence[tuple[str, float, float]]) -> tuple[Word, ...] | None:

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from anyverbatim import atomic, mlx_worker
 from anyverbatim.asr.audio import Audio, frame_energy, load_wav
-from anyverbatim.asr.chunks import Chunk, plan_chunks
+from anyverbatim.asr.chunks import Chunk, cover_pauses, plan_chunks
 from anyverbatim.asr.guard import QualityGuard
 from anyverbatim.asr.models import (
     ERROR_FILE,
@@ -230,7 +230,10 @@ def _plan(job: FileJob, definition: EngineDef, audio: Audio) -> list[Chunk]:
         return [Chunk(0.0, audio.duration)]
     if job.chunks is not None:
         return list(job.chunks)
-    return plan_chunks(speech_regions(audio), audio.duration, max_chunk_s=max_chunk_s, frame_energy=frame_energy(audio))
+    chunks = plan_chunks(
+        speech_regions(audio), audio.duration, max_chunk_s=max_chunk_s, frame_energy=frame_energy(audio)
+    )
+    return cover_pauses(chunks, max_chunk_s=max_chunk_s) if definition.variant.get("cover_pauses") else chunks
 
 
 def pick_language(probabilities: Mapping[str, float], allowed: Sequence[str]) -> tuple[str, float]:
