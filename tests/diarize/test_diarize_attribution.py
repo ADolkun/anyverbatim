@@ -6,6 +6,7 @@ from anyverbatim.contract.models import Word
 from anyverbatim.diarize import attribution
 from anyverbatim.diarize.attribution import Span, assign, speech_seconds
 from anyverbatim.diarize.protocol import Diarization
+from anyverbatim.text.numbers import continues_number
 
 FRAME_S = 0.01
 CHANNELS = 8
@@ -217,12 +218,12 @@ def test_words_that_open_a_sentence_another_speaker_continues_move_to_that_speak
     spoken = punctuated(("多少？", 0, 0.5), *[("一", 0.5 + i * 0.2, 0.7 + i * 0.2) for i in range(stranded)],
                         ("千页。", 0.5 + stranded * 0.2, 1.5))  # fmt: skip
     before = ["S1", *["S1"] * stranded, "S2"]
-    assert attribution.carry_over(spoken, before, ends) == ["S1", *["S2"] * stranded, "S2"]
+    assert attribution.carry_over(spoken, before, ends, continues_number) == ["S1", *["S2"] * stranded, "S2"]
 
 
 def test_a_chinese_number_is_not_split_between_two_speakers() -> None:
     spoken = punctuated(("多少", 0, 0.5), ("一", 0.5, 0.7), ("千多页", 0.7, 1.5))
-    assert attribution.carry_over(spoken, ["S1", "S1", "S2"], ends) == ["S1", "S2", "S2"]
+    assert attribution.carry_over(spoken, ["S1", "S1", "S2"], ends, continues_number) == ["S1", "S2", "S2"]
 
 
 @pytest.mark.parametrize(
@@ -239,7 +240,7 @@ def test_a_chinese_number_is_not_split_between_two_speakers() -> None:
 def test_a_chinese_number_of_several_words_moves_as_one(number: tuple[str, ...]) -> None:
     spoken = punctuated(("多少", 0, 0.5), *[(word, 0.5 + i * 0.2, 0.7 + i * 0.2) for i, word in enumerate(number)])
     before = ["S1", *["S1"] * (len(number) - 1), "S2"]
-    assert attribution.carry_over(spoken, before, ends) == ["S1", *["S2"] * len(number)]
+    assert attribution.carry_over(spoken, before, ends, continues_number) == ["S1", *["S2"] * len(number)]
 
 
 @pytest.mark.parametrize(
@@ -260,7 +261,7 @@ def test_a_number_is_not_given_to_a_speaker_who_does_not_continue_it(
 ) -> None:
     spoken = punctuated(*[(word, i * 0.2, (i + 1) * 0.2) for i, word in enumerate((*first, *second))])
     speakers = [*["S1"] * len(first), *["S2"] * len(second)]
-    assert attribution.carry_over(spoken, speakers, ends) == speakers
+    assert attribution.carry_over(spoken, speakers, ends, continues_number) == speakers
 
 
 @pytest.mark.parametrize(
@@ -291,4 +292,4 @@ def test_a_number_is_not_given_to_a_speaker_who_does_not_continue_it(
 def test_the_carry_rule_leaves_everything_else_where_it_is(
     spoken: list[tuple[str, float, float]], speakers: list[str]
 ) -> None:
-    assert attribution.carry_over(punctuated(*spoken), speakers, ends) == speakers
+    assert attribution.carry_over(punctuated(*spoken), speakers, ends, continues_number) == speakers

@@ -24,6 +24,7 @@ from anyverbatim.diarize import registry as diarize_registry
 from anyverbatim.diarize.protocol import load as load_diarization
 from anyverbatim.errors import AnyverbatimError, ConfigError
 from anyverbatim.llm import ClaudeCLIClient
+from anyverbatim.text import numbers
 from anyverbatim.text import segment as seg
 from anyverbatim.text.punctuate import punctuate
 from evals import boundaries
@@ -48,7 +49,7 @@ def plain_variants(words: Sequence[Word], diarization: Diarization) -> dict[str,
     """Each rule added in turn over the engine's words: none, the later reading, then the carry rule."""
     before = attribution.assign(words, diarization)
     later = attribution.assign(words, diarization, lag_s=attribution.WHISPER_LAG_S)
-    carried = attribution.carry_over(words, later.speakers, seg.ends_sentence)
+    carried = attribution.carry_over(words, later.speakers, seg.ends_sentence, numbers.continues_number)
     return {
         "stamped": (list(words), list(before.speakers)),
         "lag": (list(words), list(later.speakers)),

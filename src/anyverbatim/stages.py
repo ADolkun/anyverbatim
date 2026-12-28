@@ -764,7 +764,9 @@ def _layout(stretches: Sequence[Stretch], language: str) -> _Layout:
 def _carried(tokens: list[seg.Token]) -> list[seg.Token]:
     """Tokens with the words stranded on the previous speaker given back; punctuation is only complete here."""
     words = [Word(text=token.text.strip(), start=token.start, end=token.end) for token in tokens]
-    speakers = attribution.carry_over(words, [token.speaker for token in tokens], seg.ends_sentence)
+    speakers = attribution.carry_over(
+        words, [token.speaker for token in tokens], seg.ends_sentence, numbers.continues_number
+    )
     return [
         token if token.speaker == speaker else replace(token, speaker=speaker)
         for token, speaker in zip(tokens, speakers, strict=True)

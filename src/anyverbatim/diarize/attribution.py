@@ -31,7 +31,6 @@ from typing import NamedTuple
 
 from anyverbatim.contract.models import Word
 from anyverbatim.diarize.protocol import Diarization
-from anyverbatim.text import numbers
 
 # Part of every key that depends on what attribution decides: bump it on any change to the rules below.
 VERSION = "attribution-v2"
@@ -89,7 +88,10 @@ def assign(
 
 
 def carry_over(
-    words: Sequence[Word], speakers: Sequence[str | None], ends_sentence: Callable[[str], bool]
+    words: Sequence[Word],
+    speakers: Sequence[str | None],
+    ends_sentence: Callable[[str], bool],
+    continues_number: Callable[[str, str], bool],
 ) -> list[str | None]:
     """Each word's speaker after the carry rule of the module docstring; `words` must be punctuated."""
     moved = list(speakers)
@@ -106,7 +108,7 @@ def carry_over(
             first -= 1
         head = "".join(word.text for word in words[first:unit])
         rest = "".join(word.text for word in words[unit : unit + _NUMBER_WORDS])
-        if first < unit and numbers.continues_number(head, rest):
+        if first < unit and continues_number(head, rest):
             moved[first:unit] = [moved[unit]] * (unit - first)
     for first in range(1, len(words)):
         if not ends[first - 1]:
