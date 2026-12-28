@@ -132,6 +132,12 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 
 ## Breaking changes
 
+### Next release: correction keeps the passing part of a refused fix
+
+- Nothing in the stable surface changes. The next `run` or `process` of each document asks the correction LLM again (its prompt changed), then redoes numeric verification, the document and, where its input changed, the numerals stage. Speech recognition, diarization and punctuation are kept.
+- For a YouTube video the title and description now go to the correction LLM.
+- [What correction may change](../README.md#what-correction-may-change) lists the checks.
+
 ### Next release: an opt-in edited text
 
 - `STAGES` and `ProgressStage` gain `edit`, after `write`, and `LLM_STAGES` includes it. It is emitted only with `TextOptions(edited=True)`, so a consumer that maps every stage name needs one more entry.

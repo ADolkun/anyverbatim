@@ -81,6 +81,27 @@ def test_rejected_fixes_are_reported_with_their_guard(tmp_path: Path) -> None:
     assert [(r.segment, r.reason) for r in result.rejections] == [(0, "empty"), (1, "digits"), (2, "direction")]
 
 
+def test_the_passing_part_of_a_refused_proposal_is_applied(tmp_path: Path) -> None:
+    client = FakeClient([fixed((0, "we do not buy the dip"))])
+    result = run(["we do buy the dipp"], client, tmp_path, language="en")
+    assert result.texts == ("we do buy the dip",)
+    assert result.edits[0] == (
+        Edit(stage="correction", before="we do buy the dipp", after="we do buy the dip", llm=CLIENT_ID),
+    )
+    assert result.rejections == (Rejection(0, "first", "we do buy the dip", "we do not buy the dip", "negation"),)
+
+
+def test_the_uploader_s_words_reach_the_prompt_and_the_guards(tmp_path: Path) -> None:
+    client = FakeClient([fixed((0, "PANW reports tonight"))])
+    context = CorrectionContext(title="PANW earnings", description="d" * 2000)
+    result = run(["PMW reports tonight"], client, tmp_path, context=context, language="en")
+    assert result.texts == ("PANW reports tonight",)
+    assert [flag.note for flag in result.flags[0]] == ["PMW → PANW"]
+    assert '"title": "PANW earnings"' in client.requests[0].user
+    assert "d" * 1500 + "…" in client.requests[0].user
+    assert "d" * 1501 not in client.requests[0].user
+
+
 def test_bad_and_repeated_indices_are_skipped(tmp_path: Path) -> None:
     client = FakeClient([fixed((5, "越界索引"), (0, "动态市盈率"), (0, "动态适应律"))])
     result = run(["动态适应率"], client, tmp_path)

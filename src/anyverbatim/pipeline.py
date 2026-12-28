@@ -1661,6 +1661,8 @@ class _Transcription:
             "llm": self.settings.llm_id,
             "glossary": list(context.glossary),
             "creator_note": context.creator_note,
+            "title": context.title,
+            "description": context.description,
         }
         _mark_conversation(inputs, previous.stretches)
         speakers = _conversation_speakers(previous.stretches)
@@ -1920,10 +1922,15 @@ def _read_rows(path: Path, video_id: str) -> list[ChunkHypothesis]:
 
 
 def correction_context(metadata: VideoMetadata, tags: Sequence[str], glossary: Sequence[str] = ()) -> CorrectionContext:
-    """Steer correction by the configured glossary, then the video's tags up to the cap, and the creator note."""
+    """Steer correction by the title, description and creator note, the configured glossary and the video's tags."""
     note = metadata.creator_note.text if metadata.creator_note is not None else None
     terms = (*glossary, *(tag for tag in tags if tag not in glossary))
-    return CorrectionContext(glossary=terms[:_GLOSSARY_MAX_TERMS], creator_note=note)
+    return CorrectionContext(
+        glossary=terms[:_GLOSSARY_MAX_TERMS],
+        creator_note=note,
+        title=metadata.title or None,
+        description=metadata.description or None,
+    )
 
 
 def info_tags(raw: object) -> tuple[str, ...]:

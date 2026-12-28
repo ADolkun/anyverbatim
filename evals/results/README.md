@@ -134,6 +134,11 @@ the owner's answers by kind, rates per hour and the verdict, never transcript, c
 ids. Two of the rules were rejected; they and the command stayed on their branch, so the commands listed there do not
 run from this repository. The third, name flags, ships.
 
+# Correction-guard results
+
+`guards-<date>.md` is the record of one comparison of the correction guards over stored LLM replies, written by hand. It
+holds the decision rule, edit counts by reader label, error rates and the verdict, never transcript text, names or ids.
+
 # Diarization results
 
 Each `diarization-<date>.md` here is written by hand from what `evals.run_diarization run`, `compare` and the
