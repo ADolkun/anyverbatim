@@ -6,9 +6,11 @@ from anyverbatim.contract.models import Word
 from anyverbatim.diarize import attribution
 from anyverbatim.diarize.attribution import Span, assign, speech_seconds
 from anyverbatim.diarize.protocol import Diarization
+from anyverbatim.text.numbers import continues_number
 
 FRAME_S = 0.01
 CHANNELS = 8
+LAG = attribution.WHISPER_LAG_S
 
 
 def diarization(seconds: float, *active: tuple[int, float, float, float]) -> Diarization:
@@ -181,3 +183,113 @@ def test_overlapped_words_far_apart_give_separate_spans() -> None:
     d = diarization(8, (0, 0, 8, 0.9), (1, 1.0, 1.5, 0.7), (1, 5.0, 5.5, 0.7))
     result = assign(words((1.0, 1.5), (5.0, 5.5)), d)
     assert result.overlaps == (Span(1.0, 1.5), Span(5.0, 5.5))
+
+
+def test_a_word_stamped_early_goes_to_the_speaker_who_starts_right_after() -> None:
+    d = diarization(4, (0, 0, 2, 0.9), (1, 2.1, 4, 0.9))
+    spans = ((0.5, 1.0), (1.2, 1.6), (1.85, 2.05), (2.3, 2.8), (2.9, 3.4))
+    assert assign(words(*spans), d, lag_s=LAG).speakers == ("S1", "S1", "S2", "S2", "S2")
+    assert assign(words(*spans), d).speakers == ("S1", "S1", "S1", "S2", "S2")
+
+
+def test_a_word_stays_with_a_speaker_who_is_still_talking_at_the_later_reading() -> None:
+    d = diarization(4, (0, 0, 4, 0.6), (1, 2.1, 4, 0.9))
+    result = assign(words((0.5, 1.0), (1.95, 2.25)), d, smoothing=False, lag_s=LAG)
+    assert result.speakers == ("S1", "S1")
+
+
+def test_a_word_whose_speaker_has_not_stopped_over_more_than_half_of_the_later_reading_is_kept() -> None:
+    d = diarization(4, (0, 0, 2.0, 0.9), (1, 2.0, 4, 0.9))
+    # Read later, at 1.9-2.3, channel 0 lasts a quarter of it; at 1.7-2.1 the word was mostly channel 0's.
+    assert assign(words((0.5, 1.0), (1.7, 2.1)), d, smoothing=False, lag_s=LAG).speakers == ("S1", "S2")
+    assert assign(words((0.5, 1.0), (1.5, 1.9)), d, smoothing=False, lag_s=LAG).speakers == ("S1", "S1")
+
+
+def punctuated(*spans: tuple[str, float, float]) -> list[Word]:
+    return [Word(text=text, start=start, end=end) for text, start, end in spans]
+
+
+def ends(text: str) -> bool:
+    return text.endswith((".", "?", "。", "？"))
+
+
+@pytest.mark.parametrize("stranded", [1, 2])
+def test_words_that_open_a_sentence_another_speaker_continues_move_to_that_speaker(stranded: int) -> None:
+    spoken = punctuated(("多少？", 0, 0.5), *[("一", 0.5 + i * 0.2, 0.7 + i * 0.2) for i in range(stranded)],
+                        ("千页。", 0.5 + stranded * 0.2, 1.5))  # fmt: skip
+    before = ["S1", *["S1"] * stranded, "S2"]
+    assert attribution.carry_over(spoken, before, ends, continues_number) == ["S1", *["S2"] * stranded, "S2"]
+
+
+def test_a_chinese_number_is_not_split_between_two_speakers() -> None:
+    spoken = punctuated(("多少", 0, 0.5), ("一", 0.5, 0.7), ("千多页", 0.7, 1.5))
+    assert attribution.carry_over(spoken, ["S1", "S1", "S2"], ends, continues_number) == ["S1", "S2", "S2"]
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        ("二", "十", "万块"),
+        ("二", "十", "五", "万"),
+        ("二十五", "万"),
+        ("三", "百", "五", "十块"),
+        ("一", "萬"),
+        ("三", "十分钟"),
+    ],
+)
+def test_a_chinese_number_of_several_words_moves_as_one(number: tuple[str, ...]) -> None:
+    spoken = punctuated(("多少", 0, 0.5), *[(word, 0.5 + i * 0.2, 0.7 + i * 0.2) for i, word in enumerate(number)])
+    before = ["S1", *["S1"] * (len(number) - 1), "S2"]
+    assert attribution.carry_over(spoken, before, ends, continues_number) == ["S1", *["S2"] * len(number)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # Two numbers, one from each speaker.
+        (("三", "十"), ("五", "十")),
+        # A word that opens with a unit's character and is no unit.
+        (("二", "十", "五"), ("十", "分好")),
+        (("三", "百"), ("百分之", "五十")),
+        (("选", "三"), ("百", "分之百")),
+        (("二", "十"), ("万一", "呢")),
+        (("三",), ("千万别", "去")),
+    ],
+)
+def test_a_number_is_not_given_to_a_speaker_who_does_not_continue_it(
+    first: tuple[str, ...], second: tuple[str, ...]
+) -> None:
+    spoken = punctuated(*[(word, i * 0.2, (i + 1) * 0.2) for i, word in enumerate((*first, *second))])
+    speakers = [*["S1"] * len(first), *["S2"] * len(second)]
+    assert attribution.carry_over(spoken, speakers, ends, continues_number) == speakers
+
+
+@pytest.mark.parametrize(
+    ("spoken", "speakers"),
+    [
+        # A short answer of its own.
+        ([("Ready?", 0, 0.5), ("Yeah.", 0.5, 0.8), ("Good", 0.8, 1.2)], ["S1", "S2", "S1"]),
+        ([("好吗？", 0, 0.5), ("对。", 0.5, 0.8), ("那就好", 0.8, 1.2)], ["S1", "S2", "S1"]),
+        # An answer the punctuation set off with a comma only.
+        ([("好吗？", 0, 0.5), ("对，", 0.5, 0.8), ("那就好", 0.8, 1.2)], ["S1", "S2", "S1"]),
+        ([("Ready?", 0, 0.5), ("yeah,", 0.5, 0.8), ("good", 0.8, 1.2)], ["S1", "S2", "S1"]),
+        # A digit and a unit that are not one number: a mark between them, or a pause.
+        ([("选", 0, 0.5), ("一。", 0.5, 0.7), ("千万别", 0.7, 1.5)], ["S1", "S1", "S2"]),
+        ([("选", 0, 0.5), ("一", 0.5, 0.7), ("千万别", 1.1, 1.5)], ["S1", "S1", "S2"]),
+        # No sentence ended before them.
+        ([("and", 0, 0.5), ("so", 0.5, 0.8), ("we", 0.8, 1.2)], ["S1", "S1", "S2"]),
+        # A pause separates them from what the other speaker says next.
+        ([("Ready?", 0, 0.5), ("well", 0.5, 0.8), ("Good", 1.2, 1.6)], ["S1", "S1", "S2"]),
+        # Three words are more than the rule takes.
+        (
+            [("Ready?", 0, 0.5), ("a", 0.5, 0.6), ("b", 0.6, 0.7), ("c", 0.7, 0.8), ("d", 0.8, 0.9)],
+            ["S1", "S1", "S1", "S1", "S2"],
+        ),
+        # The run changes speaker before the other one takes over.
+        ([("Ready?", 0, 0.5), ("a", 0.5, 0.6), ("b.", 0.6, 0.7), ("c", 0.7, 0.8)], ["S1", "S1", "S1", "S2"]),
+    ],
+)
+def test_the_carry_rule_leaves_everything_else_where_it_is(
+    spoken: list[tuple[str, float, float]], speakers: list[str]
+) -> None:
+    assert attribution.carry_over(punctuated(*spoken), speakers, ends, continues_number) == speakers

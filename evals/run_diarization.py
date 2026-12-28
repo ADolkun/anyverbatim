@@ -36,9 +36,10 @@ from pydantic import BaseModel, ConfigDict
 
 from anyverbatim import atomic, proc
 from anyverbatim.contract.models import Word
+from anyverbatim.diarize import attribution
 from anyverbatim.diarize import registry as diarize_registry
 from anyverbatim.diarize import runner as diarize_runner
-from anyverbatim.diarize.attribution import assign
+from anyverbatim.diarize.attribution import WHISPER_LAG_S, assign
 from anyverbatim.diarize.protocol import Diarization as StoredDiarization
 from anyverbatim.diarize.protocol import DiarizeRequest, read_file_diarization
 from anyverbatim.diarize.protocol import FileJob as DiarizeFileJob
@@ -199,7 +200,7 @@ def load_words(path: Path) -> list[Word] | None:
 
 
 def input_digest(recording: Recording) -> str:
-    """Hash of the reference, the words and the collars: what a cached score depends on besides the diarizer."""
+    """Hash what a cached score depends on besides the diarizer: reference, words, collars and attribution rules."""
     digest = hashlib.sha256()
     digest.update(recording.reference.read_bytes() if recording.reference else b"")
     digest.update(b"\0")
@@ -209,6 +210,7 @@ def input_digest(recording: Recording) -> str:
     digest.update(recording.words.read_bytes() if recording.words.is_file() else b"")
     digest.update(b"\0")
     digest.update(repr(COLLARS_S).encode())
+    digest.update(repr((attribution.VERSION, attribution.WHISPER_LAG_S)).encode())
     return digest.hexdigest()
 
 
@@ -447,7 +449,9 @@ class ProductionBackend:
         return Run(turns, metrics.diarize_s, metrics.load_s, metrics.peak_footprint_bytes, handle)
 
     def attribute(self, words: Sequence[Word], run: Run, *, smoothing: bool) -> list[str | None]:
-        assigned = assign(list(words), cast("StoredDiarization", run.handle), smoothing=smoothing)
+        stored = cast("StoredDiarization", run.handle)
+        # WDER words come from a Whisper hypothesis, so they are read as the pipeline reads them.
+        assigned = assign(list(words), stored, smoothing=smoothing, lag_s=WHISPER_LAG_S)
         return list(assigned.speakers)
 
 
@@ -610,6 +614,9 @@ def compare_command(challenger: str, incumbent: str, seed: int) -> None:
 def summary(diarizer: str) -> None:
     """Re-aggregate the per-recording scores already on disk."""
     scores: list[RecordingScore | OwnerScore] = [*_stored_scores(diarizer), *_stored_owner_scores(diarizer)]
+    stale = sum(s.inputs != input_digest(recordings_of(s.corpus, (s.recording,))[0]) for s in scores)
+    if stale:
+        raise ConfigError(f"{stale} stored score(s) of {diarizer} are out of date; score them again with `run`")
     click.echo(json.dumps(summarize(scores), indent=2))
 
 

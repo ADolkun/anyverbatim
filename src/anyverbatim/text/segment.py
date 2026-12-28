@@ -39,6 +39,7 @@ _EN_TERMINATORS = re.compile(
     f"[.!?…]+[{_CLOSERS}]*(?=\\s+[{_EN_OPENERS}]*[A-Z0-9])|{_PLAIN_TERMINATOR}(?=\\s+[{_EN_OPENERS}]*[a-z])"
 )
 _EN_CLOSING = re.compile(f"{_PLAIN_TERMINATOR}(?=\\s*$)")
+_ANY_CLOSING = re.compile(f"[.!?…。！？]+[{_CLOSERS}]*(?=\\s*$)")
 _EN_DENSITY_MARKS = re.compile(r"[.!?…]+(?=\s|$)")
 _ZH_DENSITY_MARKS = re.compile(r"[。！？；…!?;]")
 _ZH_UNITS = re.compile(f"[{_CJK}]|[A-Za-z0-9]+")
@@ -725,6 +726,12 @@ def closes_sentence(text: str) -> bool:
     do not.
     """
     match = _EN_CLOSING.search(text)
+    return match is not None and not _is_abbreviation(text, match)
+
+
+def ends_sentence(text: str) -> bool:
+    """Whether text in either language ends at a sentence mark; a trailing-off counts, an abbreviation does not."""
+    match = _ANY_CLOSING.search(text)
     return match is not None and not _is_abbreviation(text, match)
 
 

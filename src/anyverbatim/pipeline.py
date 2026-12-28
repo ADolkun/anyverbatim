@@ -1743,7 +1743,12 @@ class _Transcription:
         style = self.settings.text.numerals
         if style == "keep" or not any(seg.is_zh(stretch.language_or(language)) for stretch in previous):
             return tuple(previous)
-        key = _key("numerals", {"text": _text_key(previous), "numerals": style})
+        inputs: dict[str, JsonValue] = {"text": _text_key(previous), "numerals": style}
+        # Named only where it applies, so every other source keeps its stored result: the stage's version is part of
+        # the run key, and a bump would rebuild them all.
+        if stages.cut_figures(previous):
+            inputs["cut_figures"] = "as-said"
+        key = _key("numerals", inputs)
 
         def compute() -> _Stretches:
             return _Stretches(stretches=stages.numerals(previous, language))
