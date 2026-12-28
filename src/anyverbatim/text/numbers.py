@@ -339,6 +339,19 @@ _LEAD_AND_PLACE = re.compile("[1-9一二两三四五六七八九](?:[百千]|000
 _FRACTION = re.compile(rf"([{''.join(_DIGIT_VALUE)}]+)([万亿]*)")
 
 
+_OPENING_NUMERALS = re.compile(f"[{NUMERALS}]+")
+# A unit character that opens one of these states no place: "百分之", "十分" (not 十分钟), "万一" (not 万一千), "千万别".
+_NO_PLACE = re.compile(f"百分之|十分(?!钟)|万一(?![百千])|{_IDIOM_PATTERNS[0]}")
+
+
+def continues_number(head: str, rest: str) -> bool:
+    """Whether the Chinese numerals `head` and those `rest` opens with read as one number."""
+    opening = _OPENING_NUMERALS.match(rest)
+    if opening is None or _NO_PLACE.match(rest):
+        return False
+    return _integer_value((head + opening.group()).translate(_VARIANT_NUMERALS)) is not None
+
+
 def magnitude_exponent(magnitudes: str) -> int:
     return sum(_MAGNITUDE[ch] for ch in magnitudes)
 

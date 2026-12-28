@@ -20,8 +20,8 @@ Rules (plan §2.5):
   sentence continues under another speaker within `CARRY_GAP_S`, take that speaker. A sentence of their own
   ("Yeah.", "对。") keeps its speaker, and so does a word that ends at a comma ("对，"): an answer as often as not.
   A Chinese number that runs at once into a word opening with a unit ("一" before "千", "二十五" before "万") goes whole
-  to that word's speaker, sentence end or not. A number cut anywhere else can stay split; `stages.numerals` leaves such
-  a one in characters.
+  to that word's speaker, sentence end or not, where the two read as one number ("三十" and "五十" do not). A number cut
+  anywhere else can stay split; `stages.numerals` leaves such a one in characters.
 """
 
 import math
@@ -31,6 +31,7 @@ from typing import NamedTuple
 
 from anyverbatim.contract.models import Word
 from anyverbatim.diarize.protocol import Diarization
+from anyverbatim.text import numbers
 
 # Part of every key that depends on what attribution decides: bump it on any change to the rules below.
 VERSION = "attribution-v2"
@@ -47,6 +48,8 @@ CARRY_GAP_S = 0.3
 _PAUSE_MARKS = (",", "，", "、")
 _HAN_NUMBER = re.compile("[零〇一二两兩三四五六七八九十百千万萬亿億]+")
 _HAN_UNITS = ("十", "百", "千", "万", "萬", "亿", "億")
+# Words read after a unit for the rest of its number and for an idiom it opens.
+_NUMBER_WORDS = 8
 # What the pipeline runs; evals compare both settings.
 SMOOTHING = True
 _FRAME_DIGITS = 6
@@ -101,7 +104,10 @@ def carry_over(
             and words[first].start - words[first - 1].end < CARRY_GAP_S
         ):
             first -= 1
-        moved[first:unit] = [moved[unit]] * (unit - first)
+        head = "".join(word.text for word in words[first:unit])
+        rest = "".join(word.text for word in words[unit : unit + _NUMBER_WORDS])
+        if first < unit and numbers.continues_number(head, rest):
+            moved[first:unit] = [moved[unit]] * (unit - first)
     for first in range(1, len(words)):
         if not ends[first - 1]:
             continue

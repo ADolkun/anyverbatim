@@ -74,7 +74,8 @@ Boundary errors of 875, all recordings.
   needs in 1 of 5 tries, so "一" and "千" of one number stayed with two speakers. A Chinese digit whose unit follows at
   once now takes the unit's speaker, and the case came out right in 5 of 5. Its evidence is that one case: it is the
   only number split between speakers in the 13 transcripts below. Review widened it from the last digit to the whole
-  number before a unit, since moving one digit of "二十五" left two other numbers.
+  number before a unit, since moving one digit of "二十五" left two other numbers, and limited it to words that read as
+  one number.
 
 ## Shipped
 
@@ -154,5 +155,6 @@ of a seen case it moved a question back to the wrong speaker.
 - Only Whisper's word times are read later. The carry and number rules run for every engine and are unmeasured outside
   Whisper.
 - A number can stay split where the number rule does not reach ("二十" and "五万"). `numerals` then leaves both halves
-  in characters, also where they are two figures by two speakers: 8 of 10322 speaker changes in the stored library have
-  a figure on both sides.
+  in characters, also where they are two figures by two speakers. None of the 1934 speaker changes in the 9 documents of
+  the stored library has a figure on both sides; 8 of 8388 in the documents the LLM-edit eval keeps there do, copies
+  included.

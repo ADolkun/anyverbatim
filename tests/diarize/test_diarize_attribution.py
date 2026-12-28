@@ -227,12 +227,40 @@ def test_a_chinese_number_is_not_split_between_two_speakers() -> None:
 
 @pytest.mark.parametrize(
     "number",
-    [("二", "十", "万块"), ("二", "十", "五", "万"), ("二十五", "万"), ("三", "百", "五", "十块")],
+    [
+        ("二", "十", "万块"),
+        ("二", "十", "五", "万"),
+        ("二十五", "万"),
+        ("三", "百", "五", "十块"),
+        ("一", "萬"),
+        ("三", "十分钟"),
+    ],
 )
 def test_a_chinese_number_of_several_words_moves_as_one(number: tuple[str, ...]) -> None:
     spoken = punctuated(("多少", 0, 0.5), *[(word, 0.5 + i * 0.2, 0.7 + i * 0.2) for i, word in enumerate(number)])
     before = ["S1", *["S1"] * (len(number) - 1), "S2"]
     assert attribution.carry_over(spoken, before, ends) == ["S1", *["S2"] * len(number)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # Two numbers, one from each speaker.
+        (("三", "十"), ("五", "十")),
+        # A word that opens with a unit's character and is no unit.
+        (("二", "十", "五"), ("十", "分好")),
+        (("三", "百"), ("百分之", "五十")),
+        (("选", "三"), ("百", "分之百")),
+        (("二", "十"), ("万一", "呢")),
+        (("三",), ("千万别", "去")),
+    ],
+)
+def test_a_number_is_not_given_to_a_speaker_who_does_not_continue_it(
+    first: tuple[str, ...], second: tuple[str, ...]
+) -> None:
+    spoken = punctuated(*[(word, i * 0.2, (i + 1) * 0.2) for i, word in enumerate((*first, *second))])
+    speakers = [*["S1"] * len(first), *["S2"] * len(second)]
+    assert attribution.carry_over(spoken, speakers, ends) == speakers
 
 
 @pytest.mark.parametrize(
