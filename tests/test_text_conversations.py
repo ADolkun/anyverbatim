@@ -110,8 +110,8 @@ def test_undiarized_youtube_prompts_and_checkpoint_keys_are_pinned(tmp_path: Pat
             "26312d8cbe39a1d451f84777d96bd72297d915a7e93f1e0197864e1b16d9511b.json",
         ],
         "correct": [
-            "d52be4886de58cba2b915d45b75604551512bbb1a82cc2b9095d28075e4bcccd.json",
-            "fc04a655e6236ebd6663e4b6075b6c98bc6f0a16878b9fede6e391b324c5ff04.json",
+            "52e553bd77534bc1d4eeecfaf6176144f428308f34316ad7fdf7cbb44be29345.json",
+            "b13ef82a11f097bd06da37145f698e20fb9e62674925ed8ae71e33a5cf9d5aa9.json",
         ],
         "num": ["dd840a831854ea302c64e075afa1100d189039d98aa6bcbd776dd6b6493b4e4b.json"],
     }

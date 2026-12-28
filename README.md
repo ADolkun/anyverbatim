@@ -156,7 +156,7 @@ The stages run in this order:
 3. Speaker diarization, for every source transcribed with ASR unless it is turned off (see [Speakers](#speakers)). A manual caption track is never diarized.
 4. Normalize: Simplified Chinese by default, with ASCII marks next to Chinese characters written full-width (`[text] script = "keep"` leaves both alone). Both work on the characters, so Chinese inside an English stretch is converted too, whatever language the stretch was decoded in. Hesitation fillers (English um, uh, hmm, er; Chinese standalone 嗯 and 啊 at a boundary, doubled 然后 and 就是说) are removed by default and follow the stretch's language; `[text] fillers = "keep"` leaves the text exactly as said.
 5. Punctuation, only where the transcript has too few sentence marks or its casing contradicts them.
-6. Correction, whenever the text stages have an LLM (`--no-correct` or `[text] correct = false` turns it off). A name the LLM changed in Latin script is flagged `entity_corrected`, as tickers and acronyms are.
+6. Correction, whenever the text stages have an LLM (`--no-correct` or `[text] correct = false` turns it off). A name the LLM changed in Latin script is flagged `entity_corrected`, as tickers and acronyms are. For a YouTube video the LLM also gets the title and description, for the spelling of names. [Checks](#what-correction-may-change) refuse an edit that could change what was said.
 7. Numeric verification against captions in the transcript's language. Without such captions or a second opinion the numbers rest on the transcript alone, and a warning says so (recordings have no captions).
 8. For Mandarin, Chinese numerals written as digits (see [Numerals](#numerals)).
 9. Sentences, paragraphs, chapters and the documents.
@@ -212,6 +212,19 @@ One rule picks the engine: a source whose language is known, because you forced 
 ## Glossary
 
 To steer correction toward names and jargon it would otherwise mishear, set `[text] glossary = ["Acme", "Kubernetes"]` (at most 20 terms) or pass `--glossary "Acme, Kubernetes"` for one run. For a YouTube video the configured terms come first and the video's tags follow, up to 20 in all. The terms are sent to the LLM. Details: [docs/recordings.md](docs/recordings.md#glossary).
+
+## What correction may change
+
+Each proposed fix is checked against what was recognized. An edit that breaks a check is dropped, with the other edits of its clause; those in the segment's other clauses still apply. A refused ticker or name also drops the proposal's dissimilar name changes in every clause, and a proposal that rewrites the segment is dropped whole.
+
+- Numbers, amounts and buy/sell or up/down words stay.
+- Words are not added at a segment's edge when the segment next to it, once corrected, still has them there and no sentence ends between the two. Such an edit is dropped alone. Words the neighbour gave up were moved across the break, and stay.
+- A negation stays, and no word is added or dropped right before one. The one exception is 非 and the characters that sound like it (费, 飞 and the like), which may be swapped for one another: 非 misheard for 费城.
+- A ticker or acronym may change case, or take one inserted, deleted or transposed letter.
+- It may also become a ticker from the video's title, tags, pinned note or your glossary with the same first letter and one letter substituted, added or both. It may become a word from those or from the description, if it has at least three letters, the word more than three, and they share the first letter and about half the rest. Neither happens to a well-known ticker or term (TSM, CEO, CPI and the like), to one any of those texts holds, or to one the recording says five times or more.
+- A name of four letters or more that those texts hold is not replaced by a dissimilar one. Neither is one the recording says five times or more, unless the new name is in those texts or said as often.
+
+These checks do not prove the meaning is kept. In a video whose title names a ticker, for one, a correctly heard lesser-known one a letter or two off could be turned into it. A changed name, ticker or acronym is flagged `entity_corrected`; a change of case only is not.
 
 ## Numerals
 
@@ -307,7 +320,7 @@ model = "claude-sonnet-5-5"
 **Recording other people.** Get everyone's consent before you record a conversation. In many places recording without it is illegal, and some require every participant's consent. anyverbatim does not check.
 
 - **Stays on your Mac:** audio, your files, your Voice Memos library, speech recognition and diarization. Your YouTube cookies never leave your machine.
-- **Sent to the LLM provider** (ChatGPT, so OpenAI, by default): transcript text, speaker ids (`S1`, `S2`, …) when two or more people speak, and glossary terms. For a YouTube video also its tags, and the uploader's pinned note only when `[ytdlp] creator_note = true` (off by default). With `--edited`, the transcript text is sent a second time, for the edit.
+- **Sent to the LLM provider** (ChatGPT, so OpenAI, by default): transcript text, speaker ids (`S1`, `S2`, …) when two or more people speak, and glossary terms. For a YouTube video also its title, description (the first 1500 characters) and tags, and the uploader's pinned note only when `[ytdlp] creator_note = true` (off by default). With `--edited`, the transcript text is sent a second time, for the edit.
 - **Never sent:** a recording's title, file name, recording date and speaker names.
 - **Opt out** with `--llm none` (or `[llm] provider = "none"`): no transcript text is sent anywhere.
 
