@@ -6,16 +6,17 @@ destructive rewrites. They are conservative checks, not a proof of semantic equi
 inverse guard for numeric verification, where the number is the one thing allowed to change. `name_changes` finds the
 Latin-script names a fix changed, for the caller to flag.
 
-The uploader's own text (title, description, tags, pinned note, the user's glossary) is evidence of spelling. An
-uppercase acronym or ticker may change case, take one inserted or deleted letter or one adjacent transposition
-(GAP→GAAP, SMCI→MSCI), or become a similarly spelled term that text holds (PMW→PANW under a title naming PANW),
-unless that text holds the old one too, it has two letters, or the recording says it over and over. A name
-that text holds, or one recognized over and over, is not rewritten into one the source holds nowhere.
+What surrounds a segment is evidence of spelling: the words of the uploader and the user (`Evidence`) and the whole
+transcript. An uppercase acronym or ticker may change case, or take one inserted or deleted letter or one adjacent
+transposition (GAP→GAAP, SMCI→MSCI). It may also become one that the title, tags, pinned note or glossary holds
+(PMW→PANW): same first letter, and one letter substituted, added, or both. A term of letters no source holds may become a
+name from the description too (SWICS→swyx). A name the sources hold, or one the recording repeats, is not swapped for a
+different one.
 """
 
 import re
 import unicodedata
-import warnings
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -27,11 +28,6 @@ from typing import Literal
 from rapidfuzz.distance import Levenshtein, Opcode, Opcodes
 
 from anyverbatim.text.numbers import quantity_tokens
-
-with warnings.catch_warnings():
-    # pypinyin reads its tables with codecs.open, deprecated in Python 3.14: an error for a caller who raises warnings.
-    warnings.filterwarnings("ignore", r"codecs\.open\(\) is deprecated", DeprecationWarning)
-    from pypinyin import lazy_pinyin
 
 # Part of the stage key of every stage that applies these guards: bump it on any change to what they accept.
 VERSION = "guards-v3"
@@ -135,18 +131,18 @@ _NEGATION = re.compile(
     r"(?:ca|could|do|does|did|has|have|had|is|are|was|were|should|would|must|need|dare|wo|sha|ai)n'?t)\b)"
     r"|[不没沒无無未非勿别別莫甭否负負]"
 )
-# Words that hold a negation character and deny nothing: "nonfarm", "Africa", "sank", "about the same", and "no-" in
-# an English compound such as a product's name.
-_NOT_A_NEGATION = re.compile(
-    r"非常|非农|非農|非洲|南非|沉没|沉沒|淹没|淹沒|出没|出沒|没收|沒收|差不多|特别|特別|区别|區別|分别|分別|级别|級別|"
-    r"类别|類別|性别|性別|个别|個別|识别|識別|差别|差別|告别|告別|别人|別人|别的|別的|别墅|別墅|未来|未來|负责|負責|负担|負擔|"
-    r"\bno(?=-[a-z])"
-)
+# 非 denies only in set phrases, so where a character that sounds like it was heard, or it for one (非正→费城, 飞龙→非农),
+# the swap denies nothing. No other negation is safe to trade for its homophone: 没有 and 每有 say opposite things.
+_FEI = frozenset("非飞飛费費肥菲啡妃废廢肺沸匪吠扉绯緋斐诽誹翡霏蜚")
+_CLAUSE_END = re.compile(r"[，。！？；、,;!?]|\.(?=\s|$)")
+_PLURAL_OF_SYMBOL = re.compile(r"(?<=[A-Z])['’]?s\b")
 # Above this length a respelled term may differ in up to half its letters (PMW→PANW), below it in one (FTE→FDE).
 _SHORT_TERM = 3
 _WORD = re.compile(rf"[{_LATIN_ALNUM}]+(?:['’&.\-][{_LATIN_ALNUM}]+)*|[^\s{_LATIN_ALNUM}]")
 # A name recognized this often, give or take a letter, is not replaced by a different one.
 _REPEATED_NAME = 5
+# A name is rewritten into an unrelated one past this share of differing letters.
+_RELATED = 0.5
 _LONG_NAME = 6
 # How many of the uploader's words one term may span ("Forward Deployed Engineer").
 _TERM_WORDS = 3
@@ -197,6 +193,30 @@ class EntityChange:
 
 
 @dataclass(frozen=True, slots=True)
+class Evidence:
+    """How terms are spelled, from outside the segment being corrected; built by `evidence`."""
+
+    # Terms of the title, tags, pinned note and glossary, which say what the source is about.
+    headline: frozenset[str] = frozenset()
+    # Those and the description's.
+    terms: frozenset[str] = frozenset()
+    heard: Mapping[str, int] = MappingProxyType({})
+    # The words of `heard` that the recognizer wrote as names somewhere.
+    names: frozenset[str] = frozenset()
+
+
+def evidence(*, headline: str = "", description: str = "", transcript: Sequence[str] = ()) -> Evidence:
+    """Read ``headline`` and ``description``, the uploader's and user's words, and the recognized ``transcript``."""
+    words = [(word, text) for text in transcript for word in latin_words(text)]
+    return Evidence(
+        headline=_terms(headline),
+        terms=_terms(headline) | _terms(description),
+        heard=Counter(_squash(word[0]) for word, _ in words),
+        names=frozenset(_squash(word[0]) for word, text in words if name_like(word, text, zh=False)),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class GuardVerdict:
     rejected_by: GuardName | None
     entity_changes: tuple[EntityChange, ...] = ()
@@ -207,20 +227,12 @@ class GuardVerdict:
 
 
 def check_fix(
-    original: str,
-    fixed: str,
-    *,
-    min_keep_ratio: float = MIN_KEEP_RATIO,
-    uploader: str = "",
-    heard: Mapping[str, int] = MappingProxyType({}),
+    original: str, fixed: str, *, min_keep_ratio: float = MIN_KEEP_RATIO, known: Evidence = Evidence()
 ) -> GuardVerdict:
     """Accept ``fixed`` as a correction of ``original``, or name the first guard it breaks.
 
-    ``uploader`` is what the uploader and the user wrote about the source, ``heard`` the `words_heard` of the whole
-    transcript. An accepted fix lists every acronym or ticker
-    it respelled, so the caller can flag each one.
+    An accepted fix lists every acronym or ticker it respelled, so the caller can flag each one.
     """
-    terms = _terms(uploader)
     rewrite = _rewrite_guard(original, fixed, min_keep_ratio)
     # An empty, truncated or ballooned text is named first; the CJK ratios come last, as the least specific.
     if rewrite in {"empty", "shrink", "balloon"}:
@@ -232,8 +244,8 @@ def check_fix(
         ("cjk_numerals", lambda: _cjk_numerals_changed(original, fixed)),
         ("negation", lambda: _negation_changed(original, fixed)),
         ("direction", lambda: _direction_flipped(original, fixed)),
-        ("symbols", lambda: _symbols_changed(original, fixed, terms, heard)),
-        ("names", lambda: _name_replaced(original, fixed, terms, heard)),
+        ("symbols", lambda: _symbols_changed(original, fixed, known)),
+        ("names", lambda: _name_replaced(original, fixed, known)),
     )
     for name, broken in checks:
         if broken():
@@ -259,31 +271,61 @@ def _rewrite_guard(original: str, fixed: str, min_keep_ratio: float) -> GuardNam
 
 
 def apply_fix(
-    original: str,
-    current: str,
-    proposed: str,
-    *,
-    uploader: str = "",
-    heard: Mapping[str, int] = MappingProxyType({}),
+    original: str, current: str, proposed: str, *, known: Evidence = Evidence()
 ) -> tuple[str, GuardName | None]:
     """Return what of ``proposed`` may replace ``current``, and the guard that refused the rest.
 
     ``original`` is what was recognized and every result is checked against it. When the whole proposal breaks a guard,
-    each of its separate edits that passes alone is still applied; a rewrite of the segment is refused outright.
+    each of its separate edits that passes alone is still applied. An edit that would change a negation, direction,
+    ticker or name takes its whole clause with it: half of "不是在加息→就是在降息" would say what neither text does. A
+    rewrite of the segment is refused outright.
     """
 
     def check(text: str) -> GuardName | None:
-        return check_fix(original, text, uploader=uploader, heard=heard).rejected_by
+        return check_fix(original, text, known=known).rejected_by
 
     refused = check(proposed)
     if refused is None:
         return proposed, None
     if _rewrite_guard(original, proposed, MIN_KEEP_RATIO) is not None:
         return current, refused
-    edits = [e for e in _word_edits(current, proposed) if check(_splice(current, proposed, [e])) is None]
-    kept = _splice(current, proposed, edits)
+    ends = [match.end() for match in _CLAUSE_END.finditer(current)]
+
+    def clauses(edit: tuple[int, int, int, int]) -> range:
+        return range(bisect_right(ends, edit[0]), bisect_right(ends, max(edit[0], edit[1] - 1)) + 1)
+
+    def changes_meaning(text: str) -> bool:
+        return (
+            _negation_changed(original, text)
+            or _direction_flipped(original, text)
+            or _symbols_changed(original, text, known)
+            or _name_replaced(original, text, known)
+        )
+
+    edits = _word_edits(current, proposed)
+    alone = {edit: _splice(current, proposed, [edit]) for edit in edits}
+    failed = {edit: check(text) for edit, text in alone.items()}
+    blocked = {clause for edit, text in alone.items() if changes_meaning(text) for clause in clauses(edit)}
+    # A refused ticker or name is tied to the other names its proposal rewrites, whatever clause they are in: only a
+    # close spelling of what was heard still applies (fax set→FactSet, not Palantir→Palo Alto).
+    swapped = any(guard in {"symbols", "names"} for guard in failed.values())
+    passing = [
+        (i1, i2, j1, j2)
+        for i1, i2, j1, j2 in edits
+        if failed[i1, i2, j1, j2] is None
+        and blocked.isdisjoint(clauses((i1, i2, j1, j2)))
+        and not (swapped and _another_name(current[i1:i2], proposed[j1:j2]))
+    ]
+    kept = _splice(current, proposed, passing)
     # Edits that pass one by one can still break a guard together.
     return (kept if check(kept) is None else current), refused
+
+
+def _another_name(before: str, after: str) -> bool:
+    """Whether an edit touches a capitalized term and differs from it in half its letters or more."""
+    old, new = _squash(before.strip()), _squash(after.strip())
+    capitals = any(c.isupper() for c in before + after)
+    return capitals and Levenshtein.distance(old, new) >= _RELATED * max(len(old), len(new))
 
 
 def check_numeric_fix(original: str, fixed: str, suspects: list[str]) -> bool:
@@ -309,7 +351,7 @@ def check_numeric_fix(original: str, fixed: str, suspects: list[str]) -> bool:
 
 
 def symbol_changes(original: str, fixed: str) -> tuple[EntityChange, ...]:
-    """Acronyms and tickers that differ, position by position when both texts hold the same number of them.
+    """Acronyms and tickers that differ, position by position when each pairs with a near spelling of itself.
 
     Each uppercase run is named by the quantity ticker that holds it, or else by its whole word. A run can survive a
     merge unchanged while its ticker vanishes into a name (open AI→OpenAI), and that is recorded as ``AI → OpenAI``
@@ -317,7 +359,8 @@ def symbol_changes(original: str, fixed: str) -> tuple[EntityChange, ...]:
     """
     before = list(_BARE_SYMBOL.finditer(original))
     after = list(_BARE_SYMBOL.finditer(fixed))
-    if len(before) != len(after):
+    # A term respelled into a word can leave another to take its position (SWICS and fde → swyx and FDE).
+    if not _near_symbols(original, fixed):
         return tuple(
             EntityChange(original[i1:i2].strip(), fixed[j1:j2].strip(), j2 - len(fixed[j1:j2].lstrip()), j2)
             for i1, i2, j1, j2 in _word_edits(original, fixed)
@@ -521,37 +564,26 @@ def _quantity_runs(text: str) -> list[str]:
     return [token.casefold() for token in _QUANTITY_TOKEN.findall(unicodedata.normalize("NFKC", text))]
 
 
-def _negation_units(text: str) -> list[tuple[str, tuple[str, ...]]]:
-    """Each Latin word or CJK character with the negations it states."""
+def _negation_units(text: str) -> list[str]:
     normalized = unicodedata.normalize("NFKC", text).replace("’", "'").casefold()
-    idle = [word.span() for word in _NOT_A_NEGATION.finditer(normalized)]
-    return [
-        (unit[0], () if any(start <= unit.start() < end for start, end in idle) else tuple(_NEGATION.findall(unit[0])))
-        for unit in _LEXICAL_UNIT.finditer(normalized)
-    ]
+    return _LEXICAL_UNIT.findall(normalized)
 
 
 def _negation_changed(original: str, fixed: str) -> bool:
     """Whether a changed word gains, loses or moves a negation.
 
-    The words are aligned, not counted from the start, so a fix that splits or merges a word elsewhere passes. A negation
-    character replaced by one that sounds the same was misheard as it (非正→费城) and denies nothing.
+    The words are aligned, not counted from the start, so a fix that splits or merges a word elsewhere passes.
     """
     before, after = _negation_units(original), _negation_units(fixed)
-    none: tuple[str, tuple[str, ...]] = ("", ())
-    for op in Levenshtein.opcodes([unit for unit, _ in before], [unit for unit, _ in after]):
+    for op in Levenshtein.opcodes(before, after):
         if op.tag == "equal":
             continue
         # A replaced stretch is as long on each side, so its words pair up; a lone insertion or deletion has no partner.
         stretch = before[op.src_start : op.src_end], after[op.dest_start : op.dest_end]
-        for (old, denied), (new, denies) in zip_longest(*stretch, fillvalue=none):
-            if denied != denies and not _sounds_alike(old, new):
+        for old, new in zip_longest(*stretch, fillvalue=""):
+            if not (old in _FEI and new in _FEI) and _NEGATION.findall(old) != _NEGATION.findall(new):
                 return True
     return False
-
-
-def _sounds_alike(before: str, after: str) -> bool:
-    return bool(_CJK.fullmatch(before) and _CJK.fullmatch(after)) and lazy_pinyin(before) == lazy_pinyin(after)
 
 
 def _word_edits(before: str, after: str) -> list[tuple[int, int, int, int]]:
@@ -591,53 +623,62 @@ def _terms(uploader: str) -> frozenset[str]:
     return frozenset(terms | {term.removesuffix("s") for term in terms})
 
 
-def _symbols_changed(original: str, fixed: str, terms: frozenset[str], heard: Mapping[str, int]) -> bool:
+def _near_symbols(before: str, after: str) -> bool:
+    old, new = _BARE_SYMBOL.findall(before), _BARE_SYMBOL.findall(after)
+    return len(old) == len(new) and all(a == b or _is_near_symbol(a, b) for a, b in zip(old, new, strict=True))
+
+
+def _symbols_changed(original: str, fixed: str, known: Evidence) -> bool:
     if exact_symbols(fixed) != exact_symbols(original):
         return True
-    before, after = _BARE_SYMBOL.findall(original), _BARE_SYMBOL.findall(fixed)
-    if len(before) == len(after) and all(
-        old == new or _is_near_symbol(old, new) for old, new in zip(before, after, strict=True)
-    ):
+    if _near_symbols(original, fixed):
         return False
-    return not all(
-        _is_respelling(original[i1:i2].strip(), fixed[j1:j2].strip(), terms, heard)
-        for i1, i2, j1, j2 in _word_edits(original, fixed)
-        if _BARE_SYMBOL.findall(original[i1:i2]) != _BARE_SYMBOL.findall(fixed[j1:j2])
-    )
+    edits = ((original[i1:i2].strip(), fixed[j1:j2].strip()) for i1, i2, j1, j2 in _word_edits(original, fixed))
+    return not all(_near_symbols(old, new) or _is_respelling(old, new, known) for old, new in edits)
 
 
-def _is_respelling(before: str, after: str, terms: frozenset[str], heard: Mapping[str, int]) -> bool:
-    old, new = _squash(before), _squash(after)
+def _is_respelling(before: str, after: str, known: Evidence) -> bool:
+    old = _squash(_PLURAL_OF_SYMBOL.sub("", before))
+    new = _squash(_PLURAL_OF_SYMBOL.sub("", after))
     if old == new:
         return True
-    # Two letters are too few to tell a mishearing from another security (MS, GS), and a term said over and over was
-    # heard right.
-    if new not in terms or old in terms or len(old) < _SHORT_TERM or _times_heard(old, heard) >= _REPEATED_NAME:
+    # Only a term can be respelled, two letters are too few to tell a mishearing from another security (MS, GS), and a
+    # term the source holds was heard right. Recognizers confuse the sounds inside a term far more than its first.
+    if not _BARE_SYMBOL.search(before) or len(old) < _SHORT_TERM or old in known.terms or old[:1] != new[:1]:
         return False
-    longest = max(len(old), len(new))
-    return Levenshtein.distance(old, new) <= (1 if longest <= _SHORT_TERM else (longest + 1) // 2)
+    distance = Levenshtein.distance(old, new)
+    if _BARE_SYMBOL.search(after):
+        return (
+            new in known.headline
+            and distance <= 1 + (len(new) == len(old) + 1)
+            and _times_heard(old, known.heard) < _REPEATED_NAME
+        )
+    # A name written as a word. Three letters are too close to too many words (AMD, and).
+    return new in known.terms and len(old) > _SHORT_TERM and distance <= (max(len(old), len(new)) + 1) // 2
 
 
-def _name_replaced(original: str, fixed: str, terms: frozenset[str], heard: Mapping[str, int]) -> bool:
-    """Whether a name the uploader wrote, or the recording says over and over, turns into one that neither holds.
+def _name_replaced(original: str, fixed: str, known: Evidence) -> bool:
+    """Whether a name the sources hold, or one the recording says over and over, turns into a different one.
 
-    Over and over, a recognizer's spelling is evidence: only a similar one replaces it (Zorbyx→Zorbix), never
-    another name (Grokbot→Clawdbot).
+    A similar spelling is a respelling (Zorbyx→Zorbix); an unrelated one is another name (Grokbot→Clawdbot).
     """
     for i1, i2, j1, j2 in _word_edits(original, fixed):
         new = _squash(fixed[j1:j2].strip())
-        if not new or new in terms or new in heard:
+        replacements = [_squash(word[0]) for word in latin_words(fixed[j1:j2])]
+        if not replacements:
             continue
         for word in _LATIN_WORD.finditer(original, i1, i2):
             old = _squash(word[0])
-            if len(old) <= _SHORT_TERM or old in new or not name_like(word, original, zh=False):
+            if len(old) <= _SHORT_TERM or old in new:
                 continue
-            if old in terms:
+            if not (name_like(word, original, zh=False) or old in known.names):
+                continue
+            if any(Levenshtein.distance(old, w) <= _RELATED * max(len(old), len(w)) for w in [new, *replacements]):
+                continue
+            if old in known.terms:
                 return True
-            if (
-                Levenshtein.distance(old, new) > max(len(old), len(new)) // 2
-                and _times_heard(old, heard) >= _REPEATED_NAME
-            ):
+            said = _times_heard(old, known.heard)
+            if said >= _REPEATED_NAME and new not in known.terms and known.heard.get(new, 0) < said:
                 return True
     return False
 
@@ -647,11 +688,6 @@ def _times_heard(word: str, heard: Mapping[str, int]) -> int:
     if len(word) < _LONG_NAME:
         return heard.get(word, 0)
     return sum(n for said, n in heard.items() if Levenshtein.distance(said, word, score_cutoff=1) <= 1)
-
-
-def words_heard(texts: Sequence[str]) -> Counter[str]:
-    """How often each Latin word is in the recognized texts: `check_fix`'s evidence of what the recording says."""
-    return Counter(_squash(word[0]) for text in texts for word in latin_words(text))
 
 
 def negations(text: str) -> list[str]:

@@ -1,8 +1,9 @@
 """LLM pass that fixes clear recognition errors (homophones, garbled terms) in transcript sentences.
 
 Only per-sentence text changes; count and order never do. Every proposed fix passes the deterministic guards in
-`anyverbatim.text.guards` or is dropped; of a refused one, the separate edits that pass alone are still applied. A reply that is not the expected JSON is retried once and then raises, so a run
-fails loudly rather than shipping an uncorrected transcript that looks corrected.
+`anyverbatim.text.guards` or is dropped; of a refused one, the separate edits that pass alone are still applied. A
+reply that is not the expected JSON is retried once and then raises, so a run fails loudly rather than shipping an
+uncorrected transcript that looks corrected.
 
 In a diarized transcript each segment also carries its speaker's id ("S2", never a name), and the system prompt says
 the segments are turns of a conversation. A transcript with stretches in more than one language says so, and asks
@@ -30,7 +31,7 @@ from anyverbatim.llm.jsonio import complete_json
 from anyverbatim.llm.protocol import LLMClient, LLMRequest
 from anyverbatim.llm.usage import UsageMeter
 from anyverbatim.text.batching import index_batches
-from anyverbatim.text.guards import GuardName, apply_fix, name_changes, symbol_changes, words_heard
+from anyverbatim.text.guards import GuardName, apply_fix, evidence, name_changes, symbol_changes
 from anyverbatim.text.segment import is_zh, language_line
 
 _log = logging.getLogger(__name__)
@@ -115,9 +116,9 @@ class CorrectionContext:
     description: str | None = None
 
     @property
-    def uploader_text(self) -> str:
-        """All of it, as the guards' evidence of how names and terms are spelled."""
-        return "\n".join(part for part in (self.title, self.description, *self.glossary, self.creator_note) if part)
+    def headline(self) -> str:
+        """What says what the video is about, as the guards' evidence of how its terms are spelled."""
+        return "\n".join(part for part in (self.title, *self.glossary, self.creator_note) if part)
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +221,7 @@ class _Run:
     ) -> None:
         self.texts = texts
         self._originals = tuple(texts)
-        self._heard = words_heard(texts)
+        self._known = evidence(headline=context.headline, description=context.description or "", transcript=texts)
         self.edits: list[list[Edit]] = [[] for _ in texts]
         self.rejections: list[Rejection] = []
         self.meter = UsageMeter()
@@ -252,9 +253,7 @@ class _Run:
             return
         # Guarding against the original, not the previous pass, keeps two allowed steps from adding up to a forbidden
         # one (SAP→GAP→GAAP).
-        text, refused = apply_fix(
-            self._originals[index], current, proposed, uploader=self._context.uploader_text, heard=self._heard
-        )
+        text, refused = apply_fix(self._originals[index], current, proposed, known=self._known)
         if refused is not None:
             self.rejections.append(Rejection(index, pass_, text, proposed, refused))
         if text == current:

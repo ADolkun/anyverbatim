@@ -82,13 +82,12 @@ def test_rejected_fixes_are_reported_with_their_guard(tmp_path: Path) -> None:
 
 
 def test_the_passing_part_of_a_refused_proposal_is_applied(tmp_path: Path) -> None:
-    client = FakeClient([fixed((0, "we do not buy the dip"))])
-    result = run(["we do buy the dipp"], client, tmp_path, language="en")
-    assert result.texts == ("we do buy the dip",)
-    assert result.edits[0] == (
-        Edit(stage="correction", before="we do buy the dipp", after="we do buy the dip", llm=CLIENT_ID),
-    )
-    assert result.rejections == (Rejection(0, "first", "we do buy the dip", "we do not buy the dip", "negation"),)
+    client = FakeClient([fixed((0, "we do not buy the dip. Thanks"))])
+    result = run(["we do buy the dip. Thankz"], client, tmp_path, language="en")
+    kept = "we do buy the dip. Thanks"
+    assert result.texts == (kept,)
+    assert result.edits[0] == (Edit(stage="correction", before="we do buy the dip. Thankz", after=kept, llm=CLIENT_ID),)
+    assert result.rejections == (Rejection(0, "first", kept, "we do not buy the dip. Thanks", "negation"),)
 
 
 def test_the_uploader_s_words_reach_the_prompt_and_the_guards(tmp_path: Path) -> None:

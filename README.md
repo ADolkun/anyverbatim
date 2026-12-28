@@ -215,14 +215,15 @@ To steer correction toward names and jargon it would otherwise mishear, set `[te
 
 ## What correction may change
 
-Each proposed fix is checked against what was recognized. An edit that breaks a check is dropped, and the segment's other edits still apply; a proposal that rewrites the segment is dropped whole.
+Each proposed fix is checked against what was recognized. An edit that breaks a check is dropped and the segment's other edits still apply. An edit that would change a negation, direction, ticker or name also takes the other edits of its clause with it, and a proposal that rewrites the segment is dropped whole.
 
 - Numbers, amounts and buy/sell or up/down words stay.
-- A negation stays. A Chinese character that only looks like one does not count (非农, 沉没), nor does one replaced by a character that sounds the same (非 misheard for 费).
-- A ticker or acronym may change case, or take one inserted, deleted or transposed letter. It may become a similarly spelled term from the video's title, description, tags, pinned note or your glossary, unless one of those also holds the old term, it has only two letters, or the recording says it five times or more.
-- A name those texts hold, or one the recording says five times or more, is not replaced by an unrelated name that neither holds.
+- A negation stays. The one exception is 非 and the characters that sound like it (费, 飞 and the like), which may be swapped for one another: 非 misheard for 费城.
+- A ticker or acronym may change case, or take one inserted, deleted or transposed letter.
+- It may also become a ticker from the video's title, tags, pinned note or your glossary with the same first letter and one letter substituted, added or both. It may become a word from those or from the description, if it has at least three letters, the word more than three, and they share the first letter and about half the rest. Neither happens when any of those texts holds the old term, and a new ticker is refused when the recording says the old one five times or more.
+- A name of four letters or more that those texts hold is not replaced by a dissimilar one. Neither is one the recording says five times or more, unless the new name is in those texts or said as often.
 
-These checks do not prove the meaning is kept. A changed name, ticker or acronym is flagged `entity_corrected`; a change of case only is not.
+These checks do not prove the meaning is kept. In a video whose title names the CFO, for one, a correctly heard CEO could be turned into CFO. A changed name, ticker or acronym is flagged `entity_corrected`; a change of case only is not.
 
 ## Numerals
 

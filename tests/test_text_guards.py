@@ -5,9 +5,9 @@ from anyverbatim.text.guards import (
     apply_fix,
     check_fix,
     check_numeric_fix,
+    evidence,
     name_changes,
     symbol_changes,
-    words_heard,
 )
 
 
@@ -485,88 +485,151 @@ class TestNameChanges:
 
 
 @pytest.mark.parametrize(
-    ("original", "fixed", "uploader"),
+    ("original", "fixed", "headline"),
     [
         ("so PMW reports tonight", "so PANW reports tonight", "PANW and SNDK earnings"),
         ("I like SNTK here", "I like SNDK here", "PANW and SNDK earnings"),
-        ("please welcome SWICS to the show", "please welcome swyx to the show", "Hosted by swyx"),
-        ("what does an FTE do", "what does an FDE do", "The FDE role"),
+        ("PMW's margins are up", "PANW's margins are up", "PANW earnings"),
+        ("we hire FTEs now", "we hire FDEs now", "The FDE role"),
+        ("what does an FDA do", "what does an FDE do", "The FDE role"),
+        ("please welcome QVILL to the show", "please welcome quil to the show", "Hosted by quil"),
         ("edit your agents.md first", "edit your AGENTS.md first", ""),
         ("the fde team", "the FDE team", ""),
-        ("因为包括非正半导体这个板块我们讲过", "因为包括费城半导体这个板块我们讲过", ""),
-        ("甚至像飞龙数据这边大家也在看", "甚至像非农数据这边大家也在看", ""),
-        ("周末就做这些事情查缺不漏", "周末就做这些事情查缺补漏", ""),
-        ("大陆就散播了是他们自己毁掉的", "大陆就沉没了是他们自己毁掉的", ""),
+        ("今天非正指数又创了新高", "今天费城指数又创了新高", ""),
+        ("明天公布的飞龙报告很重要", "明天公布的非农报告很重要", ""),
         ("I do not want a token max, it is not us", "I do not want to tokenmax, it is not us", ""),
-        ("the no-code umbrella", "the Zorbix umbrella", ""),
     ],
 )
-def test_a_fix_the_source_supports_is_accepted(original: str, fixed: str, uploader: str) -> None:
-    assert check_fix(original, fixed, uploader=uploader).rejected_by is None
+def test_a_fix_the_source_supports_is_accepted(original: str, fixed: str, headline: str) -> None:
+    assert check_fix(original, fixed, known=evidence(headline=headline)).rejected_by is None
 
 
 @pytest.mark.parametrize(
-    ("original", "fixed", "uploader", "guard"),
+    ("original", "fixed", "headline", "guard"),
     [
         ("so PMW reports tonight", "so PANW reports tonight", "", "symbols"),
         ("so AAPL reports tonight", "so NVDA reports tonight", "NVDA earnings", "symbols"),
+        ("TSMC has good margins", "TSLA has good margins", "TSLA earnings", "symbols"),
+        ("AMZN did well today", "AMD did well today", "AMD and NVDA", "symbols"),
+        ("the CPI print was hot", "the PPI print was hot", "PPI day", "symbols"),
         ("the CPI print", "the PPI print", "CPI and PPI week", "symbols"),
         ("buy MS today", "buy GS today", "GS earnings", "symbols"),
+        ("I would buy gold here", "I would buy GOOGL here", "GOOGL earnings", "symbols"),
+        ("NVDA and AMD rallied", "NVDA and and rallied", "NVDA and the chips", "symbols"),
+        ("the META center buildout", "the data center buildout", "data center stocks", "symbols"),
         ("so PMW reports tonight", "so reports tonight", "PANW earnings", "symbols"),
         ("the agent can see it", "the agent can't see it", "", "negation"),
         ("it will not only take an hour", "it will normally take an hour", "", "negation"),
+        ("it is a no-go for us", "it is a go for us", "", "negation"),
+        ("公司去年没收入", "公司去年有收入", "", "negation"),
+        ("我没收到通知", "我收到通知", "", "negation"),
+        ("跟去年的水平差不多", "跟去年的水平差很多", "", "negation"),
+        ("每有机会他就加仓", "没有机会他就加仓", "", "negation"),
+        ("这家公司去年未盈利", "这家公司去年为盈利", "", "negation"),
         ("我们今天别去那个地方看看", "我们今天就去那个地方看看", "", "negation"),
-        ("I use Grokbot at work", "I use Clawdbot at work", "The Grok Bot team", "names"),
+        ("I use Zorbbot at work", "I use Quilbot at work", "The Zorb Bot team", "names"),
+        ("I use Zorbbot at work", "I use Quilbot at work", "Zorbbot vs Quilbot", "names"),
     ],
 )
-def test_a_change_the_source_does_not_support_is_refused(original: str, fixed: str, uploader: str, guard: str) -> None:
-    assert check_fix(original, fixed, uploader=uploader).rejected_by == guard
+def test_a_change_the_source_does_not_support_is_refused(original: str, fixed: str, headline: str, guard: str) -> None:
+    assert check_fix(original, fixed, known=evidence(headline=headline)).rejected_by == guard
+
+
+@pytest.mark.parametrize(
+    ("original", "fixed", "description", "guard"),
+    [
+        ("the ISM survey", "the IBM survey", "also about IBM", "symbols"),
+        ("please welcome QVILL", "please welcome quil", "hosted by quil", None),
+    ],
+)
+def test_the_description_supports_a_name_and_no_ticker(
+    original: str, fixed: str, description: str, guard: str | None
+) -> None:
+    assert check_fix(original, fixed, known=evidence(description=description)).rejected_by == guard
 
 
 @pytest.mark.parametrize(
     ("original", "fixed", "said", "guard"),
     [
-        ("tools like Grokbot help", "tools like Clawdbot help", ["Grokbot"] * 5, "names"),
-        ("tools like Grogbot help", "tools like Clawdbot help", ["Grokbot"] * 4 + ["Grogbot"], "names"),
-        ("tools like Grokbot help", "tools like Clawdbot help", ["Grokbot"] * 4, None),
+        ("tools like Zorbbot help", "tools like Quilbot help", ["Zorbbot"] * 5, "names"),
+        ("Zorbbot is great", "Quilbot is great", ["we use Zorbbot"] * 5, "names"),
+        ("I use zorbbot daily", "I use Quilbot daily", ["we use Zorbbot"] * 5, "names"),
+        ("tools like Zorpbot help", "tools like Quilbot help", ["Zorbbot"] * 4 + ["Zorpbot"], "names"),
+        ("tools like Zorbbot help", "tools like Quilbot help", ["Zorbbot"] * 5 + ["Quilbot"], "names"),
+        ("tools like Zorbbot help", "tools like Quilbot help", ["Zorbbot"] * 4, None),
         ("tools like Zorbyxes help", "tools like Zorbixes help", ["Zorbyxes"] * 9, None),
-        ("tools like Grokbot help", "tools like Clawdbot help", ["Grokbot"] * 5 + ["Clawdbot"], None),
+        ("the Zorbyx team", "the Quillon team", ["Zorbyx"] * 5 + ["Quillon"] * 5, None),
     ],
 )
 def test_a_name_heard_over_and_over_is_only_respelled(
     original: str, fixed: str, said: list[str], guard: str | None
 ) -> None:
-    assert check_fix(original, fixed, heard=words_heard(said)).rejected_by == guard
+    assert check_fix(original, fixed, known=evidence(transcript=said)).rejected_by == guard
 
 
 def test_a_ticker_heard_over_and_over_is_not_swapped_for_the_title_s() -> None:
-    heard = words_heard(["SNTK"] * 5)
-    assert check_fix("buy SNTK", "buy SNDK", uploader="SNDK", heard=heard).rejected_by == "symbols"
+    known = evidence(headline="SNDK", transcript=["SNTK"] * 5)
+    assert check_fix("buy SNTK", "buy SNDK", known=known).rejected_by == "symbols"
 
 
 @pytest.mark.parametrize(
     ("original", "proposed", "kept", "guard"),
     [
         (
-            "Welcome SWICS, Saragowa, and friends",
-            "Welcome NVDA, Sarah Guo, and friends",
-            "Welcome SWICS, Sarah Guo, and friends",
+            "Welcome QZRT, Zorbyxa, and friends",
+            "Welcome NVDA, Zorbixa, and friends",
+            "Welcome QZRT, Zorbixa, and friends",
             "symbols",
         ),
-        ("um we do buy the dipp", "we do not buy the dip", "we do buy the dip", "negation"),
+        (
+            "um, we do buy the dipp. Thankz",
+            "um, we do not buy the dip. Thanks",
+            "um, we do buy the dipp. Thanks",
+            "negation",
+        ),
+        ("美联储这次不是在加息", "美联储这次就是在降息", "美联储这次不是在加息", "negation"),
+        ("it is not really undervalued", "it is now really overvalued", "it is not really undervalued", "negation"),
+        (
+            "we like Palantir, ticker PLTR, a lot",
+            "we like Palo Alto, ticker PANW, a lot",
+            "we like Palantir, ticker PLTR, a lot",
+            "symbols",
+        ),
         (
             "今年这家公司的收入增加了，适应率很高",
             "今年这家公司的收入减少了，市盈率很高",
             "今年这家公司的收入增加了，市盈率很高",
             "direction",
         ),
-        ("guess analogy would be 10", "I guess an analogy would be 20", "I guess an analogy would be 10", "digits"),
+        ("thnk of one, say 10", "think of one, say 20", "think of one, say 10", "digits"),
+        (
+            "the fax set terminal, ticker PLTR",
+            "the FactSet terminal, ticker PANW",
+            "the FactSet terminal, ticker PLTR",
+            "symbols",
+        ),
         ("这家公司的动态适应率比较高", "随便讲讲其他的话题内容好", "这家公司的动态适应率比较高", "cjk_similarity"),
         ("the yeild", "the yield", "the yield", None),
     ],
 )
 def test_a_refused_proposal_keeps_its_passing_edits(original: str, proposed: str, kept: str, guard: str | None) -> None:
     assert apply_fix(original, original, proposed) == (kept, guard)
+
+
+def test_an_edit_refused_for_its_number_takes_no_other_with_it() -> None:
+    assert apply_fix("the yeild was 10", "the yeild was 10", "the yield was 20") == ("the yield was 10", "digits")
+
+
+def test_fixes_of_different_kinds_of_term_pass_together_and_are_each_flagged() -> None:
+    known = evidence(headline="Hosted by quil")
+    verdict = check_fix("I met QVILL and the fde team", "I met quil and the FDE team", known=known)
+    assert verdict.rejected_by is None
+    assert [(c.before, c.after) for c in verdict.entity_changes] == [("QVILL", "quil")]
+
+
+def test_a_near_spelling_and_a_title_s_ticker_pass_together() -> None:
+    known = evidence(headline="PANW earnings")
+    assert check_fix("GAP rules and PMW", "GAAP rules and PANW", known=known).rejected_by is None
 
 
 def test_a_passing_edit_of_a_later_proposal_keeps_the_earlier_ones() -> None:
