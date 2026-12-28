@@ -4,16 +4,17 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from click.testing import CliRunner
 
 from anyverbatim.contract.models import Word
+from anyverbatim.diarize import attribution, worker
 from anyverbatim.diarize import registry as diarize_registry
-from anyverbatim.diarize import worker
 from anyverbatim.diarize.protocol import DiarizerDef, DiarizeRequest, RawDiarization
 from anyverbatim.diarize.protocol import Turn as RawTurn
 from anyverbatim.diarize.runner import DiarizeResult
 from anyverbatim.errors import ConfigError, EngineError
 from evals.diarization import Turn
-from evals.recordings_data import CorpusIndex, RefUtterance, wav_bytes, write_index, write_recording
+from evals.recordings_data import CorpusIndex, RefUtterance, recordings_dir, wav_bytes, write_index, write_recording
 from evals.run_diarization import (
     ExternalBackend,
     ProductionBackend,
@@ -26,6 +27,7 @@ from evals.run_diarization import (
     der_rates,
     input_digest,
     load_words,
+    main,
     make_backend,
     recordings_of,
     run_corpora,
@@ -112,6 +114,19 @@ def test_run_corpora_resumes_from_stored_scores(tmp_path: Path) -> None:
     assert first[0].der[0].rate == 0
 
 
+def test_summary_refuses_scores_made_under_other_attribution_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANYVERBATIM_EVAL_DIR", str(tmp_path))
+    recording = make_corpus(recordings_dir())
+    backend = FakeBackend([Turn(0, 10, "x"), Turn(10, 20, "y"), Turn(20, 30, "x")])
+    run_corpora(backend, "d-fake", [recording], recordings_dir() / "runs" / "diarization")
+    assert CliRunner().invoke(main, ["summary", "--diarizer", "d-fake"]).exit_code == 0
+    monkeypatch.setattr(attribution, "VERSION", "attribution-next")
+    refused = CliRunner().invoke(main, ["summary", "--diarizer", "d-fake"])
+    assert isinstance(refused.exception, ConfigError), refused.output
+
+
 def test_summarize_reports_macro_and_pooled_der_by_corpus_without_recording_ids(tmp_path: Path) -> None:
     good = make_corpus(tmp_path / "data", "ami", "m1")
     other = make_corpus(tmp_path / "data", "alimeeting", "m2")
@@ -188,6 +203,18 @@ def test_a_cached_score_is_recomputed_when_the_words_appear_but_keeps_its_timing
         before.peak_footprint_bytes,
     )
     assert after.inputs != before.inputs == input_digest(make_corpus(tmp_path / "other"))
+
+
+def test_a_cached_score_is_recomputed_when_the_attribution_rules_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recording = make_corpus(tmp_path / "data")
+    backend = FakeBackend([Turn(0, 10, "x"), Turn(10, 20, "y"), Turn(20, 30, "x")])
+    (before,) = run_corpora(backend, "d-fake", [recording], tmp_path / "runs")
+    monkeypatch.setattr(attribution, "VERSION", "attribution-next")
+    (after,) = run_corpora(backend, "d-fake", [recording], tmp_path / "runs")
+    assert after.inputs != before.inputs
+    assert backend.calls == 2
 
 
 def test_attributed_speaker_counts_and_unattributed_words_are_reported(tmp_path: Path) -> None:

@@ -7,13 +7,15 @@ none, and always at a change of speaker). Text stages only replace a stretch's t
 through each replacement by a diff, and every edit is kept.
 
 `build_document` then re-times each stretch's final text against its words, re-cuts the transcript into sentences
-within each run of same-speaker stretches (punctuation restored by an LLM can merge or split stretches) and maps every
+within each run of same-speaker stretches (punctuation restored by an LLM can merge or split stretches), after giving
+words stranded at a change of speaker back to the one who continues their sentence, and maps every
 flag and edit onto the sentence that holds it. Nothing here performs I/O.
 """
 
 import collections
 import difflib
 import itertools
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
@@ -68,6 +70,11 @@ CAPTION_MANUAL = "caption_manual"
 _ANOMALY_FLAG = "decoder_anomaly"
 
 Seconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+# Punctuation and spaces may stand between the two halves; a Chinese character is a word character.
+_FIGURE = f"[0-9０-９{numbers.NUMERALS}]+"
+_OPENING_FIGURE = re.compile(rf"[\W_]*({_FIGURE})")
+_CLOSING_FIGURE = re.compile(rf"({_FIGURE})[\W_]*$")
 
 
 class _Model(BaseModel):
@@ -146,6 +153,10 @@ def diarization_run(definition: DiarizerDef) -> DiarizationRun:
         "smoothing": attribution.SMOOTHING,
         "smooth_s": attribution.SMOOTH_S,
         "smooth_words": attribution.SMOOTH_WORDS,
+        "whisper_lag_s": attribution.WHISPER_LAG_S,
+        "handover_share": attribution.HANDOVER_SHARE,
+        "carry_words": attribution.CARRY_WORDS,
+        "carry_gap_s": attribution.CARRY_GAP_S,
     }
     spec = definition.spec
     return DiarizationRun(
@@ -176,7 +187,8 @@ def from_asr_rows(
     tokens, warnings = _tokens(rows, language, stretch_languages=stretch_languages)
     run: DiarizationRun | None = None
     if diarized is not None:
-        tokens = _attributed(tokens, diarized.diarization)
+        lag_s = attribution.WHISPER_LAG_S if spec.family == "whisper" else 0.0
+        tokens = _attributed(tokens, diarized.diarization, lag_s)
         if any(token.speaker is not None for token in tokens):
             run = diarization_run(diarized.definition)
         elif tokens:
@@ -232,14 +244,14 @@ def from_asr_rows(
     )
 
 
-def _attributed(tokens: Sequence[seg.Token], diarization: Diarization) -> list[seg.Token]:
+def _attributed(tokens: Sequence[seg.Token], diarization: Diarization, lag_s: float) -> list[seg.Token]:
     """Each token with its speaker, and marked when another speaker talks over it.
 
     Tokens are attributed rather than the engine's words: they are the timed units sentences are cut from, and for an
     engine without word timings they are the only timed units there are.
     """
     words = [Word(text=token.text.strip(), start=token.start, end=token.end) for token in tokens]
-    result = attribution.assign(words, diarization, smoothing=attribution.SMOOTHING)
+    result = attribution.assign(words, diarization, smoothing=attribution.SMOOTHING, lag_s=lag_s)
     return [
         replace(token, speaker=speaker, overlapped=flagged)
         for token, speaker, flagged in zip(tokens, result.speakers, result.overlapped, strict=True)
@@ -330,13 +342,16 @@ def numerals(stretches: Sequence[Stretch], language: str) -> tuple[Stretch, ...]
     Words covering a rewritten figure become one word with the display text, so `build_document` still times the
     figure by the engine. A figure its words only partly match stays as said, so no word loses its time. Edits carry
     the same rewrites, so they read in the form of the text they lead to. Only stretches spoken in Mandarin change.
+    A figure cut in two by a change of speaker stays as said: `build_document` may give both halves to one speaker,
+    and halves rewritten apart would then read as another number ("二十" and "五万" as "205万").
     """
+    cut = cut_figures(stretches)
     out: list[Stretch] = []
-    for stretch in stretches:
+    for index, stretch in enumerate(stretches):
         if not seg.is_zh(stretch.language_or(language)):
             out.append(stretch)
             continue
-        changes = _timeable_conversions(stretch)
+        changes = _timeable_conversions(stretch, cut.get(index, []))
         out.append(
             stretch.model_copy(
                 update={
@@ -350,8 +365,23 @@ def numerals(stretches: Sequence[Stretch], language: str) -> tuple[Stretch, ...]
     return tuple(out)
 
 
-def _timeable_conversions(stretch: Stretch) -> list[numerals_module.Conversion]:
-    changes = numerals_module.conversions(stretch.text)
+def cut_figures(stretches: Sequence[Stretch]) -> dict[int, list[tuple[int, int]]]:
+    """Span the figures that end one speaker's stretch and open the next one's, by stretch."""
+    cut: dict[int, list[tuple[int, int]]] = collections.defaultdict(list)
+    spoken = [(index, stretch) for index, stretch in enumerate(stretches) if _reads(stretch.text)]
+    for (first, before), (second, after) in itertools.pairwise(spoken):
+        tail, head = _CLOSING_FIGURE.search(before.text), _OPENING_FIGURE.match(after.text)
+        if before.speaker != after.speaker and tail and head:
+            cut[first].append(tail.span(1))
+            cut[second].append(head.span(1))
+    return cut
+
+
+def _timeable_conversions(stretch: Stretch, cut: Sequence[tuple[int, int]]) -> list[numerals_module.Conversion]:
+    def uncut(change: numerals_module.Conversion) -> bool:
+        return all(change[1] <= start or change[0] >= end for start, end in cut)
+
+    changes = numerals_module.conversions(stretch.text, allowed=uncut)
     if not changes or not stretch.words:
         return changes
     covered = {i for a, b in seg.word_spans(stretch.text, stretch.words).values() for i in range(a, b)}
@@ -363,7 +393,7 @@ def _timeable_conversions(stretch: Stretch) -> list[numerals_module.Conversion]:
 
     if all(whole_or_untimed(change) for change in changes):
         return changes
-    return numerals_module.conversions(stretch.text, allowed=whole_or_untimed)
+    return numerals_module.conversions(stretch.text, allowed=lambda change: uncut(change) and whole_or_untimed(change))
 
 
 def _carried_edits(edits: Sequence[Edit], changes: Sequence[numerals_module.Conversion]) -> tuple[Edit, ...]:
@@ -689,6 +719,11 @@ def _speakers(segments: Sequence[Segment], names: Mapping[str, str]) -> tuple[Sp
     return tuple(sorted(found, key=lambda speaker: speaker.number))
 
 
+def final_sentences(stretches: Sequence[Stretch], language: str) -> Sequence[seg.Sentence]:
+    """Cut these stretches into the sentences a document of them holds, each with its speaker."""
+    return _layout(stretches, language).sentences
+
+
 def _layout(stretches: Sequence[Stretch], language: str) -> _Layout:
     zh = seg.uses_zh_rules(" ".join(stretch.text for stretch in stretches), language)
     tokens: list[seg.Token] = []
@@ -712,7 +747,7 @@ def _layout(stretches: Sequence[Stretch], language: str) -> _Layout:
         tokens += joined
     tokens = _monotonic(tokens)
     kept = [(token, origin) for token, origin in zip(tokens, origins, strict=True) if token.text.strip()]
-    sentences = seg.segment_tokens([token for token, _ in kept], language)
+    sentences = seg.segment_tokens(_carried([token for token, _ in kept]), language)
     placed: dict[int, list[_Placed]] = {}
     cursor = 0
     for number, sentence in enumerate(sentences):
@@ -724,6 +759,18 @@ def _layout(stretches: Sequence[Stretch], language: str) -> _Layout:
             placed.setdefault(stretch, []).append(_Placed(stretch, start, start + len(token.text), number, position))
             position += len(token.text)
     return _Layout(sentences, placed, interpolated)
+
+
+def _carried(tokens: list[seg.Token]) -> list[seg.Token]:
+    """Tokens with the words stranded on the previous speaker given back; punctuation is only complete here."""
+    words = [Word(text=token.text.strip(), start=token.start, end=token.end) for token in tokens]
+    speakers = attribution.carry_over(
+        words, [token.speaker for token in tokens], seg.ends_sentence, numbers.continues_number
+    )
+    return [
+        token if token.speaker == speaker else replace(token, speaker=speaker)
+        for token, speaker in zip(tokens, speakers, strict=True)
+    ]
 
 
 def _retimed(stretch: Stretch, text: str, index: int, language: str) -> tuple[list[seg.Token], bool]:

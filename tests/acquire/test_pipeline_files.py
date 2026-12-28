@@ -499,26 +499,27 @@ def test_other_languages_replace_the_default_set(session_kit: SessionKit) -> Non
 
 
 # Computed with the same helpers on 8bf7b93, the commit before Mandarin and English became the default; they move with
-# each stage version bump. YouTube's run key never held its declared language, so one value serves both cases.
+# each stage version bump and attribution rule change. YouTube's run key never held its declared language, so one value
+# serves both cases.
 BEFORE_DEFAULT = {
     "recording_forced_zh": (
-        "b6bd19f7a1cf0952661690764fd1008ecf5a151c3c033203fe8e0cd7156b48b5",
+        "506ea7f7457fd06db9b660ee98ca1a373e4dd6a54d6e7c40737fe953edc02c32",
         "2b22165d26ffd490d9a1f49dc19b421aafb166d8a260d3fb1a367fb70110eb78",
     ),
     "recording_any": (
-        "a771903f82de4afc4ce06b679befe4de7e8bd073d5e5e7b48b0229fdda90bc17",
+        "d1119a5ca3b656a410cd845ad76a713d8adfd7679a9ab4abb3d774dcc23564d0",
         "c023a6ac0c619e6dde4fc230e6484850db68a5bf57a18586264ca3c462027c6d",
     ),
     "recording_zh_en": (
-        "3e88da610ac94a495c12f58890164cb36b2fc665335fd114d0dd0124e7a6bf34",
+        "84c1400f403bf470d1c13f4f3c367ed397a004008b08de538c448912c6b02af8",
         "840a6702a648e85cd47d6ead52c02cc97a927e66220901c2b0febd299df115e3",
     ),
     "youtube_undeclared": (
-        "59c72376479f084f3b988b8ca6eacfdd7cf7f39ac1b56fae2b55f1d17b2784f5",
+        "a52fe6a9dd3d13e7426f90988740b0e2f8e06b7366a229e5e275cc282aef89cb",
         "c023a6ac0c619e6dde4fc230e6484850db68a5bf57a18586264ca3c462027c6d",
     ),
     "youtube_declared_en": (
-        "59c72376479f084f3b988b8ca6eacfdd7cf7f39ac1b56fae2b55f1d17b2784f5",
+        "a52fe6a9dd3d13e7426f90988740b0e2f8e06b7366a229e5e275cc282aef89cb",
         "b31e0190a724bca42351981aa263b5bb794f83369599d14b1c89c966c4aa0eda",
     ),
 }
@@ -912,6 +913,34 @@ def test_a_two_voice_recording_gets_speaker_paragraphs_and_reuses_both_workers(
     assert media.converted == ["meeting.m4a"], "finished worker folders need no audio"
     assert "diarize" in [e.stage for e in events]
     assert load_document(rdir / "context.json").segments == doc.segments
+
+
+def test_a_numerals_result_stored_before_cut_figures_were_kept_is_not_reused(
+    session_kit: SessionKit,
+    media: Media,
+    worker: Worker,
+    diarizer: Diarizer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # One voice asks and says "二十", the other goes on with "五万".
+    worker.spoken = ("多少", "二十", "五万")
+    diarizer.turns = [(0, 2, 0), (2, 8, 3)]
+    path = media.add(tmp_path / "meeting.m4a")
+    options = config.load_options(overrides={"asr": {"language": "zh"}})
+
+    def none_cut(_stretches: object) -> dict[int, list[tuple[int, int]]]:
+        return {}
+
+    with monkeypatch.context() as before:
+        before.setattr("anyverbatim.stages.cut_figures", none_cut)
+        run_files(session_kit, [path], options)
+    rdir = session_kit.out / rec_id()
+    assert [s.text.split()[-1] for s in load_document(rdir / "context.json").segments] == ["20", "5万"]
+
+    (rdir / ".stages" / "context.json").unlink()
+    run_files(session_kit, [path], options)
+    assert [s.text.split()[-1] for s in load_document(rdir / "context.json").segments] == ["二十", "五万"]
 
 
 def test_the_asr_stage_stores_the_assignment_digest(

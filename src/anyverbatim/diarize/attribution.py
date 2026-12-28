@@ -1,8 +1,12 @@
 """Give every ASR word a speaker from a stored diarization, then renumber speakers by first appearance.
 
 Rules (plan §2.5):
-- A word goes to the channel with the largest summed probability over its frames, among the channels active (above
-  the diarizer's threshold) in at least one of them.
+- Whisper stamps the words at a change of speaker early, often inside the previous speaker's last word or the pause
+  before their own. So with `lag_s` (`WHISPER_LAG_S` for Whisper's words) a word is also read that much later, and
+  takes the channel found there, unless the channel found at its own times still speaks over more than
+  `HANDOVER_SHARE` of the later frames: nobody has handed over.
+- At either of the two readings, a word goes to the channel with the largest summed probability over its frames, among
+  the channels active (above the diarizer's threshold) in at least one of them.
 - A word with no active channel takes the speaker of the nearest active frame within `GAP_S`, else the previous
   word's speaker; leading words with neither take the first attributed word's speaker.
 - A word is overlapped when one other channel is active together with the chosen one over at least half of its
@@ -12,21 +16,39 @@ Rules (plan §2.5):
   when both neighbouring runs share one and neither is itself short and unprotected. Judging neighbours too keeps a
   string of alternating blips from flipping into new blips, and makes a second pass change nothing.
 - Overlap spans merge consecutive overlapped words less than `GAP_S` apart.
+- `carry_over` runs once the text is punctuated: one or two words that follow a sentence end, and that the same
+  sentence continues under another speaker within `CARRY_GAP_S`, take that speaker. A sentence of their own
+  ("Yeah.", "对。") keeps its speaker, and so does a word that ends at a comma ("对，"): an answer as often as not.
+  A Chinese number that runs at once into a word opening with a unit ("一" before "千", "二十五" before "万") goes whole
+  to that word's speaker, sentence end or not, where the two read as one number ("三十" and "五十" do not). A number cut
+  anywhere else can stay split; `stages.numerals` leaves such a one in characters.
 """
 
 import math
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
 
 from anyverbatim.contract.models import Word
 from anyverbatim.diarize.protocol import Diarization
 
 # Part of every key that depends on what attribution decides: bump it on any change to the rules below.
-VERSION = "attribution-v1"
+VERSION = "attribution-v2"
 GAP_S = 0.5
 OVERLAP_SHARE = 0.5
 SMOOTH_S = 0.5
 SMOOTH_WORDS = 2
+# Chosen on public meetings (evals/results/speaker-changes): from 0.15 to 0.3 s all did about as well, and past it
+# more went wrong.
+WHISPER_LAG_S = 0.2
+HANDOVER_SHARE = 0.5
+CARRY_WORDS = 2
+CARRY_GAP_S = 0.3
+_PAUSE_MARKS = (",", "，", "、")
+_HAN_NUMBER = re.compile("[零〇一二两兩三四五六七八九十百千万萬亿億]+")
+_HAN_UNITS = ("十", "百", "千", "万", "萬", "亿", "億")
+# Words read after a unit for the rest of its number and for an idiom it opens.
+_NUMBER_WORDS = 8
 # What the pipeline runs; evals compare both settings.
 SMOOTHING = True
 _FRAME_DIGITS = 6
@@ -54,13 +76,52 @@ class _Scored(NamedTuple):
     overlapped: bool
 
 
-def assign(words: Sequence[Word], diarization: Diarization, *, smoothing: bool = SMOOTHING) -> Attribution:
-    scored = [_score(word, diarization) for word in words]
+def assign(
+    words: Sequence[Word], diarization: Diarization, *, smoothing: bool = SMOOTHING, lag_s: float = 0.0
+) -> Attribution:
+    scored = [_score(word, diarization, lag_s) for word in words]
     channels = _fill_gaps(words, [s.channel for s in scored], diarization)
     overlapped = [s.overlapped for s in scored]
     if smoothing:
         channels = _smooth(words, channels, overlapped)
     return Attribution(_renumber(channels), _overlap_spans(words, overlapped), tuple(overlapped))
+
+
+def carry_over(
+    words: Sequence[Word],
+    speakers: Sequence[str | None],
+    ends_sentence: Callable[[str], bool],
+    continues_number: Callable[[str, str], bool],
+) -> list[str | None]:
+    """Each word's speaker after the carry rule of the module docstring; `words` must be punctuated."""
+    moved = list(speakers)
+    ends = [ends_sentence(word.text) for word in words]
+    for unit in range(1, len(words)):
+        if not words[unit].text.startswith(_HAN_UNITS):
+            continue
+        first = unit
+        while (
+            first
+            and _HAN_NUMBER.fullmatch(words[first - 1].text)
+            and words[first].start - words[first - 1].end < CARRY_GAP_S
+        ):
+            first -= 1
+        head = "".join(word.text for word in words[first:unit])
+        rest = "".join(word.text for word in words[unit : unit + _NUMBER_WORDS])
+        if first < unit and continues_number(head, rest):
+            moved[first:unit] = [moved[unit]] * (unit - first)
+    for first in range(1, len(words)):
+        if not ends[first - 1]:
+            continue
+        for after in range(first + 1, min(first + CARRY_WORDS + 1, len(words))):
+            word = words[after - 1].text.rstrip()
+            if ends[after - 1] or word.endswith(_PAUSE_MARKS) or moved[after - 1] != moved[first]:
+                break
+            if moved[after] != moved[first]:
+                if words[after].start - words[after - 1].end < CARRY_GAP_S:
+                    moved[first:after] = [moved[after]] * (after - first)
+                break
+    return moved
 
 
 def speech_seconds(segments: Iterable[tuple[float, float, str | None]]) -> dict[str, float]:
@@ -84,8 +145,19 @@ def _active(d: Diarization, frame: int) -> list[int]:
     return [c for c in range(d.channels) if d.prob(frame, c) > d.threshold]
 
 
-def _score(word: Word, d: Diarization) -> _Scored:
-    frames = _frames(word.start, word.end, d)
+def _score(word: Word, d: Diarization, lag_s: float) -> _Scored:
+    stamped = _channel(_frames(word.start, word.end, d), d)
+    frames = _frames(word.start + lag_s, word.end + lag_s, d)
+    later = _channel(frames, d)
+    if later.channel is None or later.channel == stamped.channel:
+        return stamped
+    if stamped.channel is None:
+        return later
+    still = sum(d.prob(frame, stamped.channel) > d.threshold for frame in frames)
+    return stamped if still > HANDOVER_SHARE * len(frames) else later
+
+
+def _channel(frames: range, d: Diarization) -> _Scored:
     sums = [0.0] * d.channels
     active_frames = [0] * d.channels
     for frame in frames:
