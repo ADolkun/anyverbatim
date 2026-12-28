@@ -253,7 +253,11 @@ class _Run:
             return
         # Guarding against the original, not the previous pass, keeps two allowed steps from adding up to a forbidden
         # one (SAP→GAP→GAAP).
-        text, refused = apply_fix(self._originals[index], current, proposed, known=self._known)
+        neighbours = (
+            self._originals[index - 1] if index else "",
+            self._originals[index + 1] if index + 1 < len(self._originals) else "",
+        )
+        text, refused = apply_fix(self._originals[index], current, proposed, known=self._known, neighbours=neighbours)
         if refused is not None:
             self.rejections.append(Rejection(index, pass_, text, proposed, refused))
         if text == current:

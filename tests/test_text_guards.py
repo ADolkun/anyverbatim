@@ -656,3 +656,29 @@ def test_a_near_spelling_and_a_title_s_ticker_pass_together() -> None:
 
 def test_a_passing_edit_of_a_later_proposal_keeps_the_earlier_ones() -> None:
     assert apply_fix("the yeild of 10", "the yield of 10", "the yield of 20") == ("the yield of 10", "digits")
+
+
+@pytest.mark.parametrize(
+    ("previous", "original", "fixed", "following", "guard"),
+    [
+        ("we go there on Monday", "and stay a week", "Monday and stay a week", "", "neighbour"),
+        ("", "and stay a week", "and stay a week then", "then we fly back", "neighbour"),
+        ("", "然后我们看一下", "然后我们看一下总", "总结一下今天的内容", "neighbour"),
+        ("we go there on Monday", "and stay a week", "so and stay a week", "", None),
+        ("", "先看前章的内容", "先看前瞻的内容", "前瞻的内容很多", None),
+        ("see you on Monday", "Monday is fine", "Monday is fine.", "", None),
+    ],
+)
+def test_words_of_a_neighbour_are_not_added(
+    previous: str, original: str, fixed: str, following: str, guard: str | None
+) -> None:
+    assert check_fix(original, fixed, neighbours=(previous, following)).rejected_by == guard
+
+
+def test_a_neighbour_s_words_are_dropped_alone() -> None:
+    original = "the yeild rose and stayed"
+    fixed = "the yield rose and stayed there"
+    assert apply_fix(original, original, fixed, neighbours=("", "there was more")) == (
+        "the yield rose and stayed",
+        "neighbour",
+    )

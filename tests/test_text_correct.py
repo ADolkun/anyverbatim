@@ -90,6 +90,15 @@ def test_the_passing_part_of_a_refused_proposal_is_applied(tmp_path: Path) -> No
     assert result.rejections == (Rejection(0, "first", kept, "we do not buy the dip. Thanks", "negation"),)
 
 
+def test_the_guards_see_the_segments_on_both_sides(tmp_path: Path) -> None:
+    client = FakeClient([fixed((1, "Monday and we stay there for a week then"))])
+    result = run(
+        ["we go on Monday", "and we stay there for a week", "then we fly back"], client, tmp_path, language="en"
+    )
+    assert result.texts[1] == "and we stay there for a week"
+    assert [r.reason for r in result.rejections] == ["neighbour"]
+
+
 def test_the_uploader_s_words_reach_the_prompt_and_the_guards(tmp_path: Path) -> None:
     client = FakeClient([fixed((0, "PANW reports tonight"))])
     context = CorrectionContext(title="PANW earnings", description="d" * 2000)
