@@ -113,7 +113,7 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 
 ### Dependencies
 
-`check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer unless `DiarizeOptions.mode` is `"off"` and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, and `asr` for the other engines (`w-runs-lid` needs both) and the diarizer. A source whose language is known (`AsrOptions.language`, or a YouTube video's declared language) defaults to `w-prod`, and one whose language is unknown to `w-runs-lid` unless `AsrOptions.languages` is empty. A recording's language is known only when forced, and a video's declaration is known only once its metadata is fetched, so for YouTube both engines are checked unless a language is forced. So the default options need both extras, `anyverbatim[whisper,asr]`, for YouTube and recordings alike, and `DiarizeOptions(mode="off")` needs only `anyverbatim[whisper]` together with a forced language, `AsrOptions(languages=())` or `AsrOptions(engine="w-prod")`. YouTube in captions mode needs the diarizer's extra too, since a video without a manual track falls back to ASR. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
+`check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer unless `DiarizeOptions.mode` is `"off"` and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, and `asr` for the other engines (`c-lid` and `w-runs-lid` need both) and the diarizer. A source whose language is known (`AsrOptions.language`, or a YouTube video's declared language) defaults to `w-prod`, and one whose language is unknown to `c-lid` unless `AsrOptions.languages` is empty (`w-runs-lid` when it holds any other language than `zh` and `en`). A recording's language is known only when forced, and a video's declaration is known only once its metadata is fetched, so for YouTube both engines are checked unless a language is forced. So the default options need both extras, `anyverbatim[whisper,asr]`, for YouTube and recordings alike, and `DiarizeOptions(mode="off")` needs only `anyverbatim[whisper]` together with a forced language, `AsrOptions(languages=())` or `AsrOptions(engine="w-prod")`. YouTube in captions mode needs the diarizer's extra too, since a video without a manual track falls back to ASR. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
 
 ### Edited text
 
@@ -131,6 +131,13 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 - The contract version is independent of the package version: it is 2.0 now, and later optional fields become 2.x. See the README's [contract section](../README.md#contract-20).
 
 ## Breaking changes
+
+### Next release: Cohere Transcribe for sources whose language is unknown
+
+A recording, or a video that declares no language, now defaults to `c-lid` instead of `w-runs-lid`, which wrote some mixed Mandarin and English speech as a translation ([evaluation](../evals/results/cohere-2026-12-28.md), [how it works](recordings.md#mandarin-and-english)). `AsrOptions.engine` still wins, and `AsrOptions(engine="w-runs-lid")` keeps the old path.
+
+- **Model and memory.** The first such run downloads Cohere Transcribe 2 (2.6 GB). The speech worker needs a memory cap of 10 GiB. Without the memory, the disk room or the download, `process` returns a `w-runs-lid` document and its notices say why.
+- **Existing documents.** Those made with `w-runs-lid` by default are not current any more. The next `run` or `process` that selects one decodes it again, keeps the diarization, asks the LLM again for the batches whose text changed, and drops speaker names with a warning. A recording needs its file passed again; `memos:new` never selects a finished memo. Where `c-lid` cannot run, they stay current.
 
 ### Next release: correction keeps the passing part of a refused fix
 

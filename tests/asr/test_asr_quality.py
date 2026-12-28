@@ -3,15 +3,18 @@ import pytest
 from anyverbatim.asr.quality import (
     Anomaly,
     NonlexicalRun,
+    RepetitionRun,
     Unit,
     cross_segment_repetitions,
     decoder_anomalies,
     has_lexical_content,
     intra_segment_repetitions,
     is_cjk_text,
+    is_looping,
     is_nonlexical_failure,
     nonlexical_runs,
     normalize_for_repetition,
+    repetition_runs,
     repetition_spans,
     word_timing_collapses,
 )
@@ -294,3 +297,25 @@ def test_decoder_anomalies_covers_every_detector_without_duplicates() -> None:
         "replacement_character",
     }
     assert len(decoder_anomalies([loop, loop])) == 2
+
+
+def test_repetition_runs() -> None:
+    units = list("xabcabcabcabcy")
+    (run,) = repetition_runs(units)
+    assert (run.start, run.period, run.repeats) == (1, 3, 4)
+    assert repetition_runs(list("aaaabaaa")) == [RepetitionRun(0, 1, 4)]
+    assert repetition_runs(list("ababab")) == []
+    assert repetition_runs(list("ababab"), min_repeats=3) == [RepetitionRun(0, 2, 3)]
+
+
+@pytest.mark.parametrize(
+    ("text", "looping"),
+    [
+        ("蓝气球，蓝气球，蓝气球，蓝气球。", True),
+        ("No, no, No, NO.", True),
+        ("对对对，我们就这么办。", False),
+        ("we can, we can do that", False),
+    ],
+)
+def test_is_looping(text: str, *, looping: bool) -> None:
+    assert is_looping(text) is looping

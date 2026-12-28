@@ -1,6 +1,6 @@
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 DEFAULT_MAX_CHUNK_S = 30.0
 DEFAULT_TAIL_FRACTION = 0.4
@@ -104,6 +104,21 @@ def plan_chunks(
             i += 1
         start = end
     return chunks
+
+
+def cover_pauses(chunks: Sequence[Chunk], *, max_chunk_s: float) -> list[Chunk]:
+    """Extend chunks into the pauses between them, so that speech the VAD missed there is still decoded.
+
+    A chunk takes the pause after it and then the next one takes what is left, neither growing past `max_chunk_s`.
+    """
+    covered = list(chunks)
+    for i in range(len(covered) - 1):
+        chunk, following = covered[i], covered[i + 1]
+        end = max(chunk.end, min(following.start, chunk.start + max_chunk_s))
+        covered[i] = replace(chunk, end=end)
+        start = min(following.start, max(end, following.end - max_chunk_s))
+        covered[i + 1] = replace(following, start=start)
+    return covered
 
 
 def alignment_windows(

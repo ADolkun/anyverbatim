@@ -37,7 +37,7 @@ from anyverbatim.ytdlp.runner import redact
     metavar="ID",
     help=(
         "ASR hypothesis to run, for every source (default: w-prod when the language is known (--language, or "
-        "YouTube's declared one), else w-runs-lid unless [asr] languages is empty)."
+        "YouTube's declared one), else c-lid unless [asr] languages is empty)."
     ),
 )
 @click.option(

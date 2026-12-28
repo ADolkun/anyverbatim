@@ -74,6 +74,7 @@ def test_recording_jobs_carry_no_language_hint_and_only_language_id_hypotheses_t
         "w-vad": (),
         "w-vad-lid": ("zh", "en"),
         "w-runs-lid": ("zh", "en"),
+        "c-lid": ("zh", "en"),
     }
 
 

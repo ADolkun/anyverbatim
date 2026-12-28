@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from anyverbatim.asr import registry
 from anyverbatim.asr.models import ChunkHypothesis
+from anyverbatim.asr.quality import repetition_runs
 from anyverbatim.errors import ConfigError
 from evals.consensus import Dispute, TimedUnit, find_disputes, is_acronym, window_units
 from evals.judge import JudgeItem, Verdict, make_item
@@ -21,7 +22,6 @@ from evals.metrics import (
     cer,
     mer,
     nonspeech_intervals,
-    repetition_runs,
     units_in_nonspeech,
     wer,
     wilson_interval,

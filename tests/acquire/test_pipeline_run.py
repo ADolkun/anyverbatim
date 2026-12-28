@@ -289,14 +289,14 @@ def test_a_video_that_declares_no_language_is_decoded_per_stretch_within_zh_and_
 
     assert report.exit_code == 0
     undeclared, declared = worker.calls
-    assert undeclared.engine.spec.id == "w-runs-lid"
+    assert undeclared.engine.spec.id == "c-lid"
     assert (undeclared.files[0].language, undeclared.files[0].languages) == (None, ("zh", "en"))
     assert declared.engine.spec.id == "w-prod"
     assert (declared.files[0].language, declared.files[0].languages) == ("en", ())
 
     doc = load_document(session_kit.out / UNDECLARED / "context.json")
     assert youtube(doc).language is None, "the video declared none"
-    assert doc.transcript.runs[0].engine == "w-runs-lid"
+    assert doc.transcript.runs[0].engine == "c-lid"
     assert set(doc.transcript.languages) == {"en", "zh"}
     assert [s.text for s in doc.segments][1] == "我们开会了 3个人都在", "the Mandarin stretch gets Mandarin rules"
     assert results[0].document == doc
@@ -317,7 +317,7 @@ def test_a_video_without_a_declared_language_made_with_any_language_is_decoded_a
     report, _, events = run(session_kit, yt, [UNDECLARED])
     assert report.exit_code == 0
     assert "asr" in [e.stage for e in events]
-    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "w-runs-lid"]
+    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "c-lid"]
     assert worker.seen_wav[-1], "the WAV is remade from the kept audio"
     assert len(yt.labels("audio")) == audio_calls, "no audio download"
 
@@ -342,7 +342,7 @@ def test_a_language_yt_dlp_reports_later_does_not_redo_a_document_made_under_the
     _, again, events = run(session_kit, yt, [UNDECLARED])
     assert [e.stage for e in events] == ["skip"]
     assert again[0].document == first[0].document
-    assert [call.engine.spec.id for call in worker.calls] == ["w-runs-lid"]
+    assert [call.engine.spec.id for call in worker.calls] == ["c-lid"]
     assert len(yt.calls) == calls
 
 

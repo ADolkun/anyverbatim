@@ -18,7 +18,7 @@ from anyverbatim import atomic, config
 from anyverbatim.acquire import audio, session
 from anyverbatim.acquire.metadata import info_path
 from anyverbatim.acquire.session import BatchReport
-from anyverbatim.asr import registry
+from anyverbatim.asr import capacity, registry
 from anyverbatim.asr import runner as asr_runner
 from anyverbatim.asr.models import (
     FINGERPRINT_FILE,
@@ -216,6 +216,22 @@ def test_off_and_no_diarize_keep_a_video_undiarized(
     assert diarizer.calls == []
 
 
+def test_a_video_read_from_its_captions_never_looks_for_the_speech_model(
+    session_kit: SessionKit, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def asked(_definition: object, _cap: int | None) -> str:
+        raise AssertionError("looked for the model")
+
+    monkeypatch.setattr(capacity, "why_not", asked)
+    yt = session_kit.yt()
+    yt.language[VIDEO] = None
+    yt.tracks[VIDEO] = {"en": json.dumps(MANUAL)}
+    _, results, _ = run(session_kit, yt, options(asr={"source": "captions", "language": None}))
+
+    assert document(results).transcript.runs[0].kind == "caption_manual"
+    assert worker.calls == []
+
+
 def test_a_manual_caption_track_is_never_diarized(session_kit: SessionKit, worker: Worker, diarizer: Diarizer) -> None:
     yt = session_kit.yt()
     yt.tracks[VIDEO] = {"en": json.dumps(MANUAL)}
@@ -354,5 +370,5 @@ def test_a_video_without_a_declared_language_is_decoded_again_under_the_default_
     report, _, events = run(session_kit, yt)
     assert report.exit_code == 0
     assert "asr" in [event.stage for event in events]
-    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "w-runs-lid"]
+    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "c-lid"]
     assert len(diarizer.calls) == 1, "diarization is keyed by the diarizer and the source alone"
