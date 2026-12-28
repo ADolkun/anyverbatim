@@ -201,6 +201,8 @@ Not supported yet: separate tracks for each participant, and importing the trans
 Every source transcribed with ASR is diarized by default, recordings and YouTube videos alike: a local model finds who speaks when. A YouTube video's manual caption track is never diarized. The model is Nemotron-3-Diarization (8-bit, through mlx-audio, about 107 MB). It downloads once into the Hugging Face cache on first use. It needs the `asr` extra.
 
 - Each word goes to the speaker most active over it. Very short runs between two stretches of the same speaker are smoothed into it.
+- Whisper's word times tend to run early where the speaker changes, so a Whisper word is also read 0.2 s later and follows the speaker found there once the earlier one has stopped.
+- Where one or two words follow a sentence end and the sentence they open carries on under another speaker, they go to that speaker. A sentence of its own ("Yeah.", "对。") stays where it is, as does a word set off by a comma. A Chinese number split between two speakers ("一" then "千") goes whole to the second. [What this was measured on](../evals/results/speaker-changes-2026-12-28.md).
 - The model tells apart up to 8 speakers. It does not take a speaker count.
 - Sentences and paragraphs break at every change of speaker.
 - Speakers are numbered `S1`, `S2`, … in order of first appearance, and `context.md` calls them `Speaker 1`, `Speaker 2`, … with each one's share of the talk time in the header. The ids are never renumbered, so after a later change one can be missing, or a higher id can speak first.

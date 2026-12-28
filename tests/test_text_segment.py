@@ -171,6 +171,15 @@ def test_closes_sentence_agrees_with_where_the_cutter_cuts_before_a_lowercase_wo
     assert seg.closes_sentence(f"{ending}  ") is cut
 
 
+@pytest.mark.parametrize(
+    ("text", "ends"),
+    [("Yeah.", True), ('"Really?"', True), ("so...", True), ("对。", True), ("多少？ ", True), ("Dr.", False),
+     ("U.S.", False), ("example.com", False), ("对，", False), ("一", False), ("", False)],
+)  # fmt: skip
+def test_ends_sentence_reads_marks_of_either_language(text: str, ends: bool) -> None:
+    assert seg.ends_sentence(text) is ends
+
+
 def test_closes_sentence_is_false_without_any_text() -> None:
     assert not seg.closes_sentence("")
     assert not seg.closes_sentence("   ")

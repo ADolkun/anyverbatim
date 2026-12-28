@@ -498,26 +498,26 @@ def test_other_languages_replace_the_default_set(session_kit: SessionKit) -> Non
 
 
 # Computed with the same helpers on 8bf7b93, the commit before Mandarin and English became the default; they move with
-# each stage version bump. YouTube's run key never held its declared language, so one value serves both cases.
+# each stage version bump and attribution rule change. YouTube's run key never held its declared language, so one value serves both cases.
 BEFORE_DEFAULT = {
     "recording_forced_zh": (
-        "0f4eaa562bfac4d01c644c0d67ad14b225e39034bd979bd9d46b3f81a8229a51",
+        "ddf9ff57b0824d909b1c41e69852070aa4b9dd77b6f49dc0163bc39812e0fd32",
         "2b22165d26ffd490d9a1f49dc19b421aafb166d8a260d3fb1a367fb70110eb78",
     ),
     "recording_any": (
-        "df9aa9842f319b86d48e697312f3511e110bb41c2e744f019437245bd0340d6f",
+        "c28e11541296cf923ccb12ce692aa18d5c92d7df57ba45df2ed5bc5908ec5b8b",
         "c023a6ac0c619e6dde4fc230e6484850db68a5bf57a18586264ca3c462027c6d",
     ),
     "recording_zh_en": (
-        "a3307fafc312d51240ef785fc4641716ab7a15b569f4aad08bce821b4489f166",
+        "86570c638ec80af6574c24bbfaec5bf55eba876e800d0f7c63c149a0ca9cf55c",
         "840a6702a648e85cd47d6ead52c02cc97a927e66220901c2b0febd299df115e3",
     ),
     "youtube_undeclared": (
-        "2a9124294e3f55194f8e2bd55f060bb2cf1c4c3e365542b8dbf17b8524c580a4",
+        "bb6697e9aa96d9ad954b5f813e6116f8d9710cea720eaae655079d44cacfc893",
         "c023a6ac0c619e6dde4fc230e6484850db68a5bf57a18586264ca3c462027c6d",
     ),
     "youtube_declared_en": (
-        "2a9124294e3f55194f8e2bd55f060bb2cf1c4c3e365542b8dbf17b8524c580a4",
+        "bb6697e9aa96d9ad954b5f813e6116f8d9710cea720eaae655079d44cacfc893",
         "b31e0190a724bca42351981aa263b5bb794f83369599d14b1c89c966c4aa0eda",
     ),
 }

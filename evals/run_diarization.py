@@ -38,7 +38,7 @@ from anyverbatim import atomic, proc
 from anyverbatim.contract.models import Word
 from anyverbatim.diarize import registry as diarize_registry
 from anyverbatim.diarize import runner as diarize_runner
-from anyverbatim.diarize.attribution import assign
+from anyverbatim.diarize.attribution import WHISPER_LAG_S, assign
 from anyverbatim.diarize.protocol import Diarization as StoredDiarization
 from anyverbatim.diarize.protocol import DiarizeRequest, read_file_diarization
 from anyverbatim.diarize.protocol import FileJob as DiarizeFileJob
@@ -447,7 +447,9 @@ class ProductionBackend:
         return Run(turns, metrics.diarize_s, metrics.load_s, metrics.peak_footprint_bytes, handle)
 
     def attribute(self, words: Sequence[Word], run: Run, *, smoothing: bool) -> list[str | None]:
-        assigned = assign(list(words), cast("StoredDiarization", run.handle), smoothing=smoothing)
+        stored = cast("StoredDiarization", run.handle)
+        # WDER words come from a Whisper hypothesis, so they are read as the pipeline reads them.
+        assigned = assign(list(words), stored, smoothing=smoothing, lag_s=WHISPER_LAG_S)
         return list(assigned.speakers)
 
 

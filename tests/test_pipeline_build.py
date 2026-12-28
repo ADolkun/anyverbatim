@@ -14,6 +14,7 @@ from anyverbatim.asr import registry
 from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis
 from anyverbatim.asr.protocol import ChunkFlag
 from anyverbatim.contract import Access, ContextDocument, Word, YouTubeSource, dump_document, load_document
+from anyverbatim.diarize import attribution
 from anyverbatim.diarize import registry as diarize_registry
 from anyverbatim.diarize.protocol import Diarization
 from anyverbatim.errors import ContractError
@@ -125,7 +126,13 @@ def assemble(
 
 
 def diarized(turns: Sequence[tuple[float, float, int]], *, seconds: float = 20.0, channels: int = 8) -> Diarized:
-    """A stored diarization in which each (start, end, channel) turn is active at probability 0.9."""
+    """A stored diarization in which each (start, end, channel) turn is active at probability 0.9.
+
+    Turns are given in the clock of the test's words. They are stored later by the lag Whisper's words are read with,
+    so a word spanning a turn's times reads as inside it.
+    """
+    lag = attribution.WHISPER_LAG_S
+    turns = [(start + lag, end + lag, channel) for start, end, channel in turns]
     frame_s = 0.01
     frames = round(seconds / frame_s)
     probs = [0.0] * (frames * channels)
@@ -709,6 +716,25 @@ def test_sentences_are_re_cut_only_within_one_speakers_stretches() -> None:
         ("so.", "S2"),
         ("And we left.", "S3"),
     ]
+
+
+def test_words_stranded_on_the_previous_speaker_move_once_punctuation_shows_where_the_sentence_ended() -> None:
+    # Whisper stamped 一 inside the question before it, so attribution hears it in the asker's turn.
+    spoken = (
+        Word(text="多少", start=0.5, end=1.2),
+        Word(text="一", start=1.2, end=1.6),
+        Word(text="千", start=1.85, end=2.4),
+        Word(text="页", start=2.4, end=2.8),
+    )
+    rows = [row(0, "多少一千页", 0.0, 3.0, language="zh", chunk_words=spoken)]
+    source = from_asr_rows(rows, registry.get("w-prod"), "zh", diarized([(0.0, 1.6, 0), (1.8, 4.0, 1)]))
+    assert [(s.text, s.speaker) for s in source.stretches] == [("多少一", "S1"), ("千页", "S2")]
+
+    texts = iter(("多少？一", "千页。"))
+    doc = assemble(source, [s.model_copy(update={"text": next(texts)}) for s in source.stretches])
+
+    assert [(s.text, s.speaker) for s in doc.segments] == [("多少？", "S1"), ("一千页。", "S2")]
+    assert [w.text for w in doc.segments[1].words or ()] == ["一", "千", "页。"]
 
 
 def test_one_voice_is_one_listed_speaker_and_the_markdown_has_no_labels() -> None:

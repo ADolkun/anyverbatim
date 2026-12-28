@@ -7,7 +7,8 @@ none, and always at a change of speaker). Text stages only replace a stretch's t
 through each replacement by a diff, and every edit is kept.
 
 `build_document` then re-times each stretch's final text against its words, re-cuts the transcript into sentences
-within each run of same-speaker stretches (punctuation restored by an LLM can merge or split stretches) and maps every
+within each run of same-speaker stretches (punctuation restored by an LLM can merge or split stretches), after giving
+words stranded at a change of speaker back to the one who continues their sentence, and maps every
 flag and edit onto the sentence that holds it. Nothing here performs I/O.
 """
 
@@ -146,6 +147,10 @@ def diarization_run(definition: DiarizerDef) -> DiarizationRun:
         "smoothing": attribution.SMOOTHING,
         "smooth_s": attribution.SMOOTH_S,
         "smooth_words": attribution.SMOOTH_WORDS,
+        "whisper_lag_s": attribution.WHISPER_LAG_S,
+        "handover_share": attribution.HANDOVER_SHARE,
+        "carry_words": attribution.CARRY_WORDS,
+        "carry_gap_s": attribution.CARRY_GAP_S,
     }
     spec = definition.spec
     return DiarizationRun(
@@ -176,7 +181,8 @@ def from_asr_rows(
     tokens, warnings = _tokens(rows, language, stretch_languages=stretch_languages)
     run: DiarizationRun | None = None
     if diarized is not None:
-        tokens = _attributed(tokens, diarized.diarization)
+        lag_s = attribution.WHISPER_LAG_S if spec.family == "whisper" else 0.0
+        tokens = _attributed(tokens, diarized.diarization, lag_s)
         if any(token.speaker is not None for token in tokens):
             run = diarization_run(diarized.definition)
         elif tokens:
@@ -232,14 +238,14 @@ def from_asr_rows(
     )
 
 
-def _attributed(tokens: Sequence[seg.Token], diarization: Diarization) -> list[seg.Token]:
+def _attributed(tokens: Sequence[seg.Token], diarization: Diarization, lag_s: float) -> list[seg.Token]:
     """Each token with its speaker, and marked when another speaker talks over it.
 
     Tokens are attributed rather than the engine's words: they are the timed units sentences are cut from, and for an
     engine without word timings they are the only timed units there are.
     """
     words = [Word(text=token.text.strip(), start=token.start, end=token.end) for token in tokens]
-    result = attribution.assign(words, diarization, smoothing=attribution.SMOOTHING)
+    result = attribution.assign(words, diarization, smoothing=attribution.SMOOTHING, lag_s=lag_s)
     return [
         replace(token, speaker=speaker, overlapped=flagged)
         for token, speaker, flagged in zip(tokens, result.speakers, result.overlapped, strict=True)
@@ -689,6 +695,11 @@ def _speakers(segments: Sequence[Segment], names: Mapping[str, str]) -> tuple[Sp
     return tuple(sorted(found, key=lambda speaker: speaker.number))
 
 
+def final_sentences(stretches: Sequence[Stretch], language: str) -> Sequence[seg.Sentence]:
+    """Cut these stretches into the sentences a document of them holds, each with its speaker."""
+    return _layout(stretches, language).sentences
+
+
 def _layout(stretches: Sequence[Stretch], language: str) -> _Layout:
     zh = seg.uses_zh_rules(" ".join(stretch.text for stretch in stretches), language)
     tokens: list[seg.Token] = []
@@ -712,7 +723,7 @@ def _layout(stretches: Sequence[Stretch], language: str) -> _Layout:
         tokens += joined
     tokens = _monotonic(tokens)
     kept = [(token, origin) for token, origin in zip(tokens, origins, strict=True) if token.text.strip()]
-    sentences = seg.segment_tokens([token for token, _ in kept], language)
+    sentences = seg.segment_tokens(_carried([token for token, _ in kept]), language)
     placed: dict[int, list[_Placed]] = {}
     cursor = 0
     for number, sentence in enumerate(sentences):
@@ -724,6 +735,16 @@ def _layout(stretches: Sequence[Stretch], language: str) -> _Layout:
             placed.setdefault(stretch, []).append(_Placed(stretch, start, start + len(token.text), number, position))
             position += len(token.text)
     return _Layout(sentences, placed, interpolated)
+
+
+def _carried(tokens: list[seg.Token]) -> list[seg.Token]:
+    """Tokens with the words stranded on the previous speaker given back; punctuation is only complete here."""
+    words = [Word(text=token.text.strip(), start=token.start, end=token.end) for token in tokens]
+    speakers = attribution.carry_over(words, [token.speaker for token in tokens], seg.ends_sentence)
+    return [
+        token if token.speaker == speaker else replace(token, speaker=speaker)
+        for token, speaker in zip(tokens, speakers, strict=True)
+    ]
 
 
 def _retimed(stretch: Stretch, text: str, index: int, language: str) -> tuple[list[seg.Token], bool]:
