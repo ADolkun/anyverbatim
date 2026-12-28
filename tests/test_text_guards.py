@@ -508,6 +508,17 @@ def test_a_fix_the_source_supports_is_accepted(original: str, fixed: str, headli
     ("original", "fixed", "headline", "guard"),
     [
         ("so PMW reports tonight", "so PANW reports tonight", "", "symbols"),
+        ("I bought TSM last week", "I bought TSLA last week", "TSLA earnings", "symbols"),
+        ("TSMC has good margins", "Tesla has good margins", "Tesla earnings", "symbols"),
+        ("APP is my pick", "AAPL is my pick", "AAPL earnings", "symbols"),
+        ("our CEO said so", "our CFO said so", "The CFO playbook", "symbols"),
+        ("明天会不会涨呢", "明天不会涨呢", "", "negation"),
+        ("明天不会涨呢", "明天会不会涨呢", "", "negation"),
+        ("他们是不是要降息", "他们不是要降息", "", "negation"),
+        ("今年有没有分红", "今年没有分红", "", "negation"),
+        ("我差点没赶上车", "我没赶上车", "", "negation"),
+        ("两家公司分别上涨", "两家公司别上涨", "", "negation"),
+        ("decide whether or not to go", "decide not to go", "", "negation"),
         ("so AAPL reports tonight", "so NVDA reports tonight", "NVDA earnings", "symbols"),
         ("TSMC has good margins", "TSLA has good margins", "TSLA earnings", "symbols"),
         ("AMZN did well today", "AMD did well today", "AMD and NVDA", "symbols"),
@@ -567,6 +578,11 @@ def test_a_name_heard_over_and_over_is_only_respelled(
     assert check_fix(original, fixed, known=evidence(transcript=said)).rejected_by == guard
 
 
+def test_a_ticker_heard_over_and_over_is_not_swapped_for_a_name() -> None:
+    known = evidence(headline="Zorbix earnings", transcript=["ZRBQ"] * 5)
+    assert check_fix("buy ZRBQ", "buy Zorbix", known=known).rejected_by == "symbols"
+
+
 def test_a_ticker_heard_over_and_over_is_not_swapped_for_the_title_s() -> None:
     known = evidence(headline="SNDK", transcript=["SNTK"] * 5)
     assert check_fix("buy SNTK", "buy SNDK", known=known).rejected_by == "symbols"
@@ -610,14 +626,19 @@ def test_a_ticker_heard_over_and_over_is_not_swapped_for_the_title_s() -> None:
         ),
         ("这家公司的动态适应率比较高", "随便讲讲其他的话题内容好", "这家公司的动态适应率比较高", "cjk_similarity"),
         ("the yeild", "the yield", "the yield", None),
+        ("the yeild was 10", "the yield was 20", "the yeild was 10", "digits"),
+        ("the yeild, and it was 10", "the yield, and it was 20", "the yield, and it was 10", "digits"),
+        ("we saw it in 2019, you know", "a few charts show why 2020 was odd", "we saw it in 2019, you know", "digits"),
+        (
+            "not like the old move, and the reason for that is 10 things",
+            "after a few weeks it helps to explain why, and 12 of us saw",
+            "not like the old move, and the reason for that is 10 things",
+            "digits",
+        ),
     ],
 )
 def test_a_refused_proposal_keeps_its_passing_edits(original: str, proposed: str, kept: str, guard: str | None) -> None:
     assert apply_fix(original, original, proposed) == (kept, guard)
-
-
-def test_an_edit_refused_for_its_number_takes_no_other_with_it() -> None:
-    assert apply_fix("the yeild was 10", "the yeild was 10", "the yield was 20") == ("the yield was 10", "digits")
 
 
 def test_fixes_of_different_kinds_of_term_pass_together_and_are_each_flagged() -> None:

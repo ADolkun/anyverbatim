@@ -9,9 +9,9 @@ Latin-script names a fix changed, for the caller to flag.
 What surrounds a segment is evidence of spelling: the words of the uploader and the user (`Evidence`) and the whole
 transcript. An uppercase acronym or ticker may change case, or take one inserted or deleted letter or one adjacent
 transposition (GAP→GAAP, SMCI→MSCI). It may also become one that the title, tags, pinned note or glossary holds
-(PMW→PANW): same first letter, and one letter substituted, added, or both. A term of letters no source holds may become a
-name from the description too (SWICS→swyx). A name the sources hold, or one the recording repeats, is not swapped for a
-different one.
+(PMW→PANW): same first letter, and one letter substituted, added, or both. It may become a name from those or the
+description too (SWICS→swyx). Neither happens to a well-known term, one a source holds or one the recording repeats, and
+a name the sources hold, or one the recording repeats, is not swapped for a different one.
 """
 
 import re
@@ -136,9 +136,21 @@ _NEGATION = re.compile(
 _FEI = frozenset("非飞飛费費肥菲啡妃废廢肺沸匪吠扉绯緋斐诽誹翡霏蜚")
 _CLAUSE_END = re.compile(r"[，。！？；、,;!?]|\.(?=\s|$)")
 _PLURAL_OF_SYMBOL = re.compile(r"(?<=[A-Z])['’]?s\b")
-# Above this length a respelled term may differ in up to half its letters (PMW→PANW), below it in one (FTE→FDE).
+# Large companies and everyday finance and software terms. The recognizer spells these right, so none is respelled
+# into a neighbour a title names (TSM→TSLA, CEO→CFO): distance cannot tell that from a mishearing (PMW→PANW).
+_WELL_KNOWN = re.compile(
+    "aapl|abbv|adbe|amat|amd|amzn|anet|app|arm|asml|avgo|baba|bac|brk|cat|cost|crm|crwd|csco|cvx|ddog|dell|dia|dis|"
+    "goog|googl|hd|hood|ibm|intc|iwm|jnj|jpm|klac|lly|lrcx|meta|mrvl|msft|mstr|mu|net|nflx|now|nvda|nvo|orcl|panw|"
+    "pdd|pfe|pg|pltr|pypl|qcom|qqq|rivn|sbux|shop|smci|snow|sofi|soxl|spot|spx|spy|tqqq|tsla|tsm|tsmc|txn|uber|unh|"
+    "vix|voo|vti|wfc|wmt|xom|"
+    "agi|api|aum|ceo|cfo|cio|cli|cloud|cmo|coo|cpi|cpu|cto|dcf|ebit|ebitda|eps|etf|fcf|fed|fomc|gaap|gdp|gpu|ide|ipo|"
+    "ism|llm|ndr|nfp|npm|pce|peg|pmi|ppi|roa|roe|roi|sdk|sec|sql|tam|tpu|url|yoy|qoq"
+)
+# A shorter word is too close to too many others to be a respelling or a replaced name (AMD, and).
 _SHORT_TERM = 3
 _WORD = re.compile(rf"[{_LATIN_ALNUM}]+(?:['’&.\-][{_LATIN_ALNUM}]+)*|[^\s{_LATIN_ALNUM}]")
+# Below this share of matching words a proposal is not a fix of the segment.
+_SAME_SEGMENT = 0.5
 # A name recognized this often, give or take a letter, is not replaced by a different one.
 _REPEATED_NAME = 5
 # A name is rewritten into an unrelated one past this share of differing letters.
@@ -276,9 +288,8 @@ def apply_fix(
     """Return what of ``proposed`` may replace ``current``, and the guard that refused the rest.
 
     ``original`` is what was recognized and every result is checked against it. When the whole proposal breaks a guard,
-    each of its separate edits that passes alone is still applied. An edit that would change a negation, direction,
-    ticker or name takes its whole clause with it: half of "不是在加息→就是在降息" would say what neither text does. A
-    rewrite of the segment is refused outright.
+    each of its separate edits that passes alone is still applied, unless a refused edit shares its clause: half of
+    "不是在加息→就是在降息" would say what neither text does. A rewrite of the segment is refused outright.
     """
 
     def check(text: str) -> GuardName | None:
@@ -287,33 +298,28 @@ def apply_fix(
     refused = check(proposed)
     if refused is None:
         return proposed, None
-    if _rewrite_guard(original, proposed, MIN_KEEP_RATIO) is not None:
+    # Another segment's text under this index can be any length, in any language, and shares few words with this one.
+    words = [_WORD.findall(text.casefold()) for text in (original, proposed)]
+    if (
+        _rewrite_guard(original, proposed, MIN_KEEP_RATIO) is not None
+        or SequenceMatcher(None, *words, autojunk=False).ratio() < _SAME_SEGMENT
+    ):
         return current, refused
     ends = [match.end() for match in _CLAUSE_END.finditer(current)]
 
     def clauses(edit: tuple[int, int, int, int]) -> range:
         return range(bisect_right(ends, edit[0]), bisect_right(ends, max(edit[0], edit[1] - 1)) + 1)
 
-    def changes_meaning(text: str) -> bool:
-        return (
-            _negation_changed(original, text)
-            or _direction_flipped(original, text)
-            or _symbols_changed(original, text, known)
-            or _name_replaced(original, text, known)
-        )
-
     edits = _word_edits(current, proposed)
-    alone = {edit: _splice(current, proposed, [edit]) for edit in edits}
-    failed = {edit: check(text) for edit, text in alone.items()}
-    blocked = {clause for edit, text in alone.items() if changes_meaning(text) for clause in clauses(edit)}
+    failed = {edit: check(_splice(current, proposed, [edit])) for edit in edits}
+    blocked = {clause for edit, guard in failed.items() if guard is not None for clause in clauses(edit)}
     # A refused ticker or name is tied to the other names its proposal rewrites, whatever clause they are in: only a
     # close spelling of what was heard still applies (fax set→FactSet, not Palantir→Palo Alto).
     swapped = any(guard in {"symbols", "names"} for guard in failed.values())
     passing = [
         (i1, i2, j1, j2)
         for i1, i2, j1, j2 in edits
-        if failed[i1, i2, j1, j2] is None
-        and blocked.isdisjoint(clauses((i1, i2, j1, j2)))
+        if blocked.isdisjoint(clauses((i1, i2, j1, j2)))
         and not (swapped and _another_name(current[i1:i2], proposed[j1:j2]))
     ]
     kept = _splice(current, proposed, passing)
@@ -570,14 +576,17 @@ def _negation_units(text: str) -> list[str]:
 
 
 def _negation_changed(original: str, fixed: str) -> bool:
-    """Whether a changed word gains, loses or moves a negation.
+    """Whether a changed word gains, loses or moves a negation, or changes what one is attached to.
 
-    The words are aligned, not counted from the start, so a fix that splits or merges a word elsewhere passes.
+    The words are aligned, not counted from the start, so a fix that splits or merges a word elsewhere passes. A word
+    added or dropped right before a negation does not: "会不会涨→不会涨" and "whether or not to→not to" keep it.
     """
     before, after = _negation_units(original), _negation_units(fixed)
     for op in Levenshtein.opcodes(before, after):
         if op.tag == "equal":
             continue
+        if op.tag != "replace" and _NEGATION.search("".join(before[op.src_end : op.src_end + 1])):
+            return True
         # A replaced stretch is as long on each side, so its words pair up; a lone insertion or deletion has no partner.
         stretch = before[op.src_start : op.src_end], after[op.dest_start : op.dest_end]
         for old, new in zip_longest(*stretch, fillvalue=""):
@@ -644,15 +653,13 @@ def _is_respelling(before: str, after: str, known: Evidence) -> bool:
         return True
     # Only a term can be respelled, two letters are too few to tell a mishearing from another security (MS, GS), and a
     # term the source holds was heard right. Recognizers confuse the sounds inside a term far more than its first.
-    if not _BARE_SYMBOL.search(before) or len(old) < _SHORT_TERM or old in known.terms or old[:1] != new[:1]:
+    if not _BARE_SYMBOL.search(before) or len(old) < _SHORT_TERM or old[:1] != new[:1]:
+        return False
+    if old in known.terms or _WELL_KNOWN.fullmatch(old) or _times_heard(old, known.heard) >= _REPEATED_NAME:
         return False
     distance = Levenshtein.distance(old, new)
     if _BARE_SYMBOL.search(after):
-        return (
-            new in known.headline
-            and distance <= 1 + (len(new) == len(old) + 1)
-            and _times_heard(old, known.heard) < _REPEATED_NAME
-        )
+        return new in known.headline and distance <= 1 + (len(new) == len(old) + 1)
     # A name written as a word. Three letters are too close to too many words (AMD, and).
     return new in known.terms and len(old) > _SHORT_TERM and distance <= (max(len(old), len(new)) + 1) // 2
 
