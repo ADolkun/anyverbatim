@@ -134,14 +134,14 @@ _NEGATION = re.compile(
 # 非 denies only in set phrases, so where a character that sounds like it was heard, or it for one (非正→费城, 飞龙→非农),
 # the swap denies nothing. No other negation is safe to trade for its homophone: 没有 and 每有 say opposite things.
 _FEI = frozenset("非飞飛费費肥菲啡妃废廢肺沸匪吠扉绯緋斐诽誹翡霏蜚")
-_CLAUSE_END = re.compile(r"[，。！？；、,;!?]|\.(?=\s|$)")
+_CLAUSE_END = re.compile(r"[，。！？；、;!?]|,(?!\d)|\.(?=\s|$)")
 _PLURAL_OF_SYMBOL = re.compile(r"(?<=[A-Z])['’]?s\b")
 # Large companies and everyday finance and software terms. The recognizer spells these right, so none is respelled
 # into a neighbour a title names (TSM→TSLA, CEO→CFO): distance cannot tell that from a mishearing (PMW→PANW).
 _WELL_KNOWN = re.compile(
-    "aapl|abbv|adbe|amat|amd|amzn|anet|app|arm|asml|avgo|baba|bac|brk|cat|cost|crm|crwd|csco|cvx|ddog|dell|dia|dis|"
+    "aapl|abbv|adbe|amat|amd|amzn|anet|apld|app|arm|asml|avgo|baba|bac|brk|cat|cost|crm|crwd|csco|cvx|coin|crwv|ddog|dell|dia|dis|"
     "goog|googl|hd|hood|ibm|intc|iwm|jnj|jpm|klac|lly|lrcx|meta|mrvl|msft|mstr|mu|net|nflx|now|nvda|nvo|orcl|panw|"
-    "pdd|pfe|pg|pltr|pypl|qcom|qqq|rivn|sbux|shop|smci|snow|sofi|soxl|spot|spx|spy|tqqq|tsla|tsm|tsmc|txn|uber|unh|"
+    "pdd|pfe|pg|pltr|pypl|qcom|qqq|rivn|sbux|schd|shop|smci|snow|sofi|soxl|spot|spx|spy|tqqq|tsla|tsm|tsmc|txn|uber|unh|"
     "vix|voo|vti|wfc|wmt|xom|"
     "agi|api|aum|ceo|cfo|cio|cli|cloud|cmo|coo|cpi|cpu|cto|dcf|ebit|ebitda|eps|etf|fcf|fed|fomc|gaap|gdp|gpu|ide|ipo|"
     "ism|llm|ndr|nfp|npm|pce|peg|pmi|ppi|roa|roe|roi|sdk|sec|sql|tam|tpu|url|yoy|qoq"

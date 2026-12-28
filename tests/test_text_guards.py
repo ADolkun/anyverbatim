@@ -627,6 +627,7 @@ def test_a_ticker_heard_over_and_over_is_not_swapped_for_the_title_s() -> None:
         ("这家公司的动态适应率比较高", "随便讲讲其他的话题内容好", "这家公司的动态适应率比较高", "cjk_similarity"),
         ("the yeild", "the yield", "the yield", None),
         ("the yeild was 10", "the yield was 20", "the yeild was 10", "digits"),
+        ("the yeild on 10,500 units", "the yield on 10,600 units", "the yeild on 10,500 units", "digits"),
         ("the yeild, and it was 10", "the yield, and it was 20", "the yield, and it was 10", "digits"),
         ("we saw it in 2019, you know", "a few charts show why 2020 was odd", "we saw it in 2019, you know", "digits"),
         (
