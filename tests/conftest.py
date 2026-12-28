@@ -11,6 +11,7 @@ from no_network import (  # noqa: F401 -- pytest finds hooks and fixtures by imp
 )
 
 from anyverbatim import legacy
+from anyverbatim.asr import capacity
 from anyverbatim.llm import chatgpt_http
 
 # A pull request must not turn red for a case it did not cause, so the examples are the same on every run.
@@ -46,6 +47,16 @@ def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     for name in list(os.environ):
         if name.startswith(("XDG_", legacy.ENV_PREFIX, legacy.LEGACY_ENV_PREFIX)):
             monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def every_engine_runs_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep what a test picks independent of this machine's memory, disk and model cache, and download nothing."""
+
+    def runs(_definition: object, _memory_cap_bytes: int | None) -> None:
+        return None
+
+    monkeypatch.setattr(capacity, "why_not", runs)
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, exitstatus: int, config: pytest.Config) -> None:
