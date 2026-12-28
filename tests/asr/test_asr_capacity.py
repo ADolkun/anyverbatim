@@ -15,10 +15,14 @@ WHY_NOT = capacity.why_not
 ENOUGH = capacity.MEMORY_BYTES
 
 
+class TransferError(Exception):
+    pass
+
+
 @dataclass
 class Hub:
     cached: bool = False
-    error: OSError | None = None
+    error: Exception | None = None
     downloads: list[str] = field(default_factory=list[str])
 
     def try_to_load_from_cache(self, repo_id: str, filename: str, *, revision: str) -> str | None:
@@ -43,7 +47,8 @@ def free_space(monkeypatch: pytest.MonkeyPatch, free: int) -> None:
 def hub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Hub:
     fake = Hub()
     constants = SimpleNamespace(HF_HUB_CACHE=str(tmp_path / "not" / "yet" / "there"))
-    modules = {"huggingface_hub": fake, "huggingface_hub.constants": constants}
+    transport = SimpleNamespace(HTTPError=TransferError)
+    modules = {"huggingface_hub": fake, "huggingface_hub.constants": constants, "httpx2": transport}
     monkeypatch.setattr(importlib, "import_module", modules.__getitem__)
     free_space(monkeypatch, capacity.DISK_BYTES)
     return fake
@@ -74,17 +79,18 @@ def test_a_full_disk_is_named_and_nothing_is_downloaded(hub: Hub, monkeypatch: p
     reason = why_not()
 
     assert reason is not None
-    assert "6 GiB free" in reason
+    assert "4 GiB free" in reason
     assert not hub.downloads
 
 
-def test_a_failed_download_is_a_reason_not_a_crash(hub: Hub) -> None:
-    hub.error = ConnectionError("offline")
+@pytest.mark.parametrize("error", [ConnectionError, RuntimeError, TransferError])
+def test_a_failed_download_is_a_reason_not_a_crash(hub: Hub, error: type[Exception]) -> None:
+    hub.error = error("broke off")
 
     reason = why_not()
 
     assert reason is not None
-    assert "could not be downloaded (ConnectionError)" in reason
+    assert f"could not be downloaded ({error.__name__})" in reason
 
 
 def test_too_small_a_memory_cap_is_named_before_anything_is_looked_up(hub: Hub) -> None:

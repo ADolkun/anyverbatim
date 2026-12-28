@@ -415,7 +415,7 @@ def _engine_id(asr: config.AsrOptions, *, known: bool) -> str:
         return "w-prod"
     # c-lid was measured on Mandarin and English only, and its Whisper chunks get no speaker lag, so a set with any other
     # language keeps whole Whisper runs.
-    codes = {code.split("-")[0].split("_")[0].strip().lower() for code in asr.languages}
+    codes = {_primary(code) for code in asr.languages}
     return _MIXED_ENGINE if codes <= _COHERE_LANGUAGES else _WHISPER_RUNS
 
 
@@ -677,6 +677,10 @@ class _Settings:
         )
         return registry.get(_WHISPER_RUNS), notice
 
+    def preferred(self, language: str | None) -> tuple[EngineDef, tuple[str, ...]]:
+        """Return the engine and allowed set asked for, whether or not the engine can run here."""
+        return (self.known, ()) if language is not None else (self.unknown, self.languages)
+
     def engine(self, language: str | None) -> tuple[EngineDef, tuple[str, ...]]:
         """Return the engine and allowed set for a source whose known language is `language`, None when unknown."""
         if language is not None:
@@ -692,8 +696,12 @@ class _Settings:
         One made with the preferred engine stays current where that engine can no longer run, and is found so
         without asking whether it can.
         """
-        if language is None and key == self.run_key(language, (self.unknown, self.languages)):
-            return True
+        if language is None:
+            if key == self.run_key(language, self.preferred(language)):
+                return True
+            # Only a document the fallback made depends on whether the preferred engine can run now.
+            if key != self.run_key(language, (registry.get(_WHISPER_RUNS), self.languages)):
+                return False
         return key == self.run_key(language)
 
     def run_key(self, language: str | None, engine: tuple[EngineDef, tuple[str, ...]] | None = None) -> str:
@@ -795,6 +803,10 @@ def _settings(
     )
 
 
+def _primary(code: str) -> str:
+    return re.split(r"[-_]", code.strip(), maxsplit=1)[0].lower()
+
+
 def _forced_language(code: str | None, definition: EngineDef) -> str | None:
     """Return the forced language as the primary code the engines take, or raise for one the engine cannot take.
 
@@ -802,7 +814,7 @@ def _forced_language(code: str | None, definition: EngineDef) -> str | None:
     """
     if code is None:
         return None
-    primary = re.split(r"[-_]", code.strip(), maxsplit=1)[0].lower()
+    primary = _primary(code)
     whisper = definition.factory.startswith(_WHISPER_FACTORY)
     if not re.fullmatch(r"[a-z]{2,3}", primary) or (whisper and primary not in registry.WHISPER_LANGUAGES):
         raise ConfigError(f"asr.language = {code!r} is not a language code {definition.spec.id} knows (zh, en, ...)")
@@ -1213,8 +1225,26 @@ class _Decoding:
         asr_runner.follow_moved_audio(placed)
         return placed
 
+    @cached_property
+    def engine(self) -> tuple[EngineDef, tuple[str, ...]]:
+        """The engine and allowed set this source is decoded with.
+
+        A stored decode by the preferred engine is used where that engine can no longer run, so that a changed text
+        option never trades it for a weaker one, and nothing is downloaded when nothing needs decoding.
+        """
+        definition, languages = preferred = self.settings.preferred(self.language)
+        if self.settings.automatic and definition.spec.id == _MIXED_ENGINE:
+            request = self._request(definition, languages)
+            key = self.asr_key(request, self.diarize_request())
+            stored = self.store.load("asr", stage_versions()["asr"], key, Transcribed)
+            if stored is not None or asr_runner.finished(request) is not None:
+                return preferred
+        return self.settings.engine(self.language)
+
     def asr_request(self) -> WorkerRequest:
-        definition, languages = self.settings.engine(self.language)
+        return self._request(*self.engine)
+
+    def _request(self, definition: EngineDef, languages: tuple[str, ...]) -> WorkerRequest:
         request = WorkerRequest(
             engine=definition,
             out_dir=str(self.store.work_dir("asr")),
@@ -1269,7 +1299,8 @@ class _Decoding:
         """
         if self.settings.kind == "recording":
             return True
-        return self.language is None and self.settings.engine(None)[0].language_policy() == "detect"
+        # The fallback for the preferred engine detects per stretch too, so asking which one runs is not needed.
+        return self.language is None and self.settings.preferred(None)[0].language_policy() == "detect"
 
     def transcribed(self, hypotheses: Path, diarize: DiarizeRequest | None) -> Transcribed:
         rows = _read_rows(hypotheses, self.source_id)
@@ -1280,7 +1311,7 @@ class _Decoding:
             diarized = stages.Diarized(definition, stored)
         return stages.from_asr_rows(
             rows,
-            self.settings.engine(self.language)[0],
+            self.engine[0],
             self.language,
             diarized,
             stretch_languages=self.stretch_languages,
@@ -1495,7 +1526,7 @@ class _Transcription:
     def store(self) -> StageStore:
         return StageStore(self.prepared.dir)
 
-    @property
+    @cached_property
     def decoding(self) -> _Decoding:
         return _Decoding(self.settings, self.prepared.id, self.prepared.dir, self.prepared.language)
 
@@ -1510,7 +1541,9 @@ class _Transcription:
                 prepared.ensure_wav()
             source = self._asr()
         second = self._second_opinion(source) if source.run.kind == "asr" else None
-        if source.run.kind == "asr" and (notice := settings.engine_notice(prepared.language)):
+        preferred = settings.preferred(prepared.language)
+        ran = self.decoding.engine if source.run.kind == "asr" else preferred
+        if ran != preferred and (notice := settings.engine_notice(prepared.language)):
             self.notices.append(notice)
         (prepared.dir / WAV_NAME).unlink(missing_ok=True)
 
@@ -1539,7 +1572,7 @@ class _Transcription:
             llm_usage=(*punctuated.usage, *corrected.usage, *verified.usage),
             speaker_names=names.names,
         )
-        run_key = settings.run_key(prepared.language)
+        run_key = settings.run_key(prepared.language, ran)
         removed = _write_context(prepared.dir, document, stage_versions()["context"], run_key, source.assignment)
         if removed and not settings.text.edited:
             # Under --edited the edit step makes the file again at once, so nothing is lost to report.

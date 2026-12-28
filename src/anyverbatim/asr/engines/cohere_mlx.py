@@ -37,6 +37,8 @@ _MAX_TOKENS = 1024
 _MIN_HAN = 4
 _KEPT_ENGLISH = 0.3
 _HAN = re.compile("[\u3400-\u9fff]")
+# "um" and "uh" come out as these from the Chinese token on English speech, so they say nothing about Mandarin.
+_HESITATIONS = frozenset("嗯啊呃哦诶唉哎哇呀噢欸")
 _ENGLISH_WORD = re.compile("[A-Za-z']+")
 # A Han character, or a run of anything else, within one timed word.
 _TIMED_UNIT = re.compile("[\u3400-\u9fff]|[^\u3400-\u9fff]+")
@@ -115,13 +117,13 @@ class CohereEngine(Engine):
 
 
 def _holds_more_mandarin(mandarin: RawChunk, english: RawChunk | None) -> bool:
-    han = len(_HAN.findall(mandarin.text))
+    han = _mandarin(mandarin.text)
     if han < _MIN_HAN or is_looping(mandarin.text):
         return False
     if english is None or is_looping(english.text):
         return True
     kept = len(_ENGLISH_WORD.findall(mandarin.text))
-    return han >= len(_HAN.findall(english.text)) and kept >= _KEPT_ENGLISH * len(_ENGLISH_WORD.findall(english.text))
+    return han >= _mandarin(english.text) and kept >= _KEPT_ENGLISH * len(_ENGLISH_WORD.findall(english.text))
 
 
 def _timed(output: _Output, seconds: float) -> list[tuple[str, float, float]]:
@@ -193,6 +195,10 @@ def _opening(text: str, at: int) -> int:
     while at and (text[at - 1].isspace() or unicodedata.category(text[at - 1]) in {"Ps", "Pi", "Sc"}):
         at -= 1
     return at
+
+
+def _mandarin(text: str) -> int:
+    return sum(character not in _HESITATIONS for character in _HAN.findall(text))
 
 
 def create(spec: EngineSpec, variant: Mapping[str, JsonValue]) -> CohereEngine:

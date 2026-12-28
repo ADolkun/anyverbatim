@@ -156,6 +156,7 @@ MIXED = "so we 蓝色气球飞走了 later."
         pytest.param(said(ENGLISH, unaligned=[{}]), said(MIXED), MIXED, id="english untimed"),
         pytest.param(said(ENGLISH), said("蓝色的气球慢慢飞走了。"), ENGLISH, id="english translated"),
         pytest.param(said(ENGLISH), said("so we will 好的 later."), ENGLISH, id="a stray word"),
+        pytest.param(said(ENGLISH), said("嗯, so we 呃 will 嗯 talk 啊 later."), ENGLISH, id="hesitations"),
         pytest.param(said(ENGLISH), said(MIXED, unaligned=[{}]), ENGLISH, id="mandarin untimed"),
         pytest.param(said(MIXED.replace("so we ", "")), said(MIXED), MIXED, id="both hold it"),
         pytest.param(said(ENGLISH), said(f"so we {LOOP} later."), ENGLISH, id="mandarin loops"),

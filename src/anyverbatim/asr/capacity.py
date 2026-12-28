@@ -1,4 +1,4 @@
-"""Whether this Mac can run the Cohere engine, which needs 4.8 GB of disk and more memory than Whisper alone."""
+"""Whether this Mac can run the Cohere engine, which needs 2.6 GB of disk and more memory than Whisper alone."""
 
 import importlib
 import logging
@@ -15,7 +15,7 @@ _GIB = 1024**3
 # The worker holds Cohere and Whisper together.
 MEMORY_BYTES = 10 * _GIB
 # The model plus room to write it.
-DISK_BYTES = 6 * _GIB
+DISK_BYTES = 4 * _GIB
 _WEIGHTS = "model.safetensors"
 
 
@@ -27,6 +27,10 @@ class _Hub(Protocol):
 
 class _Constants(Protocol):
     HF_HUB_CACHE: str
+
+
+class _Transport(Protocol):
+    HTTPError: type[Exception]
 
 
 def why_not(definition: EngineDef, memory_cap_bytes: int | None) -> str | None:
@@ -49,9 +53,11 @@ def why_not(definition: EngineDef, memory_cap_bytes: int | None) -> str | None:
     free = shutil.disk_usage(volume).free
     if free < DISK_BYTES:
         return f"its model needs {DISK_BYTES // _GIB} GiB free in {cache} and there are {free / _GIB:.1f}"
-    log.warning("downloading %s once (4.8 GB)", spec.repo)
+    log.warning("downloading %s once (2.6 GB)", spec.repo)
+    transport = cast("_Transport", importlib.import_module("httpx2"))
     try:
         hub.snapshot_download(spec.repo, revision=spec.revision)
-    except OSError as exc:
+    # A broken transfer raises httpx2's errors over HTTP and RuntimeError from the Xet client.
+    except (OSError, RuntimeError, transport.HTTPError) as exc:
         return f"its model {spec.repo} could not be downloaded ({type(exc).__name__})"
     return None

@@ -653,6 +653,28 @@ def test_a_document_made_with_cohere_is_not_redone_where_it_can_no_longer_run(
     assert [r.engine.spec.id for r in worker.calls] == ["c-lid"]
 
 
+def test_a_text_change_reuses_coheres_decode_where_it_can_no_longer_run(
+    session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def asked(_definition: EngineDef, _cap: int | None) -> str:
+        raise AssertionError("nothing needs decoding, so nothing should look for the model")
+
+    path = media.add(tmp_path / "meeting.m4a")
+    run_files(session_kit, [path])
+    monkeypatch.setattr(capacity, "why_not", asked)
+
+    changed = config.load_options(overrides={"text": {"fillers": "keep"}})
+    report, (result,), events = run_files(session_kit, [path], changed)
+
+    assert report.exit_code == 0
+    assert "skip" not in [e.stage for e in events]
+    assert [r.engine.spec.id for r in worker.calls] == ["c-lid"]
+    assert not [n for n in result.notices if "c-lid" in n]
+    assert load_document(session_kit.out / rec_id() / "context.json").transcript.runs[0].engine == "c-lid"
+    _, _, events = run_files(session_kit, [path], changed)
+    assert [e.stage for e in events] == ["skip"]
+
+
 def test_an_engine_asked_for_by_name_is_not_swapped(session_kit: SessionKit, monkeypatch: pytest.MonkeyPatch) -> None:
     cannot_run(monkeypatch, "no room")
 
