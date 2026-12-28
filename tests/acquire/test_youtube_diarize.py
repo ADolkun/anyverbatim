@@ -354,5 +354,5 @@ def test_a_video_without_a_declared_language_is_decoded_again_under_the_default_
     report, _, events = run(session_kit, yt)
     assert report.exit_code == 0
     assert "asr" in [event.stage for event in events]
-    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "w-runs-lid"]
+    assert [call.engine.spec.id for call in worker.calls] == ["w-prod", "c-lid"]
     assert len(diarizer.calls) == 1, "diarization is keyed by the diarizer and the source alone"

@@ -29,6 +29,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Final, Literal, get_args
 
@@ -54,7 +55,7 @@ from anyverbatim.acquire.session import (
     saved_captions,
 )
 from anyverbatim.acquire.video import ready_video
-from anyverbatim.asr import registry
+from anyverbatim.asr import capacity, registry
 from anyverbatim.asr import runner as asr_runner
 from anyverbatim.asr.models import METRICS_FILE, ChunkHypothesis, FileJob, WorkerRequest
 from anyverbatim.asr.protocol import EngineDef
@@ -185,6 +186,10 @@ _DIARIZER = "d-nemotron-8bit"
 # The diarization request's file id; its folder already belongs to one source, whose id may not be a valid file id.
 _DIARIZE_FILE = "audio"
 _WHISPER_FACTORY = "anyverbatim.asr.engines.whisper_mlx."
+# The default for a source whose language is unknown, and the one for a Mac that cannot run it.
+_MIXED_ENGINE = "c-lid"
+_WHISPER_RUNS = "w-runs-lid"
+_COHERE_LANGUAGES = frozenset(("zh", "en"))
 
 
 ProgressStage = Literal[
@@ -406,7 +411,11 @@ def _engine_id(asr: config.AsrOptions, *, known: bool) -> str:
     # A known language is decoded whole in it, the path the engine evaluation chose. Per-chunk detection among all
     # languages labelled 12% of an English meeting Welsh (E2), so with no allowed set an unknown language falls back to
     # w-prod's single whole-file detection.
-    return "w-runs-lid" if not known and asr.languages else "w-prod"
+    if known or not asr.languages:
+        return "w-prod"
+    # Cohere decodes only Mandarin and English here, so for other allowed sets whole Whisper runs stay the better path.
+    codes = {code.split("-")[0].split("_")[0].strip().lower() for code in asr.languages}
+    return _MIXED_ENGINE if codes & _COHERE_LANGUAGES else _WHISPER_RUNS
 
 
 def check_dependencies(options: config.Options | None = None, *, source: SourceKind = "youtube") -> None:
@@ -643,23 +652,55 @@ class _Settings:
     languages: tuple[str, ...] = ()
     # The diarizer every ASR transcript of the batch is attributed with, else None.
     diarizer: DiarizerDef | None = None
+    # False once `[asr] engine` names one: an engine asked for by name is never swapped for another.
+    automatic: bool = True
 
     @property
     def llm_id(self) -> str | None:
         return self.llm.id if self.llm is not None else None
 
+    @cached_property
+    def _undeclared(self) -> tuple[EngineDef, str | None]:
+        """The engine for a source of unknown language, with what to say when it is not the one asked for.
+
+        Asked only once a source needs it, so a batch of videos that declare their language downloads nothing.
+        """
+        if not self.automatic or self.unknown.spec.id != _MIXED_ENGINE:
+            return self.unknown, None
+        reason = capacity.why_not(self.unknown, self.memory_cap_bytes)
+        if reason is None:
+            return self.unknown, None
+        notice = (
+            f"transcribed with {_WHISPER_RUNS}, not {_MIXED_ENGINE}: {reason}. Where Mandarin and English are mixed, "
+            "some speech may be written as a translation"
+        )
+        return registry.get(_WHISPER_RUNS), notice
+
     def engine(self, language: str | None) -> tuple[EngineDef, tuple[str, ...]]:
         """Return the engine and allowed set for a source whose known language is `language`, None when unknown."""
         if language is not None:
             return self.known, ()
-        return self.unknown, self.languages
+        return self._undeclared[0], self.languages
 
-    def run_key(self, language: str | None) -> str:
+    def engine_notice(self, language: str | None) -> str | None:
+        return None if language is not None else self._undeclared[1]
+
+    def is_current(self, key: str, language: str | None) -> bool:
+        """Whether a finished document stored under `key` needs no rerun.
+
+        One made with the preferred engine stays current where that engine can no longer run, and is found so
+        without asking whether it can.
+        """
+        if language is None and key == self.run_key(language, (self.unknown, self.languages)):
+            return True
+        return key == self.run_key(language)
+
+    def run_key(self, language: str | None, engine: tuple[EngineDef, tuple[str, ...]] | None = None) -> str:
         """Everything a finished document depends on besides the source itself; a change means a rerun.
 
         `language` is the source's known language, which picks its engine and whether the allowed set applies.
         """
-        definition, languages = self.engine(language)
+        definition, languages = engine or self.engine(language)
         versions = stage_versions()
         inputs: dict[str, JsonValue] = {
             "versions": dict[str, JsonValue](versions),
@@ -749,6 +790,7 @@ def _settings(
         language=_forced_language(options.asr.language, known),
         languages=languages,
         diarizer=_diarizer(options.diarize),
+        automatic=not options.asr.engine,
     )
 
 
@@ -861,7 +903,7 @@ def _reusable(vdir: Path, settings: _Settings) -> ContextDocument | None:
     except ContractError:
         # A document this reader can no longer load (a contract change) is rebuilt from the stored stages.
         return None
-    return document if record.key == settings.run_key(_built_language(settings, document)) else None
+    return document if settings.is_current(record.key, _built_language(settings, document)) else None
 
 
 def _built_language(settings: _Settings, document: ContextDocument) -> str | None:
@@ -1467,6 +1509,8 @@ class _Transcription:
                 prepared.ensure_wav()
             source = self._asr()
         second = self._second_opinion(source) if source.run.kind == "asr" else None
+        if source.run.kind == "asr" and (notice := settings.engine_notice(prepared.language)):
+            self.notices.append(notice)
         (prepared.dir / WAV_NAME).unlink(missing_ok=True)
 
         language = source.language
