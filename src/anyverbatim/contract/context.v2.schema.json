@@ -565,6 +565,14 @@
       "title": "RecordingSource",
       "type": "object"
     },
+    "SchemaVersion": {
+      "enum": [
+        "2.0",
+        "2.1",
+        "2.2"
+      ],
+      "type": "string"
+    },
     "Segment": {
       "additionalProperties": false,
       "properties": {
@@ -650,6 +658,11 @@
           ],
           "default": null,
           "title": "Speaker"
+        },
+        "maybe_other_language": {
+          "default": false,
+          "title": "Maybe Other Language",
+          "type": "boolean"
         }
       },
       "required": [
@@ -925,6 +938,11 @@
           "minimum": 0,
           "title": "End",
           "type": "number"
+        },
+        "maybe_other_language": {
+          "default": false,
+          "title": "Maybe Other Language",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1075,12 +1093,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "enum": [
-        "2.0",
-        "2.1"
-      ],
-      "title": "Schema Version",
-      "type": "string"
+      "$ref": "#/$defs/SchemaVersion"
     },
     "generator": {
       "$ref": "#/$defs/Generator"

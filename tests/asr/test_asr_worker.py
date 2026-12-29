@@ -504,3 +504,45 @@ def test_each_row_keeps_only_the_speech_inside_it(tmp_path: Path, wav: Path, mon
     assert [[(s["start"], s["end"]) for s in row["speech"]] for row in rows] == [
         [(row["start"], row["end"])] for row in rows
     ]
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize(
+    ("languages", "found"),
+    [pytest.param(["zh", "en"], [False, True], id="two configured"), pytest.param([], [], id="any language")],
+)
+def test_how_each_window_and_gap_sounds_is_kept(
+    tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch, languages: list[str], found: list[bool]
+) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 9.0)]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    heard: dict[str, JsonValue] = {"uz": 0.9, "en": 0.06, "zh": 0.02}
+    engine = definition(mark_untranscribed=True, label_other_language=True, language="detect", heard=heard)
+    job = FileJob(id="f1", wav=str(wav), languages=tuple(languages))
+
+    worker.run_request(request(tmp_path, job, engine=engine))
+    first = rows(tmp_path)
+    worker.run_request(request(tmp_path, job, engine=engine))
+
+    assert rows(tmp_path) == first
+    scores = [score for row in first for score in row.scores]
+    assert [score.gap for score in scores] == found
+    assert all(score.other_first and score.p == pytest.approx(0.08) for score in scores)
+
+
+@pytest.mark.macos
+def test_a_chunk_the_detector_was_sure_of_is_not_looked_into(
+    tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 9.0)]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    heard: dict[str, JsonValue] = {"en": 0.95, "uz": 0.01, "zh": 0.0}
+    engine = definition(mark_untranscribed=True, label_other_language=True, language="detect", heard=heard)
+
+    worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav), languages=("zh", "en")), engine=engine))
+
+    assert [score.p for row in rows(tmp_path) for score in row.scores if not score.gap] == [None]

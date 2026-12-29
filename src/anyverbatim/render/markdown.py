@@ -200,7 +200,8 @@ class _Renderer:
         return blocks + trailing
 
     def _mark(self, gap: Untranscribed) -> str:
-        return f"*(speech not transcribed, {self._clock(gap.start)}–{self._clock(gap.end)})*"
+        why = ", probably another language" if gap.maybe_other_language else ""
+        return f"*(speech not transcribed{why}, {self._clock(gap.start)}–{self._clock(gap.end)})*"
 
     def _place_marks(
         self, grouped: list[list[int]]
@@ -254,6 +255,7 @@ class _Renderer:
             return False
         return (
             last.chapter == first.chapter
+            and last.maybe_other_language == first.maybe_other_language
             and first.start - last.end < seg.PARAGRAPH_PAUSE_S
             and sum(len(self._groups[index]) for index in block) + len(following) <= seg.PARAGRAPH_MAX_SENTENCES
             and following[-1].end - first_segment.start < seg.PARAGRAPH_MAX_S
@@ -267,6 +269,10 @@ class _Renderer:
         if self._labelled and paragraph.speaker is not None:
             head.append(f"**{escape(self._names[paragraph.speaker])}:**")
         text = self._text(block)
+        if text and first.maybe_other_language:
+            end = self._groups[block[-1]][-1].end
+            span = f"{self._clock(first.start)}–{self._clock(end)}"
+            text = f"*(unsure, may be another language, {span}:* {text} *)*"
         if not self._timed:
             if not text:
                 return ""

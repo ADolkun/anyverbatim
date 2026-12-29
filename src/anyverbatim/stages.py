@@ -28,9 +28,8 @@ from anyverbatim.acquire.captions import CaptionTrack
 from anyverbatim.acquire.creator_note import CreatorNote
 from anyverbatim.acquire.metadata import Chapter as SourceChapter
 from anyverbatim.acquire.metadata import VideoMetadata
-from anyverbatim.asr import chunks
-from anyverbatim.asr.chunks import Region, unheard
-from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis
+from anyverbatim.asr import chunks, other_language
+from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis, LanguageScore, unheard_stretches
 from anyverbatim.asr.protocol import EngineDef
 from anyverbatim.contract import (
     Access,
@@ -54,7 +53,7 @@ from anyverbatim.contract import (
 )
 from anyverbatim.contract import CreatorNote as ContractCreatorNote
 from anyverbatim.contract import Generator as GeneratorInfo
-from anyverbatim.contract.models import BASE_SCHEMA_VERSION, SCHEMA_VERSION
+from anyverbatim.contract.models import version_for
 from anyverbatim.diarize import attribution
 from anyverbatim.diarize.protocol import Diarization, DiarizerDef
 from anyverbatim.errors import ContractError
@@ -99,6 +98,8 @@ class Stretch(_Model):
     speaker: str | None = Field(default=None, exclude_if=lambda value: value is None)
     # The language this stretch was decoded in where it differs from the document's; None means the document's.
     language: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # See `Segment.maybe_other_language`; left out of every dump while False, as above.
+    maybe_other_language: bool = Field(default=False, exclude_if=lambda value: not value)
 
     def language_or(self, document: str) -> str:
         return self.language or document
@@ -196,6 +197,9 @@ def from_asr_rows(
             run = diarization_run(diarized.definition)
         elif tokens:
             warnings.append("the diarizer heard no speaker anywhere, so the transcript has no speaker labels")
+    windows, gaps = other_language.doubtful(rows)
+    if windows:
+        tokens = _doubted(tokens, windows)
     sentences = seg.segment_tokens(tokens, language)
     overlap_flags = [_overlap_flags(sentence) for sentence in sentences]
     worded = {row.chunk for row in rows if any(word.text.strip() for word in row.words)}
@@ -214,6 +218,7 @@ def from_asr_rows(
             flags=_anomaly_flags(sentence, anomalies) + overlap_flags[number],
             speaker=sentence.speaker,
             language=sentence.language,
+            maybe_other_language=sentence.doubted,
         )
         for number, sentence in enumerate(sentences)
     )
@@ -242,19 +247,30 @@ def from_asr_rows(
         decoder_anomalies=counts[_ANOMALY_FLAG],
         chunk_flags=dict(counts),
         warnings=tuple(warnings),
-        untranscribed=_untranscribed(rows),
+        untranscribed=_untranscribed(rows, gaps),
         diarization=run,
         assignment=digest([[s.start, s.end, s.speaker] for s in stretches]) if run is not None else None,
     )
 
 
-def _untranscribed(rows: Sequence[ChunkHypothesis]) -> tuple[Untranscribed, ...]:
-    speech = sorted((Region(s.start, s.end) for row in rows for s in row.speech), key=lambda r: r.start)
-    if not speech:
-        return ()
-    words = [(word.start, word.end) for row in rows for word in row.words if word.text.strip()]
-    gaps = unheard(words, speech, seconds=max(r.end for r in speech))
-    return tuple(Untranscribed(start=gap.start, end=gap.end) for gap in gaps)
+def _untranscribed(rows: Sequence[ChunkHypothesis], other: Sequence[LanguageScore]) -> tuple[Untranscribed, ...]:
+    doubted = {(score.start, score.end) for score in other}
+    return tuple(
+        Untranscribed(start=gap.start, end=gap.end, maybe_other_language=(gap.start, gap.end) in doubted)
+        for gap in unheard_stretches(rows)
+    )
+
+
+def _doubted(tokens: Sequence[seg.Token], windows: Sequence[LanguageScore]) -> list[seg.Token]:
+    """Mark the tokens said in `windows`; bare punctuation goes with the word before it."""
+    marked: list[seg.Token] = []
+    inside = False
+    for token in tokens:
+        if any(character.isalnum() for character in token.text):
+            middle = (token.start + token.end) / 2
+            inside = any(window.start <= middle < window.end for window in windows)
+        marked.append(replace(token, doubted=inside))
+    return marked
 
 
 def _attributed(tokens: Sequence[seg.Token], diarization: Diarization, lag_s: float) -> list[seg.Token]:
@@ -634,6 +650,8 @@ def _build(
     notes = [*source.warnings, *warnings]
     if source.untranscribed:
         notes.append(f"{len(source.untranscribed)} stretch(es) of speech got no words; each is marked where it falls")
+    if any(sentence.doubted for sentence in sentences):
+        notes.append("some speech may be in another language than it is written in; its paragraphs are labelled unsure")
     text = " ".join(sentence.text for sentence in sentences)
     spoken = {sentence.language or language for sentence in sentences}
     script = _script(next((code for code in sorted(spoken) if seg.is_zh(code)), language), text)
@@ -659,7 +677,11 @@ def _build(
     chapter_of, chapter_list = _chapters(info.chapters, sentences, enabled=chapters)
     turns = [sentence.speaker for sentence in sentences] if source.diarization is not None else []
     paragraph_ranges = seg.split_paragraphs(
-        [s.start for s in sentences], [s.end for s in sentences], chapter_of, speakers=turns
+        [s.start for s in sentences],
+        [s.end for s in sentences],
+        chapter_of,
+        speakers=turns,
+        doubted=[s.doubted for s in sentences],
     )
     paragraph_of = [index for index, (first, last) in enumerate(paragraph_ranges) for _ in range(first, last + 1)]
     run = source.run
@@ -688,7 +710,7 @@ def _build(
         for index, (first, last) in enumerate(paragraph_ranges)
     )
     return ContextDocument(
-        schema_version=SCHEMA_VERSION if source.untranscribed else BASE_SCHEMA_VERSION,
+        schema_version=version_for(source.untranscribed, segments),
         generator=GeneratorInfo(name="anyverbatim", version=__version__),
         created_at=created_at,
         source=info.describe(source.stretches),
@@ -752,8 +774,11 @@ def _layout(stretches: Sequence[Stretch], language: str) -> _Layout:
         piece, complete = _retimed(stretch, text, index, stretch.language_or(language))
         if not complete:
             interpolated.add(index)
-        if stretch.speaker is not None or stretch.language is not None:
-            piece = [replace(token, speaker=stretch.speaker, language=stretch.language) for token in piece]
+        if stretch.speaker is not None or stretch.language is not None or stretch.maybe_other_language:
+            piece = [
+                replace(token, speaker=stretch.speaker, language=stretch.language, doubted=stretch.maybe_other_language)
+                for token in piece
+            ]
         stretch_zh = zh if stretch.language is None else seg.uses_zh_rules(text, stretch.language)
         joined = _joined(tokens, piece, zh=stretch_zh)
         position = len(stretch.text) - len(stretch.text.lstrip()) - (len(joined[0].text) - len(piece[0].text))
@@ -1029,6 +1054,7 @@ def _segment(
     return Segment(
         id=index,
         speaker=sentence.speaker,
+        maybe_other_language=sentence.doubted,
         start=sentence.start,
         end=sentence.end,
         text=sentence.text,

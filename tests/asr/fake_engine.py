@@ -58,6 +58,13 @@ class FakeEngine:
             words=(Word(text="a", start=0.0, end=0.5), Word(text="b", start=0.5, end=1.0, conf=0.8)),
         )
 
+    def detect_language(self, audio: NDArray[np.float32]) -> Mapping[str, float]:
+        self._log(f"detect {len(audio)}")
+        heard = self.variant.get("heard")
+        if not isinstance(heard, dict):
+            return {"en": 1.0, "zh": 0.0}
+        return {code: float(p) for code, p in heard.items() if isinstance(p, float)}
+
 
 def create(spec: EngineSpec, variant: Mapping[str, JsonValue]) -> FakeEngine:
     return FakeEngine(variant)

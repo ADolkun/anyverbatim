@@ -1,11 +1,12 @@
 import re
+from collections.abc import Sequence
 from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from anyverbatim import legacy
 from anyverbatim.asr import registry
-from anyverbatim.asr.chunks import Chunk
+from anyverbatim.asr.chunks import Chunk, Region, unheard
 from anyverbatim.asr.protocol import AsrContext, ChunkFlag, EngineDef
 from anyverbatim.contract.models import Word
 from anyverbatim.mlx_worker import ERROR_FILE, FINGERPRINT_FILE, METRICS_FILE, REQUEST_FILE
@@ -19,9 +20,11 @@ __all__ = [
     "AnomalySpan",
     "ChunkHypothesis",
     "FileJob",
+    "LanguageScore",
     "RunMetrics",
     "Seconds",
     "WorkerRequest",
+    "unheard_stretches",
 ]
 
 HYPOTHESES_FILE = "hypotheses.jsonl"
@@ -38,6 +41,16 @@ class AnomalySpan(_Model):
 
     start: Seconds
     end: Seconds
+
+
+class LanguageScore(AnomalySpan):
+    """What the language detector made of one window of speech, or of one stretch that got no words."""
+
+    # The probability it put on the configured languages together; None where it was not asked.
+    p: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # Whether a language that was not configured came first.
+    other_first: bool = False
+    gap: bool = False
 
 
 class ChunkHypothesis(_Model):
@@ -69,12 +82,23 @@ class ChunkHypothesis(_Model):
     # The detected speech inside the row, kept where speech that got no words is to be marked. Gaps are looked for
     # over all rows at once, since one can run across two of them.
     speech: tuple[AnomalySpan, ...] = Field(default=(), exclude_if=lambda v: not v)
+    # The windows and gaps that start in this row, where speech in another language is looked for.
+    scores: tuple[LanguageScore, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
         if self.end < self.start:
             raise ValueError(f"chunk {self.chunk} of {self.file} ends ({self.end}) before it starts ({self.start})")
         return self
+
+
+def unheard_stretches(rows: Sequence[ChunkHypothesis]) -> list[Region]:
+    """Return the stretches of one file's rows that hold speech and got no words."""
+    speech = sorted((Region(s.start, s.end) for row in rows for s in row.speech), key=lambda r: r.start)
+    if not speech:
+        return []
+    words = [(word.start, word.end) for row in rows for word in row.words if word.text.strip()]
+    return unheard(words, speech, seconds=max(r.end for r in speech))
 
 
 class RunMetrics(_Model):

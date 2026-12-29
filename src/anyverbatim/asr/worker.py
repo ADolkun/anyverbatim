@@ -23,9 +23,12 @@ from anyverbatim.asr.models import (
     AnomalySpan,
     ChunkHypothesis,
     FileJob,
+    LanguageScore,
     RunMetrics,
     WorkerRequest,
+    unheard_stretches,
 )
+from anyverbatim.asr.other_language import SURE_CHUNK, language_windows
 from anyverbatim.asr.protocol import (
     ChunkFlag,
     ChunkInput,
@@ -109,6 +112,9 @@ def run_request(
                 sink.flush()
                 decoded += 1
                 audio_s += unit.chunk.duration
+    # After every chunk of every file, so that looking again cannot change what any chunk decodes to.
+    if request.engine.variant.get("label_other_language"):
+        _score_languages(session, request, sink_path)
     metrics = RunMetrics(
         hypothesis=spec.id,
         files=len(request.files),
@@ -186,6 +192,27 @@ class _Session:
             self._mlx.clear_cache()
         return _row(hypothesis, job.id, index, unit, guarded)
 
+    def score(self, job: FileJob, audio: Audio, span: Region, *, gap: bool) -> LanguageScore:
+        """Ask the detector how much of `span` sounds like the file's configured languages."""
+        engine = self._ready()
+        if not isinstance(engine, LanguageDetector):
+            raise EngineError(f"{self._definition.spec.id} looks for other languages, but cannot detect any")
+        started = time.perf_counter()
+        try:
+            probabilities = engine.detect_language(audio.slice(span.start, span.end))
+        except Exception as exc:
+            where = f"{job.id} ({span.start:.1f}-{span.end:.1f}s)"
+            raise EngineError(f"{self._definition.spec.id} language detection failed on {where}: {exc}") from exc
+        finally:
+            self.decode_s += time.perf_counter() - started
+        if self._mlx is not None:
+            self._mlx.clear_cache()
+        first = max(probabilities, key=lambda code: probabilities[code])
+        configured = sum(probabilities.get(code, 0.0) for code in job.languages)
+        return LanguageScore(
+            start=span.start, end=span.end, p=configured, other_first=first not in job.languages, gap=gap
+        )
+
     def _ready(self) -> Engine:
         if self._engine is None:
             self._engine = build_engine(self._definition)
@@ -195,6 +222,32 @@ class _Session:
             self.load_s = time.perf_counter() - started
             self._loaded = True
         return self._engine
+
+
+def _score_languages(session: _Session, request: WorkerRequest, sink_path: Path) -> None:
+    """Add to each file's rows how its speech sounds, window by window and gap by gap."""
+    spec = request.engine.spec
+    done = _read_done(sink_path, spec.id)
+    for job in request.files:
+        rows = sorted((row for (file, _), row in done.items() if file == job.id), key=lambda row: row.start)
+        # A forced language, or none configured, leaves nothing for speech to be other than.
+        if not rows or not job.languages or request.engine.engine_language(job.language) is not None:
+            continue
+        audio = load_wav(Path(job.wav))
+        scores: list[LanguageScore] = []
+        for window in language_windows(speech_regions(audio)):
+            middle = (window.start + window.end) / 2
+            row = next((row for row in reversed(rows) if row.start <= middle), rows[0])
+            if row.language_prob is None or row.language_prob < SURE_CHUNK:
+                scores.append(session.score(job, audio, window, gap=False))
+            else:
+                scores.append(LanguageScore(start=window.start, end=window.end))
+        scores += [session.score(job, audio, stretch, gap=True) for stretch in unheard_stretches(rows)]
+        starts = [-math.inf, *(row.start for row in rows[1:]), math.inf]
+        for index, row in enumerate(rows):
+            own = tuple(s for s in scores if starts[index] <= s.start < starts[index + 1])
+            done[job.id, row.chunk] = row.model_copy(update={"scores": own})
+    atomic.write_text(sink_path, "".join(row.model_dump_json() + "\n" for row in done.values()))
 
 
 def _row(hypothesis: str, file: str, index: int, unit: DecodeUnit, guarded: GuardedChunk) -> ChunkHypothesis:

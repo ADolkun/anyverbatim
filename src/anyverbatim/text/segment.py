@@ -86,6 +86,8 @@ class Token:
     # The language this token was decoded in where it differs from the document's, else None; a sentence never
     # crosses a change, and each run of one language is cut by that language's rules.
     language: str | None = None
+    # Whether this may be another language than it is written in; a sentence never crosses a change.
+    doubted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +102,10 @@ class Sentence:
     @property
     def speaker(self) -> str | None:
         return self.tokens[0].speaker
+
+    @property
+    def doubted(self) -> bool:
+        return self.tokens[0].doubted
 
     @property
     def language(self) -> str | None:
@@ -471,7 +477,7 @@ def _segment_run(kept: list[Token], language: str) -> list[Sentence]:
     text = "".join(token.text for token in kept)
     cutter = _Cutter(kept, zh=uses_zh_rules(text, language))
     kept = _reading_speakers(kept, cutter)
-    cuts = cutter.terminator_cuts(text) | _speaker_cuts(kept)
+    cuts = cutter.terminator_cuts(text) | _speaker_cuts(kept) | _doubt_cuts(kept)
     ranges = _ranges(len(kept), cuts)
     unpunctuated = not is_punctuated(text, language)
     ranges = [
@@ -487,6 +493,7 @@ def split_paragraphs(
     chapters: Sequence[int | None],
     *,
     speakers: Sequence[str | None] = (),
+    doubted: Sequence[bool] = (),
     pause_s: float = PARAGRAPH_PAUSE_S,
     max_sentences: int = PARAGRAPH_MAX_SENTENCES,
     max_seconds: float = PARAGRAPH_MAX_S,
@@ -506,6 +513,7 @@ def split_paragraphs(
             or ends[i - 1] - starts[first] >= max_seconds
             or chapters[i] != chapters[i - 1]
             or (speakers and speakers[i] != speakers[i - 1])
+            or (doubted and doubted[i] != doubted[i - 1])
         ):
             ranges.append((first, i - 1))
             first = i
@@ -573,6 +581,10 @@ def _is_opener(text: str) -> bool:
 
 def _speaker_cuts(tokens: Sequence[Token]) -> set[int]:
     return {i for i in range(len(tokens) - 1) if tokens[i].speaker != tokens[i + 1].speaker}
+
+
+def _doubt_cuts(tokens: Sequence[Token]) -> set[int]:
+    return {i for i in range(len(tokens) - 1) if tokens[i].doubted != tokens[i + 1].doubted}
 
 
 def _ranges(count: int, cuts: set[int]) -> list[tuple[int, int]]:
