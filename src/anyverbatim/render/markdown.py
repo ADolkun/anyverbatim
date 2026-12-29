@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
 
-from anyverbatim.contract import ContextDocument, Flag, RecordingSource, Segment, YouTubeSource
+from anyverbatim.contract import ContextDocument, Flag, RecordingSource, Segment, Untranscribed, YouTubeSource
 from anyverbatim.text import segment as seg
 
 _HOUR = 3600
@@ -180,34 +180,42 @@ class _Renderer:
         grouped = self._blocks()
         before, after, trailing = self._place_marks(grouped)
         for block in grouped:
-            blocks += before.get(block[0], [])
+            early = before.get(block[0], [])
             chapter_index = self._groups[block[0]][0].chapter
             if chapter_index is not None and chapter_index != current_chapter:
                 chapter = doc.chapters[chapter_index]
+                blocks += [self._mark(gap) for gap in early if gap.start < chapter.start]
+                early = [gap for gap in early if gap.start >= chapter.start]
                 title = escape(chapter.title)
                 if self._timed:
                     blocks.append(f"## {self._link(chapter.start)} {title}")
                 elif title.strip():
                     blocks.append(f"## {title}")
                 current_chapter = chapter_index
+            blocks += [self._mark(gap) for gap in early]
             text = self._paragraph(block)
             if self._timed or text:
                 blocks.append(text)
             blocks += after.get(block[0], [])
         return blocks + trailing
 
-    def _place_marks(self, grouped: list[list[int]]) -> tuple[dict[int, list[str]], dict[int, list[str]], list[str]]:
+    def _mark(self, gap: Untranscribed) -> str:
+        return f"*(speech not transcribed, {self._clock(gap.start)}–{self._clock(gap.end)})*"
+
+    def _place_marks(
+        self, grouped: list[list[int]]
+    ) -> tuple[dict[int, list[Untranscribed]], dict[int, list[str]], list[str]]:
         """Put each mark for missing speech where it falls in the text.
 
         Returns the marks that stand before and after a block, by the block's first group, and those after the last
         one. A mark inside a paragraph goes into `_inline`, before the first word that follows the missing speech.
         """
         block_of = {segment.id: block[0] for block in grouped for index in block for segment in self._groups[index]}
-        before: dict[int, list[str]] = {}
+        before: dict[int, list[Untranscribed]] = {}
         after: dict[int, list[str]] = {}
         trailing: list[str] = []
         for gap in sorted(self._doc.transcript.untranscribed, key=lambda u: u.start):
-            mark = f"*(speech not transcribed, {self._clock(gap.start)}–{self._clock(gap.end)})*"
+            mark = self._mark(gap)
             spot = _first_from(self._doc.segments, gap.start)
             if spot is None:
                 trailing.append(mark)
@@ -215,12 +223,12 @@ class _Renderer:
             segment, offset = spot
             head = block_of[segment.id]
             if offset == 0 and segment.id == self._groups[head][0].id:
-                before.setdefault(head, []).append(mark)
+                before.setdefault(head, []).append(gap)
             elif self._texts is not None:
                 # An edited paragraph has no word of the transcript to put the mark before.
                 after.setdefault(head, []).append(mark)
             else:
-                self._inline.setdefault(segment.id, {}).setdefault(offset, []).append(f"{mark} ")
+                self._inline.setdefault(segment.id, {}).setdefault(offset, []).append(mark)
         return before, after, trailing
 
     def _blocks(self) -> list[list[int]]:
@@ -277,11 +285,15 @@ class _Renderer:
     def _segment(self, segment: Segment) -> str:
         text = _one_line(segment.text)
         escaped = _escape_positions(text)
-        markers = {offset: list(marks) for offset, marks in self._inline.get(segment.id, {}).items()}
+        markers: dict[int, list[str]] = {}
         flags = _visible_flags(segment) if self._timed else []
         for flag in sorted(flags, key=lambda f: (f.char_end, f.char_start, f.kind, f.note)):
             self._footnotes.append(self._footnote(segment, flag))
             markers.setdefault(flag.char_end, []).append(f"[^{len(self._footnotes)}]")
+        for offset, marks in self._inline.get(segment.id, {}).items():
+            # Markdown opens no emphasis straight after a letter, a Chinese character included.
+            space = " " if offset and text[offset - 1].isalnum() else ""
+            markers.setdefault(offset, []).append(space + "".join(f"{mark} " for mark in marks))
         out: list[str] = []
         for offset, char in enumerate(text):
             out += markers.get(offset, [])

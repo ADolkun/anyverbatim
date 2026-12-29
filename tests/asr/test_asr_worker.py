@@ -490,9 +490,9 @@ def test_the_speech_inside_a_row_is_kept_where_losses_are_marked(
 
 
 @pytest.mark.macos
-def test_each_row_keeps_the_speech_at_its_own_time(tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_each_row_keeps_only_the_speech_inside_it(tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def speech(_audio: object) -> list[Region]:
-        return [Region(0.0, 3.0), Region(5.0, 9.0)]
+        return [Region(0.0, 9.0)]
 
     monkeypatch.setattr(worker, "speech_regions", speech)
     engine = definition(max_chunk_s=4.0, mark_untranscribed=True)
@@ -500,4 +500,7 @@ def test_each_row_keeps_the_speech_at_its_own_time(tmp_path: Path, wav: Path, mo
     worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav)), engine=engine))
 
     rows = [json.loads(line) for line in (tmp_path / "out" / "hypotheses.jsonl").read_text().splitlines()]
-    assert [[(span["start"], span["end"]) for span in row["speech"]] for row in rows] == [[(0.0, 3.0)], [(5.0, 9.0)]]
+    assert len(rows) > 1
+    assert [[(s["start"], s["end"]) for s in row["speech"]] for row in rows] == [
+        [(row["start"], row["end"])] for row in rows
+    ]
