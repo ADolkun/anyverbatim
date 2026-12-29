@@ -39,7 +39,7 @@ class YtdlpOptions:
 @dataclass(frozen=True)
 class AsrOptions:
     # None is the source's default: w-prod when its language is known (`language`, or YouTube's declared one), else
-    # w-runs-lid unless `languages` is empty, which keeps w-prod. Set, it wins for every source.
+    # c-lid unless `languages` is empty, which keeps w-prod. Set, it wins for every source.
     engine: str | None = None
     source: Literal["asr", "captions"] = "asr"
     # Forces one language for every source; None lets YouTube's declared language or the engine decide.

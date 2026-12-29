@@ -69,7 +69,7 @@ from evals.recordings_scoring import (
 )
 from evals.store import Layout
 
-E2_HYPOTHESES = ("w-prod", "w-vad", "w-vad-lid", "w-runs-lid")
+E2_HYPOTHESES = ("w-prod", "w-vad", "w-vad-lid", "w-runs-lid", "c-lid")
 UTTERANCE_BATCH = 50
 MEETING_CORPORA = (AMI, ALIMEETING)
 ASCEND_CORPORA = (ASCEND, ASCEND_UTTERANCES)

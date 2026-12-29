@@ -14,7 +14,7 @@ Everything in `anyverbatim.__all__`, plus the modules `anyverbatim.errors`, `any
 | `video_file(video_id, out=None) -> Path \| None` | The validated `video.mp4` of a video, or `None`. It never downloads. |
 | `parse_youtube(text) -> YouTubeRef \| None`, `YouTubeRef`, `RefKind`, `video_url(video_id)` | Classify a YouTube URL or id as a video, playlist or channel. |
 | `check_dependencies(options=None, *, source="youtube") -> None` | Raise `DependencyError` naming the missing extra, before any work. |
-| `load_document`, `ContextDocument` | Read and model `context.json` (contract 2.0); the sub-models are in `anyverbatim.contract`. |
+| `load_document`, `ContextDocument` | Read and model `context.json` (contract 2.x); the sub-models are in `anyverbatim.contract`. |
 | `render_transcript(doc) -> str` | The document as timestamp-free markdown, the text of `transcript.md`: title, facts line, chapter headings and speaker labels, with no `[mm:ss]` links, flag footnotes or provenance line. |
 | `Options`, `AuthOptions`, `YtdlpOptions`, `AsrOptions`, `TextOptions`, `DiarizeOptions`, `LLMOptions` | The options; also in `anyverbatim.config`. |
 | `LLMClient`, `LLMRequest`, `LLMResponse`, `Usage` | The protocol an injected LLM implements. |
@@ -60,7 +60,7 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `json_bytes` | The exact bytes of `context.json`, read while the source's lock was held. Store these, not a re-dump of `document`: a document of an older contract minor re-dumps differently. |
 | `directory` | The source's folder, holding `context.json`, `context.md`, `transcript.md` and the downloaded media. |
 | `markdown_path` | `directory / "context.md"`. |
-| `transcript_path` | `directory / "transcript.md"`: the text of `render_transcript(document)`, without timestamps. A property, not a field, so a `Result` built without it keeps working. |
+| `transcript_path` | `directory / "transcript.md"`: the text of `render_transcript(document)`, without timestamps, except in the marks for missing speech. A property, not a field, so a `Result` built without it keeps working. |
 | `video_path` | The validated `video.mp4` when the video track was requested (`ytdlp.video`), else `None`. It is probed under the same lock as `json_bytes`; a video that is missing or cannot be probed fails the call with `stage == "video"`. |
 | `reused` | What an earlier run already had: `context` when the whole document was current, otherwise any of `info`, `captions`, `audio`, `wav`, `video`. |
 | `notices` | The stages that could not run as asked (for example punctuation without an LLM). They are also in `document.quality.warnings`, except the notices of the edit (`edited.md` removed, or passages kept as transcribed), which are not about the document. |
@@ -113,7 +113,7 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 
 ### Dependencies
 
-`check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer unless `DiarizeOptions.mode` is `"off"` and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, and `asr` for the other engines (`w-runs-lid` needs both) and the diarizer. A source whose language is known (`AsrOptions.language`, or a YouTube video's declared language) defaults to `w-prod`, and one whose language is unknown to `w-runs-lid` unless `AsrOptions.languages` is empty. A recording's language is known only when forced, and a video's declaration is known only once its metadata is fetched, so for YouTube both engines are checked unless a language is forced. So the default options need both extras, `anyverbatim[whisper,asr]`, for YouTube and recordings alike, and `DiarizeOptions(mode="off")` needs only `anyverbatim[whisper]` together with a forced language, `AsrOptions(languages=())` or `AsrOptions(engine="w-prod")`. YouTube in captions mode needs the diarizer's extra too, since a video without a manual track falls back to ASR. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
+`check_dependencies(options, source="youtube")` checks that the ASR engine the options select for that source (`"youtube"` or `"recording"`) can be imported, plus the diarizer unless `DiarizeOptions.mode` is `"off"` and the numeric second-opinion engine when one is on, and names the extra that is missing: `whisper` for `w-prod`, and `asr` for the other engines (`c-lid` and `w-runs-lid` need both) and the diarizer. A source whose language is known (`AsrOptions.language`, or a YouTube video's declared language) defaults to `w-prod`, and one whose language is unknown to `c-lid` unless `AsrOptions.languages` is empty (`w-runs-lid` when it holds any other language than `zh` and `en`). A recording's language is known only when forced, and a video's declaration is known only once its metadata is fetched, so for YouTube both engines are checked unless a language is forced. So the default options need both extras, `anyverbatim[whisper,asr]`, for YouTube and recordings alike, and `DiarizeOptions(mode="off")` needs only `anyverbatim[whisper]` together with a forced language, `AsrOptions(languages=())` or `AsrOptions(engine="w-prod")`. YouTube in captions mode needs the diarizer's extra too, since a video without a manual track falls back to ASR. `process` runs the same check before any request. Nothing is imported or downloaded; an unknown engine is a `ConfigError`, and an unknown source a `ValueError`.
 
 ### Edited text
 
@@ -128,9 +128,18 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 - 0.1.0 is the first release with a declared surface.
 - Before 1.0, a minor release may break the surface. Every break is listed below and in the release notes. A patch release never breaks it.
 - 1.0 follows once an application has run on this surface and the recordings milestone has settled.
-- The contract version is independent of the package version: it is 2.0 now, and later optional fields become 2.x. See the README's [contract section](../README.md#contract-20).
+- The contract version is independent of the package version: it is 2.1 now, and later optional fields become 2.x. A document says the lowest version that has every field it uses. See the README's [contract section](../README.md#contract-2x).
 
 ## Breaking changes
+
+### Next release: Cohere Transcribe for sources whose language is unknown
+
+A recording, or a video that declares no language, now defaults to `c-lid` instead of `w-runs-lid`, which wrote some mixed Mandarin and English speech as a translation ([evaluation](../evals/results/cohere-2026-12-28.md), [how it works](recordings.md#mandarin-and-english)). `AsrOptions.engine` still wins, and `AsrOptions(engine="w-runs-lid")` keeps the old path.
+
+Speech that `c-lid` got no words for is listed in `document.transcript.untranscribed` (contract 2.1) and marked in the markdown. A reader that validates against an older copy of the schema refuses such a document; `load_document` of an older release reads it without the list.
+
+- **Model and memory.** The first such run downloads Cohere Transcribe 2 (2.6 GB). The speech worker needs a memory cap of 10 GiB. Without the memory, the disk room or the download, `process` returns a `w-runs-lid` document and its notices say why.
+- **Existing documents.** Where `languages` holds only `zh` and `en`, those made with `w-runs-lid` by default are not current any more. The next `run` or `process` that selects one decodes it again, keeps the diarization, asks the LLM again for the batches whose text changed, and drops speaker names with a warning. A recording needs its file passed again; `memos:new` never selects a finished memo. Where `c-lid` cannot run, they stay current.
 
 ### Next release: correction keeps the passing part of a refused fix
 
@@ -145,6 +154,8 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 - With the default options nothing changes: no `edit` event, no `edited.md` and no extra LLM call.
 
 ### Next release: Mandarin and English by default when a source's language is unknown
+
+Where this section says `w-runs-lid`, a `languages` of only `zh` and `en` now gets `c-lid`, as [the section on Cohere Transcribe](#next-release-cohere-transcribe-for-sources-whose-language-is-unknown) says.
 
 `AsrOptions.languages` now defaults to `("zh", "en")`, not `()`, and one rule picks the engine for every source when `AsrOptions.engine` is `None`:
 

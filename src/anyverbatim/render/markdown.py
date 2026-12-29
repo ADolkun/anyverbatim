@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
 
-from anyverbatim.contract import ContextDocument, Flag, RecordingSource, Segment, YouTubeSource
+from anyverbatim.contract import ContextDocument, Flag, RecordingSource, Segment, Untranscribed, YouTubeSource
 from anyverbatim.text import segment as seg
 
 _HOUR = 3600
@@ -97,6 +97,7 @@ class _Renderer:
         self._note = note
         self._hours = doc.source.duration_s >= _HOUR
         self._footnotes: list[str] = []
+        self._inline: dict[int, dict[int, list[str]]] = {}
         self._names = {speaker.id: speaker.label for speaker in doc.speakers}
         # Ids that share a name are one person, so a document whose speakers all share one name needs no labels.
         self._labelled = len(set(self._names.values())) > 1
@@ -176,18 +177,59 @@ class _Renderer:
         if self._timed and not doc.chapters:
             blocks.append("## Transcript")
         current_chapter: int | None = None
-        for chapter_index, group in groupby(self._blocks(), key=lambda block: self._groups[block[0]][0].chapter):
+        grouped = self._blocks()
+        before, after, trailing = self._place_marks(grouped)
+        for block in grouped:
+            early = before.get(block[0], [])
+            chapter_index = self._groups[block[0]][0].chapter
             if chapter_index is not None and chapter_index != current_chapter:
                 chapter = doc.chapters[chapter_index]
+                blocks += [self._mark(gap) for gap in early if gap.start < chapter.start]
+                early = [gap for gap in early if gap.start >= chapter.start]
                 title = escape(chapter.title)
                 if self._timed:
                     blocks.append(f"## {self._link(chapter.start)} {title}")
                 elif title.strip():
                     blocks.append(f"## {title}")
                 current_chapter = chapter_index
-            paragraphs = (self._paragraph(block) for block in group)
-            blocks += paragraphs if self._timed else (text for text in paragraphs if text)
-        return blocks
+            blocks += [self._mark(gap) for gap in early]
+            text = self._paragraph(block)
+            if self._timed or text:
+                blocks.append(text)
+            blocks += after.get(block[0], [])
+        return blocks + trailing
+
+    def _mark(self, gap: Untranscribed) -> str:
+        return f"*(speech not transcribed, {self._clock(gap.start)}–{self._clock(gap.end)})*"
+
+    def _place_marks(
+        self, grouped: list[list[int]]
+    ) -> tuple[dict[int, list[Untranscribed]], dict[int, list[str]], list[str]]:
+        """Put each mark for missing speech where it falls in the text.
+
+        Returns the marks that stand before and after a block, by the block's first group, and those after the last
+        one. A mark inside a paragraph goes into `_inline`, before the first word that follows the missing speech.
+        """
+        block_of = {segment.id: block[0] for block in grouped for index in block for segment in self._groups[index]}
+        before: dict[int, list[Untranscribed]] = {}
+        after: dict[int, list[str]] = {}
+        trailing: list[str] = []
+        for gap in sorted(self._doc.transcript.untranscribed, key=lambda u: u.start):
+            mark = self._mark(gap)
+            spot = _first_from(self._doc.segments, gap.start)
+            if spot is None:
+                trailing.append(mark)
+                continue
+            segment, offset = spot
+            head = block_of[segment.id]
+            if offset == 0 and segment.id == self._groups[head][0].id:
+                before.setdefault(head, []).append(gap)
+            elif self._texts is not None:
+                # An edited paragraph has no word of the transcript to put the mark before.
+                after.setdefault(head, []).append(mark)
+            else:
+                self._inline.setdefault(segment.id, {}).setdefault(offset, []).append(mark)
+        return before, after, trailing
 
     def _blocks(self) -> list[list[int]]:
         """Group the segment groups into rendered paragraphs: one per paragraph and chapter, one person's turns joined.
@@ -248,6 +290,10 @@ class _Renderer:
         for flag in sorted(flags, key=lambda f: (f.char_end, f.char_start, f.kind, f.note)):
             self._footnotes.append(self._footnote(segment, flag))
             markers.setdefault(flag.char_end, []).append(f"[^{len(self._footnotes)}]")
+        for offset, marks in self._inline.get(segment.id, {}).items():
+            # Markdown opens no emphasis straight after a letter, a Chinese character included.
+            space = " " if offset and text[offset - 1].isalnum() else ""
+            markers.setdefault(offset, []).append(space + "".join(f"{mark} " for mark in marks))
         out: list[str] = []
         for offset, char in enumerate(text):
             out += markers.get(offset, [])
@@ -279,6 +325,24 @@ class _Renderer:
             hours, minutes = divmod(minutes, 60)
             return f"{hours}:{minutes:02d}:{secs:02d}"
         return f"{minutes:02d}:{secs:02d}"
+
+
+def _first_from(segments: Sequence[Segment], moment: float) -> tuple[Segment, int] | None:
+    """Find the first word that starts at `moment` or later: its segment and its offset in the segment's text."""
+    for segment in segments:
+        if not segment.words:
+            if segment.start >= moment:
+                return segment, 0
+            continue
+        text = _one_line(segment.text)
+        cursor = 0
+        for index, word in enumerate(segment.words):
+            at = text.find(word.text, cursor)
+            if word.start >= moment:
+                return segment, 0 if index == 0 else at if at >= 0 else cursor
+            if at >= 0:
+                cursor = at + len(word.text)
+    return None
 
 
 def _whole(seconds: float) -> int:

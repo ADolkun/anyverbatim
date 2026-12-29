@@ -30,9 +30,9 @@ There is no PyPI release yet, so the install comes from the repository. That ins
 
 | You want | Extras |
 |---|---|
-| YouTube and recordings with the default options: the default engines (mlx-whisper large-v3 as `w-prod` when the language is known, `w-runs-lid` when it is not) plus speaker diarization, which labels who speaks when | `whisper` and `asr` |
+| YouTube and recordings with the default options: the default engines (mlx-whisper large-v3 as `w-prod` when the language is known, `c-lid`, Cohere Transcribe 2 with that Whisper, when it is not) plus speaker diarization, which labels who speaks when | `whisper` and `asr` |
 | Diarization off (`--no-diarize` or `[diarize] mode = "off"`) together with a forced language (`--language`), `[asr] languages = []` or `--engine w-prod` | `whisper` |
-| The chunked Whisper engines `w-vad`, `w-vad-lid` and `w-runs-lid` (the default when the language is unknown) | `whisper` and `asr` |
+| The chunked engines `w-vad`, `w-vad-lid`, `w-runs-lid` and `c-lid` (the default when the language is unknown) | `whisper` and `asr` |
 | The other engines (`q-base`, `q-ctx`, `f-aed`, `m-4bit`) | `asr` |
 
 To work on anyverbatim itself, use a checkout and run it through uv:
@@ -99,9 +99,9 @@ anyverbatim run URL... [--out DIR] [--auth SPEC] [--engine ID] [--source asr|cap
 
 Each video (playlists and channels are expanded) gets a folder `<out>/<video id>/` under `~/.local/share/anyverbatim/videos/`. It holds:
 
-- `context.json`, the versioned [contract](#contract-20)
+- `context.json`, the versioned [contract](#contract-2x)
 - `context.md`, the same transcript as markdown with a timestamped link per paragraph, flag footnotes and YouTube chapters as headings
-- `transcript.md`, the same text for reading or handing to an LLM: the title, chapter headings and speaker labels, with no timestamps and no footnotes. It sits beside `context.md`, which stays the file to cite
+- `transcript.md`, the same text for reading or handing to an LLM: the title, chapter headings and speaker labels, with no timestamps and no footnotes (only a mark for missing speech gives its times). It sits beside `context.md`, which stays the file to cite
 - `edited.md`, with `--edited`: the text edited for reading, not verbatim (see [Edited text](#edited-text))
 - `speakers.json`, once you [name speakers](#speakers)
 - the downloaded audio, plus `video.mp4` when [video](docs/library.md#video) is on
@@ -164,7 +164,7 @@ The stages run in this order:
 
 Every stage is stored under `.stages/` in the source's folder (the numerals stage only when it runs), keyed by what it read. A rerun with other options recomputes only the stages those options reach, an interrupted run resumes, and a source whose `context.json` is current is skipped. `--force` discards the stored stages and recomputes every one, including the paid LLM calls. The 16 kHz WAV is deleted once the transcript and the speaker turns are stored; the compressed audio of a video stays, and a rerun that needs the WAV again converts it locally, with no request to YouTube. That is how a video transcribed before YouTube was diarized by default gets its speakers on its next run; [docs/library.md](docs/library.md#breaking-changes) says what that rerun costs.
 
-**Engines and memory.** The default engines, `w-prod` when the language is known and `w-runs-lid` when it is not, run mlx-whisper large-v3. ASR and diarization run in separate worker processes under a memory watch, so a runaway model cannot take down the Mac. The worker is killed if its physical footprint passes `memory_cap_gib` (default: half of physical memory) or if the system's available memory falls below 10%. The batch then stops with a fix for whichever one fired, and the next run resumes from the chunks already finished. On an 8 GiB Mac the default cap of 4 GiB may be too tight for Whisper large-v3; raise it (at most 90% of physical memory) in `~/.config/anyverbatim/config.toml`:
+**Engines and memory.** The default engine for a known language, `w-prod`, is mlx-whisper large-v3. For an unknown one, `c-lid` decodes Mandarin and English with [Cohere Transcribe 2](https://huggingface.co/mlx-community/cohere-transcribe-2.0-8bit) (8-bit, 2.6 GB, downloaded once, Apache-2.0) and keeps Whisper large-v3 beside it for the language of each stretch and for what Cohere cannot do. It needs a memory cap of 10 GiB, so by default a Mac with 20 GiB or more. Without that, or without 4 GiB of free disk for the first download, or if the download fails, the run uses `w-runs-lid`, Whisper alone, and says so: where Mandarin and English are mixed, some speech may then be written as a translation. A 16 GiB Mac can run `c-lid` with `memory_cap_gib = 10`. ASR and diarization run in separate worker processes under a memory watch, so a runaway model cannot take down the Mac. The worker is killed if its physical footprint passes `memory_cap_gib` (default: half of physical memory) or if the system's available memory falls below 10%. The batch then stops with a fix for whichever one fired, and the next run resumes from the chunks already finished. On an 8 GiB Mac the default cap of 4 GiB may be too tight for Whisper large-v3; raise it (at most 90% of physical memory) in `~/.config/anyverbatim/config.toml`:
 
 ```toml
 [asr]
@@ -207,7 +207,7 @@ Nothing is transcribed again and names are never sent to an LLM. Re-diarizing dr
 
 `--language CODE` forces one spoken language for any source (`zh`, `en`, …). `[asr] languages` limits the languages a language-detecting engine may choose from, for a source whose language is unknown; it defaults to `["zh", "en"]`.
 
-One rule picks the engine: a source whose language is known, because you forced it or the YouTube video declares one, is decoded whole by `w-prod` in that language; a source whose language is unknown, which is every recording and a video that declares none, gets `w-runs-lid`, which detects each stretch's language among `[asr] languages` and decodes it with that language. Each stretch is then normalized, punctuated and given digit numerals by its own language's rules. A video declares no language when yt-dlp reports none for it. **A recording, or a video that declares no language, in another language needs `--language CODE` or `[asr] languages`** (for Spanish and English, `languages = ["es", "en"]`); otherwise it is decoded as Mandarin or English, and Whisper may translate it instead of transcribing it. `languages = []` allows any language and brings back `w-prod` for such a source, which decodes the whole file and detects one language for it, from the start of the file. `--engine ID` picks the engine for every source; the ids and the evidence are in [docs/recordings.md](docs/recordings.md#languages).
+One rule picks the engine: a source whose language is known, because you forced it or the YouTube video declares one, is decoded whole by `w-prod` in that language; a source whose language is unknown, which is every recording and a video that declares none, gets `c-lid`, which detects each stretch's language among `[asr] languages` and decodes it with that language (`w-runs-lid` when `c-lid` cannot run on the Mac, or when `languages` holds any language besides `zh` and `en`). Each stretch is then normalized, punctuated and given digit numerals by its own language's rules. A video declares no language when yt-dlp reports none for it. **A recording, or a video that declares no language, in another language needs `--language CODE` or `[asr] languages`** (for Spanish and English, `languages = ["es", "en"]`); otherwise it is decoded as Mandarin or English, and may come out translated instead of transcribed. `languages = []` allows any language and brings back `w-prod` for such a source, which decodes the whole file and detects one language for it, from the start of the file. `--engine ID` picks the engine for every source; the ids and the evidence are in [docs/recordings.md](docs/recordings.md#languages).
 
 ## Glossary
 
@@ -342,19 +342,20 @@ The stable surface is every name in `anyverbatim.__all__`, plus the modules `any
 
 `process` takes a YouTube video or a local audio or video file and returns a `Result`: the `document`, the exact `context.json` bytes (`json_bytes`), its `directory`, the `markdown_path` and `transcript_path`, the `video_path` when the video track was requested, and what was `reused`. It takes any object that satisfies `anyverbatim.LLMClient` as `llm=`. Without one it uses the configured LLM, ChatGPT by default, and raises `ConfigError` until `anyverbatim login` has run once; `process(url, Options(llm=LLMOptions(provider="none")))` runs without an LLM. The library never opens a browser unless you pass `interactive=True`.
 
-`w-prod`, the default engine for a source whose language is known, needs `anyverbatim[whisper]`, and the other engines (`w-runs-lid`, the default when the language is unknown, among them) and the diarizer need `anyverbatim[asr]` as well, so the default options need `anyverbatim[whisper,asr]`. With `DiarizeOptions(mode="off")`, `anyverbatim[whisper]` is enough when a language is forced, `AsrOptions(languages=())` is set, or the engine is `w-prod`. `anyverbatim.check_dependencies(options, source="youtube")` (or `"recording"`) raises `DependencyError` naming the missing extra, and `process` runs the same check before any request.
+`w-prod`, the default engine for a source whose language is known, needs `anyverbatim[whisper]`, and the other engines (`c-lid`, the default when the language is unknown, among them) and the diarizer need `anyverbatim[asr]` as well, so the default options need `anyverbatim[whisper,asr]`. With `DiarizeOptions(mode="off")`, `anyverbatim[whisper]` is enough when a language is forced, `AsrOptions(languages=())` is set, or the engine is `w-prod`. `anyverbatim.check_dependencies(options, source="youtube")` (or `"recording"`) raises `DependencyError` naming the missing extra, and `process` runs the same check before any request.
 
 Also in the library, all described in [docs/library.md](docs/library.md): `expand` for playlist and channel ids, the opt-in `video.mp4` track, `quantity_tokens`, and the errors, each with a `fix` and a `stage`.
 
-## Contract 2.0
+## Contract 2.x
 
-`context.json` carries `schema_version` `"2.0"`; the bundled schema, `anyverbatim/contract/context.v2.schema.json`, describes it.
+`context.json` carries `schema_version` `"2.0"`, or `"2.1"` when it lists speech that got no words; the bundled schema, `anyverbatim/contract/context.v2.schema.json`, describes both.
 
 - **`source`** says where the transcript came from, as a union on `source.kind`:
   - `"youtube"` holds the video's `id`, `url`, `title`, `channel`, `channel_id`, `upload_date`, `duration_s`, `description`, `language`, `tags`, `creator_note` and `access` (how it was fetched: auth source, cookies, login, Premium, membership, availability, yt-dlp version, warnings).
   - `"recording"` holds a local recording's `id` (`rec-` plus the first 16 hex digits of `audio_sha256`, the hash of its audio stream's encoded packets), `title`, `file_name` (a basename, never a path), `origin` (`file` or `voice_memos`), `recorded_at` (or `None` when unknown), `duration_s` and `language`.
 - **`speakers`** lists each diarized speaker (`id` `S1`, `S2`, …; `name`; `speech_s`) and is empty when the transcript was not diarized. Ids are numbered by first appearance when the speech is attributed and are never renumbered, so a later text change can leave a gap or let a higher id speak first. The list is in id order, each id once. Each segment and paragraph then names its `speaker`, and a paragraph never spans two.
 - **`transcript.languages`** lists every language the transcript was decoded in, the document's own first and the others by the speech they cover. `transcript.diarization` describes the diarizer run, or is `None`.
+- **`transcript.untranscribed`** (added in 2.1) lists the stretches of speech that got no words, as `{start, end}` in seconds, so that the text is not taken for all that was said. Only `c-lid` fills it, and both markdown files mark each stretch where it falls.
 - **Flags.** `overlapping_speech` marks speech under another speaker; like `timing_interpolated` it stays out of the markdown. `entity_corrected` marks a ticker or acronym the LLM changed, and a Latin-script name it changed: in a Chinese segment any Latin-script word, elsewhere a word with a capital after its first letter or a capitalized word inside a sentence (a name that opens a sentence is not flagged). A change only of case, spaces or punctuation inside the name is not flagged. Its note reads `before → after`, where `before` is the text that stood in its place, Chinese characters included, and is empty for a name inserted into unchanged text. Names written in Chinese are not flagged.
 - **`creator_note`** (added in 1.1) is `{text, author, like_count, published}`, the uploader's own pinned comment (often an erratum), or `None`. It is only filled when `[ytdlp] creator_note = true`, which adds a bounded page of comments to the video's one metadata request. Turning it on for a video fetched without it extracts its metadata once more and rebuilds the document from the stored stages. With the option off, the default, no extra request is made.
 
@@ -385,7 +386,8 @@ Not yet:
 - The edited text as a default: in the [edit evaluation](evals/results/edit-2026-12-14.md) it still changed or added meaning 0.7 to 1.4 times per audio hour, and a default needs at most 0.5
 - A speaker count hint for the diarizer
 - Voice Memos listing, speaker naming and folder expansion in the library; they stay CLI features
-- A fix for short stretches of a mixed Mandarin and English recording that come out translated: decoding each run with both language tokens [did not clear its pre-registered rule](evals/results/two-token-2026-11-16.md)
+- Mandarin and English written as a translation: often where `c-lid` cannot run, and still sometimes with it; decoding each Whisper run with both language tokens [did not clear its pre-registered rule](evals/results/two-token-2026-11-16.md)
+- Speech where one passage holds both languages can be left out by `c-lid`: the transcript marks where, and does not recover it ([#114](https://github.com/ADolkun/anyverbatim/issues/114))
 - Checking correction against a video's manual captions: the uploaders' captions in the evaluation repeated the recognizer's errors, so vetoing fixes they contradict and taking their spelling of names [did not clear their pre-registered rules](evals/results/corroboration-2026-11-17.md)
 
 ## License

@@ -334,7 +334,7 @@ def test_a_recording_needs_the_asr_extra_for_its_diarizer_or_its_engine(librarie
     with pytest.raises(DependencyError, match=r"d-nemotron-8bit diarizer .* install anyverbatim\[asr\]"):
         anyverbatim.check_dependencies(config.load_options(overrides={"asr": {"languages": ()}}), source="recording")
     undiarized = config.load_options(overrides={"diarize": {"mode": "off"}})
-    with pytest.raises(DependencyError, match=r"w-runs-lid .* install anyverbatim\[asr\]"):
+    with pytest.raises(DependencyError, match=r"c-lid .* install anyverbatim\[asr\]"):
         anyverbatim.check_dependencies(undiarized, source="recording")
     any_language = config.load_options(overrides={"asr": {"languages": ()}, "diarize": {"mode": "off"}})
     anyverbatim.check_dependencies(any_language, source="recording")
@@ -378,7 +378,7 @@ def test_undiarized_youtube_needs_the_asr_extra_for_a_video_that_declares_no_lan
 ) -> None:
     libraries.discard("mlx_audio")
     off = config.load_options(overrides={"asr": {"source": asr_source}, "diarize": {"mode": "off"}})
-    with pytest.raises(DependencyError, match=r"w-runs-lid .* install anyverbatim\[asr\]"):
+    with pytest.raises(DependencyError, match=r"c-lid .* install anyverbatim\[asr\]"):
         anyverbatim.check_dependencies(off, source="youtube")
     for asr in ({"language": "zh"}, {"languages": ()}, {"engine": "w-prod"}):
         options = config.load_options(overrides={"asr": {"source": asr_source, **asr}, "diarize": {"mode": "off"}})

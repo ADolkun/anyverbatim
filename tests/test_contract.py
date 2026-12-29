@@ -725,7 +725,8 @@ def test_a_newer_minor_version_prunes_each_source_kind_by_its_own_fields() -> No
     raw["speakers"][0]["new_speaker_field"] = 1
     raw["transcript"]["diarization"]["new_run_field"] = 1
     doc = load_document(json.dumps(raw))
-    assert doc == ContextDocument.model_validate(make_recording())
+    expected = ContextDocument.model_validate(make_recording())
+    assert doc == expected.model_copy(update={"schema_version": SCHEMA_VERSION})
 
 
 def test_a_newer_minor_version_drops_unknown_fields_inside_the_creator_note() -> None:
@@ -738,7 +739,7 @@ def test_a_newer_minor_version_drops_unknown_fields_inside_the_creator_note() ->
 
 def test_a_1_0_document_is_upgraded() -> None:
     doc = load_document(V1_0_FIXTURE)
-    assert doc.schema_version == SCHEMA_VERSION == "2.0"
+    assert doc.schema_version == "2.0"
     source = youtube(doc)
     assert source.creator_note is None
     assert source.id == "AAAAAAAAAAA"
@@ -839,3 +840,27 @@ def test_non_document_input_is_refused(text: str) -> None:
 def youtube(doc: ContextDocument) -> YouTubeSource:
     assert isinstance(doc.source, YouTubeSource)
     return doc.source
+
+
+def test_missing_speech_survives_a_reload() -> None:
+    raw = make_recording()
+    raw["schema_version"] = "2.1"
+    raw["transcript"]["untranscribed"] = [{"start": 3.0, "end": 8.0}]
+    doc = load_document(json.dumps(raw))
+
+    assert load_document(dump_document(doc)) == doc
+    assert [(u.start, u.end) for u in doc.transcript.untranscribed] == [(3.0, 8.0)]
+
+
+def test_a_2_0_document_cannot_list_missing_speech() -> None:
+    raw = make_recording()
+    raw["transcript"]["untranscribed"] = [{"start": 3.0, "end": 8.0}]
+    with pytest.raises(ContractError, match=r"needs schema_version"):
+        load_document(json.dumps(raw))
+
+
+def test_missing_speech_cannot_end_before_it_starts() -> None:
+    raw = make_recording()
+    raw["transcript"]["untranscribed"] = [{"start": 8.0, "end": 3.0}]
+    with pytest.raises(ContractError, match="ends"):
+        load_document(json.dumps(raw))

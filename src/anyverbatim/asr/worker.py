@@ -14,7 +14,7 @@ from pathlib import Path
 
 from anyverbatim import atomic, mlx_worker
 from anyverbatim.asr.audio import Audio, frame_energy, load_wav
-from anyverbatim.asr.chunks import Chunk, plan_chunks
+from anyverbatim.asr.chunks import Chunk, Region, cover_pauses, plan_chunks
 from anyverbatim.asr.guard import QualityGuard
 from anyverbatim.asr.models import (
     ERROR_FILE,
@@ -34,6 +34,7 @@ from anyverbatim.asr.protocol import (
     Guard,
     GuardedChunk,
     LanguageDetector,
+    LanguageLimited,
     RawChunk,
 )
 from anyverbatim.asr.registry import build_engine
@@ -85,7 +86,7 @@ def run_request(
     with sink_path.open("a", encoding="utf-8") as sink:
         for job in request.files:
             audio = load_wav(Path(job.wav))
-            chunks = _plan(job, request.engine, audio)
+            chunks, speech = _plan(job, request.engine, audio)
             if runs:
                 finished = [row for (file, _), row in done.items() if file == job.id]
                 if _tiles(finished, chunks):
@@ -102,6 +103,8 @@ def run_request(
                     continue
                 unit = span if runs else session.label(job, audio, span.chunk)
                 row = session.decode(spec.id, job, audio, index, unit)
+                if request.engine.variant.get("mark_untranscribed"):
+                    row = row.model_copy(update={"speech": _within_row(row, speech)})
                 sink.write(row.model_dump_json() + "\n")
                 sink.flush()
                 decoded += 1
@@ -163,6 +166,9 @@ class _Session:
         engine = self._ready()
         chunk, language = unit.chunk, unit.language
         samples = audio.slice(chunk.start, chunk.end)
+        if isinstance(engine, LanguageLimited):
+            declared = self._definition.engine_language(job.language)
+            engine.limit_languages(job.languages if declared is None else (declared,))
         started = time.perf_counter()
         try:
             raw = engine.transcribe(samples, language=language, context=job.context)
@@ -222,15 +228,28 @@ def _absolute(raw: RawChunk, offset: float) -> tuple[Word, ...]:
     return tuple(Word(text=w.text, start=w.start + offset, end=w.end + offset, conf=w.conf) for w in raw.words)
 
 
-def _plan(job: FileJob, definition: EngineDef, audio: Audio) -> list[Chunk]:
+def _within_row(row: ChunkHypothesis, speech: Sequence[Region]) -> tuple[AnomalySpan, ...]:
+    return tuple(
+        AnomalySpan(start=max(r.start, row.start), end=min(r.end, row.end))
+        for r in speech
+        if r.start < row.end and r.end > row.start
+    )
+
+
+def _plan(job: FileJob, definition: EngineDef, audio: Audio) -> tuple[list[Chunk], list[Region]]:
+    """Return the chunks to decode, and the speech they were planned from, if any was looked for."""
     if audio.duration == 0:
-        return []
+        return [], []
     max_chunk_s = definition.spec.max_chunk_s
     if max_chunk_s is None:
-        return [Chunk(0.0, audio.duration)]
+        return [Chunk(0.0, audio.duration)], []
     if job.chunks is not None:
-        return list(job.chunks)
-    return plan_chunks(speech_regions(audio), audio.duration, max_chunk_s=max_chunk_s, frame_energy=frame_energy(audio))
+        return list(job.chunks), []
+    speech = speech_regions(audio)
+    chunks = plan_chunks(speech, audio.duration, max_chunk_s=max_chunk_s, frame_energy=frame_energy(audio))
+    if definition.variant.get("cover_pauses"):
+        chunks = cover_pauses(chunks, max_chunk_s=max_chunk_s)
+    return chunks, speech
 
 
 def pick_language(probabilities: Mapping[str, float], allowed: Sequence[str]) -> tuple[str, float]:

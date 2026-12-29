@@ -4,7 +4,7 @@ from typing import Any, cast
 
 from pydantic import ValidationError
 
-from anyverbatim.contract.models import SCHEMA_VERSION, ContextDocument
+from anyverbatim.contract.models import BASE_SCHEMA_VERSION, SCHEMA_VERSION, ContextDocument
 from anyverbatim.errors import ContractError
 
 SCHEMA_PATH = Path(__file__).with_name("context.v2.schema.json")
@@ -26,11 +26,10 @@ def dump_document(doc: ContextDocument) -> str:
 def load_document(source: Path | str) -> ContextDocument:
     """Read a document from a file (`Path`) or from JSON text (`str`).
 
-    A 1.0 or 1.1 document is upgraded in memory: `video` and `access` become a YouTube `source`, it lists no speakers,
-    and its one language is its `transcript.languages`. Within major 2, an older minor version loads as it is and is
-    reported as the current one, since a minor version only adds optional fields. A newer minor version loads with
-    the fields this reader does not know dropped, which is why it is reported as the current version afterwards;
-    re-saving it discards them. Any other version is refused.
+    A 1.0 or 1.1 document is upgraded in memory to 2.0: `video` and `access` become a YouTube `source`, it lists no
+    speakers, and its one language is its `transcript.languages`. Within major 2, a known minor version loads as it is.
+    A newer one loads with the fields this reader does not know dropped, which is why it is reported as the newest
+    version this reader knows; re-saving it discards them. Any other version is refused.
     """
     text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
     try:
@@ -42,11 +41,10 @@ def load_document(source: Path | str) -> ContextDocument:
     data = cast("dict[str, Any]", raw)
     major, minor = _check_version(data.get("schema_version"))
     if major == 1:
-        data = _upgrade_1x(data)
+        data = {**_upgrade_1x(data), "schema_version": BASE_SCHEMA_VERSION}
     elif minor > _CURRENT_MINOR:
         schema = export_schema()
         data = cast("dict[str, Any]", _prune_unknown(data, schema, schema["$defs"]))
-    if (major, minor) != (_CURRENT_MAJOR, _CURRENT_MINOR):
         data = {**data, "schema_version": SCHEMA_VERSION}
     try:
         return ContextDocument.model_validate(data)

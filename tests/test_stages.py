@@ -7,7 +7,7 @@ import pytest
 from anyverbatim.acquire.captions import CaptionKind, CaptionSegment, CaptionTrack
 from anyverbatim.acquire.metadata import VideoMetadata
 from anyverbatim.asr import registry
-from anyverbatim.asr.models import ChunkHypothesis
+from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis
 from anyverbatim.contract import Access, ContextDocument, Edit, Flag, Word, dump_document, load_document
 from anyverbatim.render import render_markdown
 from anyverbatim.stages import (
@@ -647,3 +647,40 @@ def test_a_row_with_nothing_to_read_takes_no_language_of_its_own() -> None:
     rows = [lid_row(0, "我们今天讨论明年的预算。", 0.0, 6.0, "zh"), lid_row(1, "。", 6.0, 6.5, "en")]
     source = lid_source(rows)
     assert [(s.text, s.language) for s in source.stretches] == [("我们今天讨论明年的预算。。", None)]
+
+
+def test_the_speech_rows_missed_reaches_the_transcript() -> None:
+    def heard(start: float, end: float, word: float, speech: tuple[float, float]) -> ChunkHypothesis:
+        words = (Word(text="好", start=word, end=word + 0.5),)
+        span = AnomalySpan(start=speech[0], end=speech[1])
+        return row("好", start, end, words).model_copy(update={"speech": (span,)})
+
+    # Neither row alone holds the two seconds without a word, or the one second of speech.
+    rows = [heard(0.0, 10.0, 9.0, (9.0, 10.0)), heard(10.0, 20.0, 11.6, (10.0, 10.6))]
+    rows[1] = rows[1].model_copy(update={"chunk": 1})
+
+    result = from_asr_rows(rows, registry.get("c-lid"), None)
+
+    assert [(u.start, u.end) for u in result.untranscribed] == [(9.5, 10.6)]
+
+
+@pytest.mark.parametrize(
+    ("speech", "version", "missing"),
+    [
+        pytest.param((0.0, 30.0), "2.1", [(1.0, 30.0)], id="speech without words"),
+        pytest.param((0.0, 1.0), "2.0", [], id="all of it has words"),
+    ],
+)
+def test_a_document_marks_and_dates_itself_by_the_speech_it_misses(
+    speech: tuple[float, float], version: str, missing: list[tuple[float, float]]
+) -> None:
+    heard = row("大家好。", 0.0, 30.0, (Word(text="大家好。", start=0.0, end=1.0),))
+    heard = heard.model_copy(update={"speech": (AnomalySpan(start=speech[0], end=speech[1]),)})
+    source = from_asr_rows([heard], registry.get("c-lid"), None)
+
+    doc = document(source, source.stretches)
+
+    assert doc.schema_version == version
+    assert [(u.start, u.end) for u in doc.transcript.untranscribed] == missing
+    assert any("got no words" in warning for warning in doc.quality.warnings) == bool(missing)
+    assert ("speech not transcribed" in render_markdown(doc)) == bool(missing)

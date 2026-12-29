@@ -2,7 +2,7 @@ import itertools
 
 import pytest
 
-from anyverbatim.asr.chunks import Chunk, Region, alignment_windows, plan_chunks
+from anyverbatim.asr.chunks import Chunk, Region, alignment_windows, cover_pauses, plan_chunks, unheard
 
 
 def regions(*pairs: tuple[float, float]) -> list[Region]:
@@ -129,3 +129,38 @@ def test_windows_exceed_the_cap_when_no_boundary_is_safe() -> None:
 
 def test_windows_of_nothing() -> None:
     assert alignment_windows([]) == []
+
+
+@pytest.mark.parametrize(
+    ("chunks", "covered"),
+    [
+        pytest.param([(0, 13), (25, 40)], [(0, 25), (25, 40)], id="pause fits the chunk before"),
+        pytest.param([(0, 25), (40, 55)], [(0, 30), (30, 55)], id="shared"),
+        pytest.param([(0, 25), (80, 105)], [(0, 30), (75, 105)], id="longer than both can take"),
+        pytest.param([(0, 30), (30, 60)], [(0, 30), (30, 60)], id="no pause"),
+        pytest.param([(5, 12)], [(5, 12)], id="one chunk"),
+    ],
+)
+def test_pauses_are_decoded_with_a_neighbouring_chunk(
+    chunks: list[tuple[float, float]], covered: list[tuple[float, float]]
+) -> None:
+    extended = cover_pauses([Chunk(a, b) for a, b in chunks], max_chunk_s=30)
+
+    assert [(c.start, c.end) for c in extended] == covered
+
+
+@pytest.mark.parametrize(
+    ("words", "speech", "found"),
+    [
+        pytest.param([(4.0, 4.5)], [(0.0, 10.0)], [(0.0, 4.0), (4.5, 10.0)], id="before and after the words"),
+        pytest.param([(0.0, 8.0)], [(0.0, 10.0)], [(1.0, 10.0)], id="a stretched word covers one second"),
+        pytest.param([(0.0, 1.0), (2.9, 3.5)], [(0.0, 3.5)], [], id="a pause under two seconds"),
+        pytest.param([(9.0, 9.5)], [(1.0, 2.0), (2.5, 2.9)], [(1.0, 2.9)], id="short pieces of speech add up"),
+        pytest.param([(9.0, 9.5)], [(1.0, 1.9)], [], id="under one second of speech"),
+        pytest.param([], [], [], id="silence"),
+    ],
+)
+def test_speech_no_word_covers(
+    words: list[tuple[float, float]], speech: list[tuple[float, float]], found: list[tuple[float, float]]
+) -> None:
+    assert unheard(words, regions(*speech), seconds=10.0) == regions(*found)

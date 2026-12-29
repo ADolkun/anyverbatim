@@ -17,7 +17,9 @@ from pydantic import (
 
 # Readers refuse enum values they do not know, so a new flag kind, origin or source kind needs a new major version;
 # a minor version may only add optional fields.
-SCHEMA_VERSION = "2.0"
+SCHEMA_VERSION = "2.1"
+# A document that uses no field added since says this, so it reads and re-saves as it did before.
+BASE_SCHEMA_VERSION = "2.0"
 
 # An absolute /Users/<name>/ or /home/<name>/ path, but not a URL path such as example.com/home/user/.
 _HOME_PATH = re.compile(r"(?<![\w.~-])/(?:Users|home)/[^/\s]+(?:/|\s|$)")
@@ -193,6 +195,19 @@ class DiarizationRun(_Model):
     params: JsonObject
 
 
+class Untranscribed(_Model):
+    """A stretch of speech the engine gave no words for, in seconds in the source."""
+
+    start: Seconds
+    end: Seconds
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.end < self.start:
+            raise ValueError(f"untranscribed speech ends ({self.end}) before it starts ({self.start})")
+        return self
+
+
 class Transcript(_Model):
     language: str
     # Every language at least one stretch was decoded in, the document's first and the rest by descending speech
@@ -203,6 +218,8 @@ class Transcript(_Model):
     punctuation: Literal["engine", "llm", "caption", "none"]
     correction_llm: str | None
     diarization: DiarizationRun | None
+    # Speech that is missing from the segments, so a reader does not take the text for all that was said.
+    untranscribed: tuple[Untranscribed, ...] = Field(default=(), exclude_if=lambda value: not value)
 
     @field_validator("languages")
     @classmethod
@@ -356,7 +373,7 @@ def _check_partition(label: str, ranges: Sequence[tuple[int, int, int]], segment
 
 
 class ContextDocument(_Model):
-    schema_version: Literal["2.0"]
+    schema_version: Literal["2.0", "2.1"]
     generator: Generator
     created_at: AwareDatetime
     source: Source
@@ -387,7 +404,13 @@ class ContextDocument(_Model):
         self._check_membership()
         self._check_languages()
         self._check_speakers()
+        self._check_version_covers_fields()
         return self
+
+    def _check_version_covers_fields(self) -> None:
+        # A reader of 2.0 drops fields it does not know only from a document that says it is newer.
+        if self.transcript.untranscribed and self.schema_version == BASE_SCHEMA_VERSION:
+            raise ValueError(f"transcript.untranscribed needs schema_version {SCHEMA_VERSION}")
 
     def default_label_owner(self, name: str) -> str | None:
         """Return the id of the speaker whose default label `name` reads as, ignoring case and spacing, else None."""

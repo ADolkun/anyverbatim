@@ -7,7 +7,16 @@ import pytest
 from click.testing import CliRunner
 
 from anyverbatim.cli import main
-from anyverbatim.contract import ContextDocument, Edit, Flag, Segment, TranscriptRun, dump_document
+from anyverbatim.contract import (
+    ContextDocument,
+    Edit,
+    Flag,
+    Segment,
+    TranscriptRun,
+    Untranscribed,
+    Word,
+    dump_document,
+)
 from anyverbatim.render import Unit, render_edited, render_markdown, render_transcript, units
 
 MakeDoc = Callable[..., ContextDocument]
@@ -946,3 +955,100 @@ def test_edited_texts_must_match_the_units(make_doc: MakeDoc, seg: MakeSeg) -> N
     doc = make_doc([seg("one", 0.0, 1.0), seg("two", 1.0, 2.0, paragraph=1)])
     with pytest.raises(ValueError, match="1 texts for 2 units"):
         render_edited(doc, ["One."], NOTE)
+
+
+@pytest.mark.parametrize("render", [render_markdown, render_transcript], ids=["context", "transcript"])
+def test_missing_speech_is_marked_where_it_falls(
+    make_doc: MakeDoc, seg: MakeSeg, render: Callable[[ContextDocument], str]
+) -> None:
+    doc = make_doc(
+        [seg("First part.", 10.0, 20.0, paragraph=0), seg("Last part.", 70.0, 80.0, paragraph=1)],
+        language="en",
+        duration_s=120.0,
+    )
+    gaps = (
+        Untranscribed(start=90.0, end=95.0),
+        Untranscribed(start=2.0, end=6.0),
+        Untranscribed(start=30.0, end=42.0),
+    )
+    marked = doc.model_copy(update={"transcript": doc.transcript.model_copy(update={"untranscribed": gaps})})
+
+    text = render(marked)
+
+    wanted = [
+        "(speech not transcribed, 00:02–00:06)",
+        "First part.",
+        "(speech not transcribed, 00:30–00:42)",
+        "Last part.",
+        "(speech not transcribed, 01:30–01:35)",
+    ]
+    assert [text.index(part) for part in wanted] == sorted(text.index(part) for part in wanted)
+    assert "not transcribed" not in render(doc)
+
+
+@pytest.mark.parametrize("render", [render_markdown, render_transcript], ids=["context", "transcript"])
+def test_a_mark_inside_a_sentence_stands_before_the_word_that_follows_the_missing_speech(
+    make_doc: MakeDoc, seg: MakeSeg, render: Callable[[ContextDocument], str]
+) -> None:
+    words = tuple(Word(text=t, start=s, end=s + 0.5) for t, s in (("We", 0.0), ("left", 1.0), ("early.", 9.0)))
+    doc = make_doc([seg("We left early.", 0.0, 9.5).model_copy(update={"words": words})], language="en")
+    gap = Untranscribed(start=3.0, end=8.0)
+    marked = doc.model_copy(update={"transcript": doc.transcript.model_copy(update={"untranscribed": (gap,)})})
+
+    assert "We left *(speech not transcribed, 00:03–00:08)* early." in render(marked)
+
+
+def test_an_edited_paragraph_is_followed_by_the_mark_that_falls_inside_it(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    words = tuple(Word(text=t, start=s, end=s + 0.5) for t, s in (("We", 0.0), ("left", 1.0), ("early.", 9.0)))
+    doc = make_doc(
+        [
+            seg("We left early.", 0.0, 9.5, paragraph=0).model_copy(update={"words": words}),
+            seg("Then lunch.", 20.0, 22.0, paragraph=1),
+        ],
+        language="en",
+    )
+    gap = Untranscribed(start=3.0, end=8.0)
+    marked = doc.model_copy(update={"transcript": doc.transcript.model_copy(update={"untranscribed": (gap,)})})
+
+    text = render_edited(marked, ["We left.", "Lunch."], "note")
+
+    assert "We left.\n\n*(speech not transcribed, 00:03–00:08)*\n\nLunch." in text
+
+
+@pytest.mark.parametrize(
+    ("start", "above"),
+    [pytest.param(80.0, True, id="lost before the chapter began"), pytest.param(92.0, False, id="lost inside it")],
+)
+def test_a_mark_stands_on_the_side_of_a_chapter_heading_where_the_speech_was_lost(
+    make_doc: MakeDoc, seg: MakeSeg, start: float, above: bool
+) -> None:
+    doc = make_doc(
+        [seg("First.", 0.0, 5.0, paragraph=0, chapter=0), seg("Second.", 100.0, 105.0, paragraph=1, chapter=1)],
+        language="en",
+        chapters={0: "One", 1: "Two"},
+    )
+    heading = doc.chapters[1].model_copy(update={"start": 90.0})
+    gap = Untranscribed(start=start, end=start + 6)
+    marked = doc.model_copy(
+        update={
+            "chapters": (doc.chapters[0], heading),
+            "transcript": doc.transcript.model_copy(update={"untranscribed": (gap,)}),
+        }
+    )
+
+    text = render_markdown(marked)
+
+    assert (text.index("speech not transcribed") < text.index("Two")) == above
+
+
+def test_a_mark_inside_chinese_opens_its_emphasis_and_leaves_the_footnote_on_its_word(
+    make_doc: MakeDoc, seg: MakeSeg, flag: MakeFlag
+) -> None:
+    words = tuple(Word(text=t, start=s, end=s + 0.5) for t, s in (("好", 0.0), ("的", 9.0)))
+    noted = seg("好的", 0.0, 9.5, flags=[flag("low_confidence", "好的", "好", note="low")])
+    doc = make_doc([noted.model_copy(update={"words": words})], language="zh")
+    gap = Untranscribed(start=3.0, end=8.0)
+    marked = doc.model_copy(update={"transcript": doc.transcript.model_copy(update={"untranscribed": (gap,)})})
+
+    assert "好[^1] *(speech not transcribed, 00:03–00:08)* 的" in render_markdown(marked)
+    assert "好 *(speech not transcribed, 00:03–00:08)* 的" in render_transcript(marked)

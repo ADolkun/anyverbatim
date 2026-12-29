@@ -19,7 +19,7 @@ from pydantic import JsonValue, ValidationError
 from anyverbatim import atomic, config, pipeline, proc, speakers, store
 from anyverbatim.acquire import local
 from anyverbatim.acquire.session import BatchReport
-from anyverbatim.asr import registry
+from anyverbatim.asr import capacity, registry
 from anyverbatim.asr import runner as asr_runner
 from anyverbatim.asr.models import (
     FINGERPRINT_FILE,
@@ -30,6 +30,7 @@ from anyverbatim.asr.models import (
     RunMetrics,
     WorkerRequest,
 )
+from anyverbatim.asr.protocol import EngineDef
 from anyverbatim.asr.runner import WorkerResult
 from anyverbatim.cli import main
 from anyverbatim.contract import ContextDocument, RecordingSource, Word, load_document
@@ -277,7 +278,7 @@ def test_a_recording_end_to_end_gives_a_2_0_document_markdown_and_index(
     assert path.read_text(encoding="utf-8") == "alpha\n.m4a\n", "the source file is never modified"
 
     (request,) = worker.calls
-    assert request.engine.spec.id == "w-runs-lid"
+    assert request.engine.spec.id == "c-lid"
     assert request.files[0] == FileJob(id=rec_id(), wav=str(rdir / "audio.wav"), language=None, languages=("zh", "en"))
     assert [e.stage for e in events] == [
         "fetch",
@@ -431,7 +432,7 @@ def test_the_default_engine_follows_whether_the_language_is_known_and_an_explici
 ) -> None:
     chosen = settings(session_kit, kind)
     assert chosen.engine("en")[0].spec.id == "w-prod"
-    assert chosen.engine(None)[0].spec.id == "w-runs-lid"
+    assert chosen.engine(None)[0].spec.id == "c-lid"
     explicit = settings(session_kit, kind, engine="w-vad")
     assert {explicit.engine("en")[0].spec.id, explicit.engine(None)[0].spec.id} == {"w-vad"}
 
@@ -467,9 +468,26 @@ def test_a_forced_language_keeps_w_prod_and_the_keys_it_had_without_languages(
     )
 
 
-def test_a_youtube_video_without_a_declared_language_gets_w_runs_lid_with_zh_and_en(session_kit: SessionKit) -> None:
+@pytest.mark.parametrize(
+    ("languages", "engine"),
+    [
+        (("zh-CN", "en"), "c-lid"),
+        (("zh",), "c-lid"),
+        (("en",), "c-lid"),
+        (("es", "en"), "w-runs-lid"),
+        (("zh", "en", "ja"), "w-runs-lid"),
+        (("es",), "w-runs-lid"),
+    ],
+)
+def test_only_a_mandarin_and_english_set_gets_c_lid(
+    session_kit: SessionKit, languages: tuple[str, ...], engine: str
+) -> None:
+    assert settings(session_kit, "recording", languages=languages).engine(None)[0].spec.id == engine
+
+
+def test_a_youtube_video_without_a_declared_language_gets_c_lid_with_zh_and_en(session_kit: SessionKit) -> None:
     youtube = settings(session_kit, "youtube")
-    assert youtube.engine(None) == (registry.get("w-runs-lid"), ("zh", "en"))
+    assert youtube.engine(None) == (registry.get("c-lid"), ("zh", "en"))
     key, plain = asr_keys(session_kit, "youtube")
     assert key != plain, "its stretches keep their languages, which is part of its key"
     any_language = settings(session_kit, "youtube", languages=())
@@ -478,17 +496,17 @@ def test_a_youtube_video_without_a_declared_language_gets_w_runs_lid_with_zh_and
     assert key == plain, "read by the document's language, as before"
 
 
-def test_a_recording_defaults_to_w_runs_lid_with_zh_and_en_and_sends_them_to_the_worker(
+def test_a_recording_defaults_to_c_lid_with_zh_and_en_and_sends_them_to_the_worker(
     session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path
 ) -> None:
     chosen = settings(session_kit, "recording")
-    assert chosen.engine(None) == (registry.get("w-runs-lid"), ("zh", "en"))
+    assert chosen.engine(None) == (registry.get("c-lid"), ("zh", "en"))
     key, plain = asr_keys(session_kit, "recording")
     assert key != plain, "the stretch languages are part of its key"
 
     run_files(session_kit, [media.add(tmp_path / "meeting.m4a")])
     (request,) = worker.calls
-    assert request.engine.spec.id == "w-runs-lid"
+    assert request.engine.spec.id == "c-lid"
     assert request.files[0].languages == ("zh", "en")
     assert request.files[0].language is None
 
@@ -529,8 +547,8 @@ BEFORE_DEFAULT = {
     [
         ("recording_forced_zh", "recording", "zh", {"language": "zh"}),
         ("recording_any", "recording", None, {"languages": ()}),
-        ("recording_zh_en", "recording", None, {"languages": ("zh", "en")}),
-        ("recording_zh_en", "recording", None, {}),
+        ("recording_zh_en", "recording", None, {"engine": "w-runs-lid", "languages": ("zh", "en")}),
+        ("recording_zh_en", "recording", None, {"engine": "w-runs-lid"}),
         ("youtube_undeclared", "youtube", None, {"languages": ()}),
         ("youtube_declared_en", "youtube", "en", {}),
         ("youtube_declared_en", "youtube", "en", {"languages": ()}),
@@ -591,8 +609,94 @@ def test_a_recording_made_with_any_language_is_decoded_again_under_the_default_a
     report, _, events = run_files(session_kit, [path])
     assert report.exit_code == 0
     assert "asr" in [e.stage for e in events]
-    assert [r.engine.spec.id for r in worker.calls] == ["w-prod", "w-runs-lid"]
+    assert [r.engine.spec.id for r in worker.calls] == ["w-prod", "c-lid"]
     assert len(diarizer.calls) == 1, "diarization is keyed by the source alone"
+
+
+def cannot_run(monkeypatch: pytest.MonkeyPatch, reason: str | None) -> None:
+    def answer(definition: EngineDef, _cap: int | None) -> str | None:
+        assert definition.spec.id == "c-lid"
+        return reason
+
+    monkeypatch.setattr(capacity, "why_not", answer)
+
+
+def test_where_cohere_cannot_run_whisper_does_and_the_document_says_so(
+    session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = media.add(tmp_path / "meeting.m4a")
+    cannot_run(monkeypatch, "no room")
+
+    report, (result,), _ = run_files(session_kit, [path])
+
+    assert report.exit_code == 0
+    assert [r.engine.spec.id for r in worker.calls] == ["w-runs-lid"]
+    (notice,) = [n for n in result.notices if "c-lid" in n]
+    assert "no room" in notice
+    assert "translation" in notice
+
+    _, _, events = run_files(session_kit, [path])
+    assert [e.stage for e in events] == ["skip"], "kept while Cohere still cannot run"
+
+    cannot_run(monkeypatch, None)
+    run_files(session_kit, [path])
+    assert [r.engine.spec.id for r in worker.calls] == ["w-runs-lid", "c-lid"], "redone once Cohere can run"
+
+
+def test_a_document_made_with_cohere_is_not_redone_where_it_can_no_longer_run(
+    session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = media.add(tmp_path / "meeting.m4a")
+    run_files(session_kit, [path])
+    cannot_run(monkeypatch, "no room")
+
+    _, _, events = run_files(session_kit, [path])
+
+    assert [e.stage for e in events] == ["skip"]
+    assert [r.engine.spec.id for r in worker.calls] == ["c-lid"]
+
+
+def test_a_text_change_reuses_coheres_decode_where_it_can_no_longer_run(
+    session_kit: SessionKit, media: Media, worker: Worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def asked(_definition: EngineDef, _cap: int | None) -> str:
+        raise AssertionError("nothing needs decoding, so nothing should look for the model")
+
+    path = media.add(tmp_path / "meeting.m4a")
+    run_files(session_kit, [path])
+    monkeypatch.setattr(capacity, "why_not", asked)
+
+    changed = config.load_options(overrides={"text": {"fillers": "keep"}})
+    report, (result,), events = run_files(session_kit, [path], changed)
+
+    assert report.exit_code == 0
+    assert "skip" not in [e.stage for e in events]
+    assert [r.engine.spec.id for r in worker.calls] == ["c-lid"]
+    assert not [n for n in result.notices if "c-lid" in n]
+    assert load_document(session_kit.out / rec_id() / "context.json").transcript.runs[0].engine == "c-lid"
+    _, _, events = run_files(session_kit, [path], changed)
+    assert [e.stage for e in events] == ["skip"]
+
+
+def test_an_engine_asked_for_by_name_is_not_swapped(session_kit: SessionKit, monkeypatch: pytest.MonkeyPatch) -> None:
+    cannot_run(monkeypatch, "no room")
+
+    assert settings(session_kit, "recording", engine="c-lid").engine(None)[0].spec.id == "c-lid"
+    assert settings(session_kit, "recording", languages=("es",)).engine(None)[0].spec.id == "w-runs-lid"
+    assert settings(session_kit, "recording", languages=("es",)).engine_notice(None) is None
+
+
+def test_a_source_with_a_known_language_never_asks_whether_cohere_can_run(
+    session_kit: SessionKit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def asked(_definition: EngineDef, _cap: int | None) -> str:
+        raise AssertionError("looked for the model")
+
+    monkeypatch.setattr(capacity, "why_not", asked)
+    chosen = settings(session_kit, "youtube")
+
+    assert chosen.engine("en")[0].spec.id == "w-prod"
+    assert chosen.engine_notice("en") is None
 
 
 @pytest.mark.parametrize(

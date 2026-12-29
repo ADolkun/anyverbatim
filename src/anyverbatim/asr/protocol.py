@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
@@ -140,6 +140,15 @@ class LanguageDetector(Protocol):
 
     def detect_language(self, audio: NDArray[np.float32]) -> Mapping[str, float]:
         """Return the probability of every language the engine knows, keyed by its code."""
+        ...
+
+
+@runtime_checkable
+class LanguageLimited(Protocol):
+    """An engine that may decode a chunk in a language it picks itself, so it has to be told which are allowed."""
+
+    def limit_languages(self, languages: Sequence[str]) -> None:
+        """Keep to `languages` for the audio handed over from now on; empty allows any."""
         ...
 
 
