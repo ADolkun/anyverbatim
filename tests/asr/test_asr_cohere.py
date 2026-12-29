@@ -61,13 +61,14 @@ class Model:
 class Fallback:
     text: str = "whisper heard this"
     calls: list[str | None] = field(default_factory=list)
+    sounds: dict[str, float] = field(default_factory=lambda: {"zh": 0.9})
 
     def load(self) -> None:
         pass
 
     def detect_language(self, audio: NDArray[np.float32]) -> dict[str, float]:
         assert audio.size
-        return {"zh": 0.9}
+        return self.sounds
 
     def transcribe(self, audio: NDArray[np.float32], *, language: str | None, context: AsrContext | None) -> RawChunk:
         assert audio.size
@@ -247,6 +248,44 @@ def test_words_concatenate_to_the_text(text: str, timed: list[str], words: list[
     assert cut is not None
     assert "".join(w.text for w in cut) == text
     assert [w.text for w in cut] == words
+
+
+@pytest.mark.parametrize(
+    ("heard", "shown"), [("we will meet on monday", "We will meet on Monday."), ("so long and farewell", None)]
+)
+def test_a_stretch_is_read_again_only_where_both_engines_agree(
+    monkeypatch: pytest.MonkeyPatch, heard: str, shown: str | None
+) -> None:
+    fallback = Fallback(heard)
+    built = engine(monkeypatch, Model(said("We will meet on Monday.")), fallback)
+
+    assert built.reread(np.zeros(16_000, dtype=np.float32)) == shown
+
+
+@pytest.mark.parametrize(
+    ("limit", "sounds", "read", "language"),
+    [
+        pytest.param((), {"en": 0.6, "zh": 0.4}, "We will meet on Monday.", "en", id="english"),
+        pytest.param((), {"en": 0.4, "zh": 0.6}, "We will meet on Monday.", "zh", id="mandarin"),
+        pytest.param(("zh",), {"en": 0.4, "zh": 0.6}, "We will meet on Monday.", "zh", id="forced"),
+        pytest.param(("en",), {"en": 0.4, "zh": 0.6}, "We will meet on Monday.", None, id="forced, sounds otherwise"),
+        pytest.param((), {"de": 0.5, "en": 0.4}, "We will meet on Monday.", None, id="another language first"),
+        pytest.param(("de",), {"de": 0.9}, "We will meet on Monday.", None, id="forced to one Cohere has not"),
+        pytest.param((), {}, "We will meet on Monday.", None, id="nothing detected"),
+        pytest.param((), {"en": 0.9}, "", None, id="nothing read"),
+    ],
+)
+def test_a_stretch_is_read_only_in_the_language_it_sounds_most_like(
+    monkeypatch: pytest.MonkeyPatch, limit: tuple[str, ...], sounds: dict[str, float], read: str, language: str | None
+) -> None:
+    model, fallback = Model(said(read)), Fallback("we will meet on monday", sounds=sounds)
+    built = engine(monkeypatch, model, fallback)
+    built.limit_languages(limit)
+
+    shown = built.reread(np.zeros(16_000, dtype=np.float32))
+
+    assert shown == (None if language is None else read)
+    assert fallback.calls == ([] if language is None else [language])
 
 
 def test_a_variant_without_the_fallback_model_is_refused() -> None:

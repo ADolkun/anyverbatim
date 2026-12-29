@@ -864,6 +864,24 @@ def test_a_2_1_document_cannot_say_speech_may_be_another_language(where: str) ->
         load_document(json.dumps(raw))
 
 
+def test_an_unsure_reading_survives_a_reload() -> None:
+    raw = make_recording()
+    raw["schema_version"] = "2.3"
+    raw["transcript"]["untranscribed"] = [{"start": 3.0, "end": 8.0, "unclear": "we meet on monday"}]
+    doc = load_document(json.dumps(raw))
+
+    assert load_document(dump_document(doc)) == doc
+    assert [u.unclear for u in doc.transcript.untranscribed] == ["we meet on monday"]
+
+
+def test_a_2_2_document_cannot_hold_an_unsure_reading() -> None:
+    raw = make_recording()
+    raw["schema_version"] = "2.2"
+    raw["transcript"]["untranscribed"] = [{"start": 3.0, "end": 8.0, "unclear": "we meet on monday"}]
+    with pytest.raises(ContractError, match=r"need schema_version 2\.3"):
+        load_document(json.dumps(raw))
+
+
 def test_a_2_0_document_cannot_list_missing_speech() -> None:
     raw = make_recording()
     raw["transcript"]["untranscribed"] = [{"start": 3.0, "end": 8.0}]

@@ -128,7 +128,7 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 - 0.1.0 is the first release with a declared surface.
 - Before 1.0, a minor release may break the surface. Every break is listed below and in the release notes. A patch release never breaks it.
 - 1.0 follows once an application has run on this surface and the recordings milestone has settled.
-- The contract version is independent of the package version: it is 2.2 now, and later optional fields become 2.x. A document says the lowest version that has every field it uses. See the README's [contract section](../README.md#contract-2x).
+- The contract version is independent of the package version: it is 2.3 now, and later optional fields become 2.x. A document says the lowest version that has every field it uses. See the README's [contract section](../README.md#contract-2x).
 
 ## Breaking changes
 
@@ -139,6 +139,8 @@ A recording, or a video that declares no language, now defaults to `c-lid` inste
 Speech that `c-lid` got no words for is listed in `document.transcript.untranscribed` (contract 2.1) and marked in the markdown. A reader that validates against an older copy of the schema refuses such a document; `load_document` of an older release reads it without the list.
 
 Segments and untranscribed stretches that sound like a language outside `languages` carry `maybe_other_language = True` (contract 2.2), and the markdown labels them unsure. An application that quotes or summarizes a transcript should not present such a segment as what was said. The next `run` or `process` that selects a `c-lid` document made before this decodes it again: a few words can differ, and speaker names can be dropped with a warning.
+
+An untranscribed stretch can carry `unclear` (contract 2.3): what two engines read, and largely agreed on, when they were given that audio alone. It can be made up or a translation. Show it only as unsure, and never as part of the transcript's text. The next `run` or `process` that selects a `c-lid` document made before this decodes it again.
 
 - **Model and memory.** The first such run downloads Cohere Transcribe 2 (2.6 GB). The speech worker needs a memory cap of 10 GiB. Without the memory, the disk room or the download, `process` returns a `w-runs-lid` document and its notices say why.
 - **Existing documents.** Where `languages` holds only `zh` and `en`, those made with `w-runs-lid` by default are not current any more. The next `run` or `process` that selects one decodes it again, keeps the diarization, asks the LLM again for the batches whose text changed, and drops speaker names with a warning. A recording needs its file passed again; `memos:new` never selects a finished memo. Where `c-lid` cannot run, they stay current.

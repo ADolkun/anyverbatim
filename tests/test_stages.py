@@ -7,7 +7,7 @@ import pytest
 from anyverbatim.acquire.captions import CaptionKind, CaptionSegment, CaptionTrack
 from anyverbatim.acquire.metadata import VideoMetadata
 from anyverbatim.asr import registry
-from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis, LanguageScore
+from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis, LanguageScore, UnsureReading
 from anyverbatim.contract import Access, ContextDocument, Edit, Flag, Word, dump_document, load_document
 from anyverbatim.render import render_markdown
 from anyverbatim.stages import (
@@ -20,6 +20,7 @@ from anyverbatim.stages import (
     from_captions,
     normalize,
     numerals,
+    simplified_gaps,
     with_results,
     word_confidence,
     youtube_source,
@@ -687,6 +688,21 @@ def test_the_speech_rows_missed_reaches_the_transcript() -> None:
     result = from_asr_rows(rows, registry.get("c-lid"), None)
 
     assert [(u.start, u.end) for u in result.untranscribed] == [(9.5, 10.6)]
+    assert result.untranscribed[0].unclear is None
+
+    reading = UnsureReading(start=9.5, end=10.6, text="we meet on monday")
+    rows[0] = rows[0].model_copy(update={"unclear": (reading,)})
+    read = from_asr_rows(rows, registry.get("c-lid"), None)
+    doc = document(read, read.stretches)
+
+    assert doc.schema_version == "2.3"
+    assert [u.unclear for u in doc.transcript.untranscribed] == ["we meet on monday"]
+    assert "we meet on monday" not in "".join(segment.text for segment in doc.segments)
+
+    traditional = tuple(gap.model_copy(update={"unclear": "下週一開會"}) for gap in read.untranscribed)
+    converted = simplified_gaps(read.model_copy(update={"untranscribed": traditional}))
+    assert [gap.unclear for gap in converted.untranscribed] == ["下周一开会"]
+    assert simplified_gaps(result) == result
 
 
 @pytest.mark.parametrize(

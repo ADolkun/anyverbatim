@@ -20,7 +20,7 @@ from pydantic import JsonValue
 
 from anyverbatim.asr.engines import whisper_mlx
 from anyverbatim.asr.protocol import AsrContext, Engine, EngineSpec, LanguageDetector, RawChunk
-from anyverbatim.asr.quality import is_looping
+from anyverbatim.asr.quality import HESITATIONS, is_looping, readings_agree
 from anyverbatim.contract.models import Word
 from anyverbatim.errors import ConfigError, DependencyError
 
@@ -37,8 +37,6 @@ _MAX_TOKENS = 1024
 _MIN_HAN = 4
 _KEPT_ENGLISH = 0.3
 _HAN = re.compile("[\u3400-\u9fff]")
-# "um" and "uh" come out as these from the Chinese token on English speech, so they say nothing about Mandarin.
-_HESITATIONS = frozenset("嗯啊呃哦诶唉哎哇呀噢欸")
 _ENGLISH_WORD = re.compile("[A-Za-z']+")
 # A Han character, or a run of anything else, within one timed word.
 _TIMED_UNIT = re.compile("[\u3400-\u9fff]|[^\u3400-\u9fff]+")
@@ -84,6 +82,19 @@ class CohereEngine(Engine):
 
     def limit_languages(self, languages: Sequence[str]) -> None:
         self._allowed = LANGUAGES & set(languages) if languages else LANGUAGES
+
+    def reread(self, audio: NDArray[np.float32]) -> str | None:
+        """Return Cohere's reading of `audio` when Whisper, reading it too, holds the same words."""
+        probabilities = self._fallback.detect_language(audio)
+        language = max(probabilities, key=lambda code: probabilities[code], default="")
+        # Read in a configured language, speech that sounds most like another one could only mislead.
+        if language not in self._allowed:
+            return None
+        text, _ = self._decode(audio, language)
+        if not text:
+            return None
+        other = self._fallback.transcribe(audio, language=language, context=None)
+        return text if readings_agree(text, other.text) else None
 
     @override
     def transcribe(self, audio: NDArray[np.float32], *, language: str | None, context: AsrContext | None) -> RawChunk:
@@ -203,7 +214,7 @@ def _opening(text: str, at: int) -> int:
 
 
 def _mandarin(text: str) -> int:
-    return sum(character not in _HESITATIONS for character in _HAN.findall(text))
+    return sum(character not in HESITATIONS for character in _HAN.findall(text))
 
 
 def create(spec: EngineSpec, variant: Mapping[str, JsonValue]) -> CohereEngine:

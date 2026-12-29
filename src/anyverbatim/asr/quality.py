@@ -6,6 +6,7 @@ compared word by word, while Mandarin has no word separators and ASR output punc
 inconsistently, so every separator is dropped before matching.
 """
 
+import difflib
 import re
 import unicodedata
 import zlib
@@ -38,6 +39,38 @@ _CJK = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
 _REPETITION_UNIT = re.compile(r"[㐀-䶿一-鿿豈-﫿]|[^\W㐀-䶿一-鿿豈-﫿]+")
 # In the measured readings, speech repeated a word at most 9 times and a looping decoder at least 51 times.
 _LOOP_REPEATS = 20
+# "um" and "uh" come out as these from Cohere's Chinese token on English speech.
+HESITATIONS = frozenset("嗯啊呃哦诶唉哎哇呀噢欸")
+_FILLERS = HESITATIONS | frozenset(("um", "uh", "mm", "mhm", "hmm", "huh", "ah", "oh", "eh", "er"))
+# Two readings of a short stretch hold up when they share this much; shorter agreements are what decoders make up.
+_AGREED_UNITS = 4
+_AGREED_SHARE = 0.5
+_UNSURE_REPEATS = 4
+_APOSTROPHE = re.compile(r"(?<=[^\W\d_])['’](?=[^\W\d_])")
+# What speech models write over noise; a reading holding one is not shown even where both readings have it.
+_STOCK_PHRASES = (
+    "thank you",
+    "thanks",
+    "love you",
+    "subscribe",
+    "see you next",
+    "see you in the next",
+    "see you guys",
+    "like and share",
+    "bye bye",
+    "谢谢",
+    "感谢",
+    "订阅",
+    "点赞",
+    "字幕",
+    "下次再见",
+    "謝謝",
+    "感謝",
+    "訂閱",
+    "點贊",
+    "點讚",
+    "下次再見",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +247,24 @@ def is_looping(text: str) -> bool:
     """Whether any run of up to eight CJK characters or other words is a decoder loop."""
     units = _REPETITION_UNIT.findall(unicodedata.normalize("NFKC", text).casefold())
     return bool(repetition_runs(units, min_repeats=_LOOP_REPEATS))
+
+
+def readings_agree(first: str, second: str) -> bool:
+    """Whether two readings of one stretch hold the same words, and neither loops or holds a stock phrase."""
+    units: list[list[str]] = []
+    for text in (first, second):
+        # A contraction is one word.
+        folded = _APOSTROPHE.sub("", unicodedata.normalize("NFKC", text)).casefold()
+        found = _REPETITION_UNIT.findall(folded)
+        if repetition_runs(found, min_repeats=_UNSURE_REPEATS, max_period=len(found) // _UNSURE_REPEATS):
+            return False
+        said = " ".join(found)
+        if any(f" {' '.join(_REPETITION_UNIT.findall(phrase))} " in f" {said} " for phrase in _STOCK_PHRASES):
+            return False
+        units.append([unit for unit in found if unit not in _FILLERS])
+    matcher = difflib.SequenceMatcher(None, units[0], units[1], autojunk=False)
+    shared = sum(block.size for block in matcher.get_matching_blocks())
+    return shared >= _AGREED_UNITS and 2 * shared >= _AGREED_SHARE * (len(units[0]) + len(units[1]))
 
 
 def repetition_spans(normalized: str) -> list[tuple[int, int, int]]:

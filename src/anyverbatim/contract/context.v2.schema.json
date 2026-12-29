@@ -569,7 +569,8 @@
       "enum": [
         "2.0",
         "2.1",
-        "2.2"
+        "2.2",
+        "2.3"
       ],
       "type": "string"
     },
@@ -943,6 +944,18 @@
           "default": false,
           "title": "Maybe Other Language",
           "type": "boolean"
+        },
+        "unclear": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unclear"
         }
       },
       "required": [

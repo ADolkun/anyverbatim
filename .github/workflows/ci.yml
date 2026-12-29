@@ -41,7 +41,7 @@ jobs:
       - run: make check PYTEST_ARGS='-m "not macos" --cov-fail-under=95'
       - name: Coverage summary
         if: ${{ !cancelled() }}
-        run: uv run --no-sync coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+        run: uv run --no-sync coverage report --fail-under=95 --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - name: Say where the macOS tests run
         if: github.event_name == 'pull_request'
         env:
