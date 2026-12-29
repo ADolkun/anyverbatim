@@ -85,10 +85,11 @@ class CohereEngine(Engine):
 
     def reread(self, audio: NDArray[np.float32]) -> str | None:
         """Return Cohere's reading of `audio` when Whisper, reading it too, holds the same words."""
-        if not self._allowed:
-            return None
         probabilities = self._fallback.detect_language(audio)
-        language = max(sorted(self._allowed), key=lambda code: probabilities.get(code, 0.0))
+        language = max(probabilities, key=lambda code: probabilities[code], default="")
+        # Read in a configured language, speech that sounds most like another one could only mislead.
+        if language not in self._allowed:
+            return None
         text, _ = self._decode(audio, language)
         if not text:
             return None

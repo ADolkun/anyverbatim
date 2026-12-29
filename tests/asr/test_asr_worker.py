@@ -574,7 +574,21 @@ def test_speech_without_words_is_read_again(
 
 
 @pytest.mark.macos
-def test_a_reading_goes_on_the_row_it_starts_in_and_leaves_the_text_alone(
+def test_each_file_keeps_its_own_readings(tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 9.0)]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    engine = definition(mark_untranscribed=True, reread_untranscribed=True, reread="monday")
+
+    worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav)), FileJob(id="f2", wav=str(wav)), engine=engine))
+
+    kept = {(row.file, (r.start, r.end)) for row in rows(tmp_path) for r in row.unclear}
+    assert kept == {("f1", (1.0, 9.0)), ("f2", (1.0, 9.0))}
+
+
+@pytest.mark.macos
+def test_a_reading_goes_on_the_row_its_middle_falls_in_and_leaves_the_text_alone(
     tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def speech(_audio: object) -> list[Region]:
@@ -592,7 +606,7 @@ def test_a_reading_goes_on_the_row_it_starts_in_and_leaves_the_text_alone(
     assert [row.model_copy(update={"unclear": ()}) for row in got] == rows(tmp_path / "marked")
     readings = [(row, r) for row in got for r in row.unclear]
     assert readings
-    assert all(row.start <= r.start < row.end for row, r in readings)
+    assert all(row.start <= (r.start + r.end) / 2 < row.end for row, r in readings)
 
 
 @pytest.mark.macos

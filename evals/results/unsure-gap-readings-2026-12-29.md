@@ -8,17 +8,19 @@ Han character or a word; hesitations do not count towards agreement.
 
 ## Rule (written before any scoring)
 
-1. Text outside the marks is identical to main's.
-2. Every unit of every reading is judged against the reference in and 2 s around the stretch: said, translated, or
-   made up. More than 20% made up leaves the reading out of the product. Under 10 readings the share is not judged.
+1. Text outside the marks is identical to main's. Any difference fails.
+2. Every unit of every reading is judged against the reference in and 2 s around the stretch: right (said, in that
+   language), translated, or made up. More than 20% made up leaves the reading out of the product. Under 10 readings in
+   all, the share is not judged: report the counts and ask.
 3. A loop or a stock phrase in any shown reading fails.
+4. The owner's own recordings: every reading is listed and reported privately, never here.
 
 The agreement thresholds were not tuned on any of the audio below.
 
 ## Public audio
 
-The first 18 meetings and sessions (6 AMI, 8 AliMeeting, 4 ASCEND test; 8.5 h) gave only 8 readings. The amount of
-further audio was then fixed before reading any of it: every ASCEND train clip, joined into 62 ten-minute recordings
+The first 18 meetings and sessions (6 AMI, 8 AliMeeting, 4 ASCEND test; 8.5 h) gave only 8 readings, under rule 2's
+ten. The counts were reported, and the amount of further audio was then fixed before reading any of it: every ASCEND train clip, joined into 62 ten-minute recordings
 (10.3 h). Both were judged together. The judge was Claude, one pass.
 
 | | readings | units | said | translated | made up |

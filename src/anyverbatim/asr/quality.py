@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from anyverbatim.contract.models import Word
+from anyverbatim.text.clean import to_simplified
 
 DEFAULT_MAX_GAP_S = 30.0
 # Whisper's own fallback threshold: text that zlib shrinks this much is a loop, not speech.
@@ -46,14 +47,17 @@ _FILLERS = HESITATIONS | frozenset(("um", "uh", "mm", "mhm", "hmm", "huh", "ah",
 _AGREED_UNITS = 4
 _AGREED_SHARE = 0.5
 _UNSURE_REPEATS = 4
+_APOSTROPHE = re.compile(r"(?<=[^\W\d_])['’](?=[^\W\d_])")
 # What speech models write over noise; a reading holding one is not shown even where both readings have it.
 _STOCK_PHRASES = (
     "thank you",
-    "thanks for",
+    "thanks",
     "love you",
     "subscribe",
     "see you next",
     "see you in the next",
+    "see you guys",
+    "like and share",
     "bye bye",
     "谢谢",
     "感谢",
@@ -244,8 +248,10 @@ def readings_agree(first: str, second: str) -> bool:
     """Whether two readings of one stretch hold the same words, and neither loops or holds a stock phrase."""
     units: list[list[str]] = []
     for text in (first, second):
-        found = _REPETITION_UNIT.findall(unicodedata.normalize("NFKC", text).casefold())
-        if repetition_runs(found, min_repeats=_UNSURE_REPEATS):
+        # A contraction is one word, and the stock phrases are listed in Simplified script.
+        folded = _APOSTROPHE.sub("", to_simplified(unicodedata.normalize("NFKC", text))).casefold()
+        found = _REPETITION_UNIT.findall(folded)
+        if repetition_runs(found, min_repeats=_UNSURE_REPEATS, max_period=len(found) // _UNSURE_REPEATS):
             return False
         said = " ".join(found)
         if any(f" {' '.join(_REPETITION_UNIT.findall(phrase))} " in f" {said} " for phrase in _STOCK_PHRASES):

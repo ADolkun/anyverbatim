@@ -1562,7 +1562,7 @@ class _Transcription:
         began = time.monotonic()
         document = build_document(
             info=prepared.info,
-            source=source,
+            source=stages.simplified_gaps(source) if settings.text.script == "zh-Hans" else source,
             stretches=displayed,
             chapters=settings.text.chapters != "none",
             created_at=settings.clock(),

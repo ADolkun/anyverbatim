@@ -389,7 +389,7 @@ Not yet:
 - A speaker count hint for the diarizer
 - Voice Memos listing, speaker naming and folder expansion in the library; they stay CLI features
 - Mandarin and English written as a translation: often where `c-lid` cannot run, and still sometimes with it; decoding each Whisper run with both language tokens [did not clear its pre-registered rule](evals/results/two-token-2026-11-16.md)
-- Speech where one passage holds both languages can be left out by `c-lid`: the transcript marks where, and does not recover it ([#114](https://github.com/ADolkun/anyverbatim/issues/114))
+- Speech where one passage holds both languages can be left out by `c-lid`: the transcript marks where, and at most shows an unsure reading of it ([#114](https://github.com/ADolkun/anyverbatim/issues/114))
 - Speech in a third language is not transcribed by `c-lid`: it labels what it can tell apart as unsure ([evaluation](evals/results/language-labels-2026-12-29.md))
 - Checking correction against a video's manual captions: the uploaders' captions in the evaluation repeated the recognizer's errors, so vetoing fixes they contradict and taking their spelling of names [did not clear their pre-registered rules](evals/results/corroboration-2026-11-17.md)
 

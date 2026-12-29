@@ -124,6 +124,15 @@ class Transcribed(_Model):
     untranscribed: tuple[Untranscribed, ...] = Field(default=(), exclude_if=lambda value: not value)
 
 
+def simplified_gaps(source: Transcribed) -> Transcribed:
+    """`source` with the readings of its stretches without words in Simplified script, as `normalize` leaves text."""
+    gaps = tuple(
+        gap if gap.unclear is None else gap.model_copy(update={"unclear": clean.to_simplified(gap.unclear)})
+        for gap in source.untranscribed
+    )
+    return source.model_copy(update={"untranscribed": gaps})
+
+
 @dataclass(frozen=True)
 class SourceInfo:
     """A source as `build_document` reads it; the adapter that fetched or opened the source builds it.

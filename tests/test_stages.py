@@ -20,6 +20,7 @@ from anyverbatim.stages import (
     from_captions,
     normalize,
     numerals,
+    simplified_gaps,
     with_results,
     word_confidence,
     youtube_source,
@@ -697,6 +698,11 @@ def test_the_speech_rows_missed_reaches_the_transcript() -> None:
     assert doc.schema_version == "2.3"
     assert [u.unclear for u in doc.transcript.untranscribed] == ["we meet on monday"]
     assert "we meet on monday" not in "".join(segment.text for segment in doc.segments)
+
+    traditional = tuple(gap.model_copy(update={"unclear": "下週一開會"}) for gap in read.untranscribed)
+    converted = simplified_gaps(read.model_copy(update={"untranscribed": traditional}))
+    assert [gap.unclear for gap in converted.untranscribed] == ["下周一开会"]
+    assert simplified_gaps(result) == result
 
 
 @pytest.mark.parametrize(

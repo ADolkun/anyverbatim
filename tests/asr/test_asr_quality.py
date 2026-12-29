@@ -341,6 +341,18 @@ def test_is_looping(text: str, *, looping: bool) -> None:
             False,
             id="one reading says far more",
         ),
+        pytest.param("我们下周一开会讨论", "我們下週一開會討論", True, id="one reading in Traditional script"),
+        pytest.param("謝謝大家收看我們", "謝謝大家收看我們", False, id="a stock phrase in Traditional script"),
+        pytest.param("thanks everyone for joining today", "thanks everyone for joining today", False, id="thanks"),
+        pytest.param("see you guys tomorrow morning", "see you guys tomorrow morning", False, id="see you guys"),
+        pytest.param("please like and share this one", "please like and share this one", False, id="like and share"),
+        pytest.param("I don't know", "I don\u2019t know", False, id="a contraction is one word"),
+        pytest.param(
+            "one two three four five six seven eight nine " * 4,
+            "one two three four five six seven eight nine " * 4,
+            False,
+            id="a long loop",
+        ),
     ],
 )
 def test_two_readings_agree_only_on_words_both_hold(first: str, second: str, agree: bool) -> None:
