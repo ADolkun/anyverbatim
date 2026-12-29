@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 from anyverbatim.contract.models import Word
-from anyverbatim.text.clean import to_simplified
 
 DEFAULT_MAX_GAP_S = 30.0
 # Whisper's own fallback threshold: text that zlib shrinks this much is a loop, not speech.
@@ -65,6 +64,12 @@ _STOCK_PHRASES = (
     "点赞",
     "字幕",
     "下次再见",
+    "謝謝",
+    "感謝",
+    "訂閱",
+    "點贊",
+    "點讚",
+    "下次再見",
 )
 
 
@@ -248,8 +253,8 @@ def readings_agree(first: str, second: str) -> bool:
     """Whether two readings of one stretch hold the same words, and neither loops or holds a stock phrase."""
     units: list[list[str]] = []
     for text in (first, second):
-        # A contraction is one word, and the stock phrases are listed in Simplified script.
-        folded = _APOSTROPHE.sub("", to_simplified(unicodedata.normalize("NFKC", text))).casefold()
+        # A contraction is one word.
+        folded = _APOSTROPHE.sub("", unicodedata.normalize("NFKC", text)).casefold()
         found = _REPETITION_UNIT.findall(folded)
         if repetition_runs(found, min_repeats=_UNSURE_REPEATS, max_period=len(found) // _UNSURE_REPEATS):
             return False

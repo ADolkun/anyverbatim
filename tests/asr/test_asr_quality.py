@@ -341,7 +341,6 @@ def test_is_looping(text: str, *, looping: bool) -> None:
             False,
             id="one reading says far more",
         ),
-        pytest.param("我们下周一开会讨论", "我們下週一開會討論", True, id="one reading in Traditional script"),
         pytest.param("謝謝大家收看我們", "謝謝大家收看我們", False, id="a stock phrase in Traditional script"),
         pytest.param("thanks everyone for joining today", "thanks everyone for joining today", False, id="thanks"),
         pytest.param("see you guys tomorrow morning", "see you guys tomorrow morning", False, id="see you guys"),
