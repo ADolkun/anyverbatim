@@ -518,7 +518,7 @@ def test_how_each_window_and_gap_sounds_is_kept(
         return [Region(0.0, 9.0)]
 
     monkeypatch.setattr(worker, "speech_regions", speech)
-    heard: dict[str, JsonValue] = {"uz": 0.9, "en": 0.06, "zh": 0.02}
+    heard: dict[str, JsonValue] = {"de": 0.9, "en": 0.06, "zh": 0.02}
     engine = definition(mark_untranscribed=True, label_other_language=True, language="detect", heard=heard)
     job = FileJob(id="f1", wav=str(wav), languages=tuple(languages))
 
@@ -540,7 +540,7 @@ def test_a_chunk_the_detector_was_sure_of_is_not_looked_into(
         return [Region(0.0, 9.0)]
 
     monkeypatch.setattr(worker, "speech_regions", speech)
-    heard: dict[str, JsonValue] = {"en": 0.95, "uz": 0.01, "zh": 0.0}
+    heard: dict[str, JsonValue] = {"en": 0.95, "de": 0.01, "zh": 0.0}
     engine = definition(mark_untranscribed=True, label_other_language=True, language="detect", heard=heard)
 
     worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav), languages=("zh", "en")), engine=engine))

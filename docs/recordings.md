@@ -262,6 +262,8 @@ The default engine follows one rule for every source:
 
 A YouTube video declares no language when yt-dlp reports none for it: the video has no audio-track language and no original-language automatic captions. Nothing else, such as the title, the channel or the caption tracks, is consulted. `source.language` in `context.json` stays empty for it.
 
+**Sources transcribed with `c-lid` before the labels for another language.** The next `run` that selects one decodes it again, to look for other languages; the words come out the same.
+
 **Sources transcribed before this default.** These are not current any more, and the next `run` that selects one makes it again. One made with `w-runs-lid` stays current instead where `c-lid` cannot run, or where `[asr] languages` holds any language besides `zh` and `en`:
 
 - a recording transcribed with no `[asr] engine` set and no forced language, again with `c-lid`;
@@ -296,6 +298,7 @@ Whisper sometimes writes speech in one of the two as a translation into the othe
 - Whisper names each chunk's language. Cohere decodes a Mandarin or English chunk; a chunk in another language of `[asr] languages` goes to Whisper.
 - A chunk Whisper calls English is also decoded as Mandarin, and that reading is kept when it has at least four Chinese characters besides hesitations, at least as many as the English reading, and part of its English. A chunk with a sentence of each can still lose one of them.
 - Where two seconds or more of audio get no words and at least one of them is speech, the transcript says so at that place: `*(speech not transcribed, 12:03–12:08)*` before the word that follows it in `context.md` and `transcript.md` (after the paragraph in `edited.md`), and `transcript.untranscribed` in `context.json`. A shorter loss is not marked, and the voice detector may take music or laughter for speech.
+- Speech in a language that is not in `[asr] languages` is written as if it were Mandarin or English, fluent or not. So where Whisper doubts a chunk (under 0.8 for its language), it is asked again about windows of at most ten seconds, and about every stretch without words. A recording counts as holding another language only when at least three windows, and at least 1% of all, give the configured languages under 0.05 together. In such a recording, a window that gives them under 0.5 and puts another language first is labelled `*(unsure, may be another language, 12:03–12:11:* … *)*`, its segments carry `maybe_other_language`, and a stretch without words under 0.5 reads `speech not transcribed, probably another language`. The words stay. The label means unsure, not wrong: accented English or Mandarin can get it, and short or rare passages in another language can go without one ([evaluation](../evals/results/language-labels-2026-12-29.md)). Nothing is labelled when you force a language or set `languages = []`.
 - Chunks reach across the pauses between them, so speech the voice detector missed is still decoded.
 - Whisper decodes the chunk instead when Cohere gives a word no time, or loops where Whisper does not. Its flags then include `redecoded`, and Whisper may write such a chunk as a translation.
 

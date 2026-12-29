@@ -650,9 +650,9 @@ def test_a_row_with_nothing_to_read_takes_no_language_of_its_own() -> None:
 
 
 def test_words_that_may_be_another_language_are_labelled_and_stay() -> None:
-    said = (("We ", 0.0), ("agree.", 1.0), ("Bir ", 11.0), ("ikki.", 12.0), ("Right.", 21.0))
+    said = (("We ", 0.0), ("agree.", 1.0), ("Eins ", 11.0), ("zwei.", 12.0), ("Right.", 21.0))
     words = tuple(Word(text=text, start=start, end=start + 0.5) for text, start in said)
-    heard = row("We agree. Bir ikki. Right.", 0.0, 30.0, words)
+    heard = row("We agree. Eins zwei. Right.", 0.0, 30.0, words)
     certain = [LanguageScore(start=s, end=s + 3, p=0.01, other_first=True) for s in (10.0, 13.0, 16.0)]
     lost = LanguageScore(start=23.0, end=29.0, p=0.2, gap=True)
     speech = (AnomalySpan(start=0.0, end=2.0), AnomalySpan(start=23.0, end=29.0))
@@ -664,12 +664,12 @@ def test_words_that_may_be_another_language_are_labelled_and_stay() -> None:
 
     assert [(s.text, s.maybe_other_language) for s in doc.segments] == [
         ("We agree.", False),
-        ("Bir ikki.", True),
+        ("Eins zwei.", True),
         ("Right.", False),
     ]
     assert doc.schema_version == "2.2"
     assert len(doc.paragraphs) == 3
-    assert "*(unsure, may be another language, 00:11–00:12:* Bir ikki. *)*" in text
+    assert "*(unsure, may be another language, 00:11–00:12:* Eins zwei. *)*" in text
     assert "*(speech not transcribed, probably another language, 00:23–00:29)*" in text
     assert load_document(dump_document(doc)) == doc
 
