@@ -37,7 +37,7 @@ recordings and counts what the finished document labels.
 The transcript column is higher than the window one for third-language speech mostly because it counts labels on
 stretches without words: 77%, 58% and 84% of that speech is under one, and 30%, 54% and 20% under labelled text. A word
 is labelled by where its own middle falls, a figure is labelled whole, and a word or two at the start or end of a
-sentence goes with most of it. The last two rules were added in review, after this audio had been seen. Labelling
+sentence goes with the longer stretch of words beside it. The last two rules were added in review, after this audio had been seen. Labelling
 whole sentences instead, those with at least half their letters in labelled windows, was tried on the same audio and
 labelled 2.9% of the zh/en words.
 

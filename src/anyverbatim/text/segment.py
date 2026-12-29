@@ -452,7 +452,7 @@ def segment_tokens(tokens: Sequence[Token], language: str) -> list[Sentence]:
     CJK units or 60 words is split at the comma nearest its middle. A sentence never crosses a change of speaker; a
     token with nothing to read (bare punctuation) belongs to the speaker before it. A sentence never crosses a change
     of token language either, and each run of one language is cut by its own rules (`language` for untagged tokens).
-    Nor does it cross a change of label, except that a word or two at its start or end goes with most of it.
+    Nor does it cross a change of label, except that a word or two at its start or end goes with a longer stretch beside it.
     """
     kept = [token for token in tokens if token.text.strip()]
     if not kept:
@@ -652,29 +652,30 @@ def _speaker_cuts(tokens: Sequence[Token]) -> set[int]:
 
 
 def _settled_edges(tokens: list[Token], sentences: list[tuple[int, int]], cutter: _Cutter) -> list[Token]:
-    """Give a word or two at either end of a sentence the label that most of the sentence carries.
+    """Give a word or two at either end of a sentence the label of a longer stretch beside it.
 
     The last word is often timed into what is said next, and a sentence without it can say the opposite (a question
-    without its 吗). A script Mandarin and English are not written in keeps its own label, and so does an edge that is
-    a sentence of its own, which the Chinese rules do not cut at an English full stop.
+    without its 吗). Only the words beside it decide, since the Chinese rules do not cut at an English full stop and
+    one range can hold another speaker's sentence; an edge that ends such a sentence of its own keeps its label, as
+    does a script Mandarin and English are not written in.
     """
     out = list(tokens)
     for first, end in sentences:
         edges = [first, *(i for i in range(first + 1, end) if tokens[i].doubted != tokens[i - 1].doubted), end]
         if len(edges) < 3:
             continue
-        total = cutter.units(first, end)
-        most = 2 * sum(cutter.units(i, i + 1) for i in range(first, end) if tokens[i].doubted) > total
-        for a, b, parted in ((edges[0], edges[1], edges[1]), (edges[-2], edges[-1], edges[-2])):
-            short = cutter.units(a, b)
+        head = (edges[0], edges[1], edges[1], edges[2])
+        tail = (edges[-2], edges[-1], edges[-2], edges[-3])
+        for a, b, parted, far in (head, tail):
+            beside = cutter.units(*sorted((parted, far)))
             said = "".join(token.text for token in tokens[a:b])
             alone = ends_sentence("".join(token.text for token in tokens[first:parted]))
             if (
                 not alone
-                and 0 < short <= _EDGE_UNITS < total - short
+                and 0 < cutter.units(a, b) <= _EDGE_UNITS < beside
                 and all(char < _PAST_LATIN or _CJK_CHAR.match(char) for char in said if char.isalnum())
             ):
-                out[a:b] = [replace(token, doubted=most) for token in tokens[a:b]]
+                out[a:b] = [replace(token, doubted=not token.doubted) for token in tokens[a:b]]
     return out
 
 
