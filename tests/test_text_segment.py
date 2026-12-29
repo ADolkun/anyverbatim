@@ -705,10 +705,8 @@ def test_a_restarted_word_leaves_the_text_to_the_word_that_spells_it(
     assert (whole, True) in [(word.strip(), timed) for word, timed in timing(tokens)]
 
 
-def test_bare_punctuation_keeps_the_side_of_a_doubted_word_it_belongs_to() -> None:
-    texts = ('"', "Yes", ".", " (", "eins", ")", " Right", ".")
-    tokens = [Token(text=text, start=index, end=index + 1) for index, text in enumerate(texts)]
+@pytest.mark.parametrize("foreign", ["감사합니까?", "はい。", "Спасибо!"])
+def test_a_script_the_units_do_not_count_is_still_a_sentence(foreign: str) -> None:
+    tokens = timed(["我们讨论", "。", foreign, "继续", "。"])
 
-    marked = seg.mark_doubted(tokens, lambda moment: 4 <= moment < 5)
-
-    assert [token.text for token in marked if token.doubted] == [" (", "eins", ")"]
+    assert [sentence.text for sentence in seg.segment_tokens(tokens, "zh")] == ["我们讨论。", foreign, "继续。"]

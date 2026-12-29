@@ -133,7 +133,7 @@ def run_request(
 
 
 class _Session:
-    """Builds and loads the engine on the first chunk that needs decoding, so a fully resumed run loads nothing."""
+    """Builds and loads the engine on first use, so a resumed run with nothing left to decode or score loads nothing."""
 
     def __init__(
         self, definition: EngineDef, engine: Engine | None, guard: Guard | None, mlx: MlxAllocator | None

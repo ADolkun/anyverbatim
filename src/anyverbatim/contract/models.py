@@ -524,5 +524,5 @@ class ContextDocument(_Model):
 def version_for(untranscribed: Sequence[Untranscribed], segments: Sequence[Segment]) -> SchemaVersion:
     """Return the oldest version that has every field a document with these losses and segments uses."""
     if any(item.maybe_other_language for item in (*untranscribed, *segments)):
-        return SCHEMA_VERSION
+        return "2.2"
     return "2.1" if untranscribed else "2.0"
