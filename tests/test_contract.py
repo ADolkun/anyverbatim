@@ -852,6 +852,13 @@ def test_missing_speech_survives_a_reload() -> None:
     assert [(u.start, u.end) for u in doc.transcript.untranscribed] == [(3.0, 8.0)]
 
 
+def test_a_2_0_document_cannot_list_missing_speech() -> None:
+    raw = make_recording()
+    raw["transcript"]["untranscribed"] = [{"start": 3.0, "end": 8.0}]
+    with pytest.raises(ContractError, match=r"needs schema_version"):
+        load_document(json.dumps(raw))
+
+
 def test_missing_speech_cannot_end_before_it_starts() -> None:
     raw = make_recording()
     raw["transcript"]["untranscribed"] = [{"start": 8.0, "end": 3.0}]

@@ -471,9 +471,9 @@ def test_chunk_hypothesis_rejects_a_backwards_span() -> None:
 @pytest.mark.macos
 @pytest.mark.parametrize(
     ("marks", "found"),
-    [pytest.param(True, [(1.0, 9.0)], id="an engine that marks"), pytest.param(False, [], id="any other")],
+    [pytest.param(True, [(0.0, 9.0)], id="an engine that marks"), pytest.param(False, [], id="any other")],
 )
-def test_speech_without_words_is_noted_on_its_row(
+def test_the_speech_inside_a_row_is_kept_where_losses_are_marked(
     tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch, marks: bool, found: list[tuple[float, float]]
 ) -> None:
     def speech(_audio: object) -> list[Region]:
@@ -486,4 +486,18 @@ def test_speech_without_words_is_noted_on_its_row(
     worker.run_request(request(tmp_path, job, engine=engine))
 
     (row,) = [json.loads(line) for line in (tmp_path / "out" / "hypotheses.jsonl").read_text().splitlines()]
-    assert [(span["start"], span["end"]) for span in row.get("untranscribed", [])] == found
+    assert [(span["start"], span["end"]) for span in row.get("speech", [])] == found
+
+
+@pytest.mark.macos
+def test_each_row_keeps_the_speech_at_its_own_time(tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 3.0), Region(5.0, 9.0)]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    engine = definition(max_chunk_s=4.0, mark_untranscribed=True)
+
+    worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav)), engine=engine))
+
+    rows = [json.loads(line) for line in (tmp_path / "out" / "hypotheses.jsonl").read_text().splitlines()]
+    assert [[(span["start"], span["end"]) for span in row["speech"]] for row in rows] == [[(0.0, 3.0)], [(5.0, 9.0)]]

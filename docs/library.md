@@ -60,7 +60,7 @@ To run without an LLM, pass `Options(llm=LLMOptions(provider="none"))` (both fro
 | `json_bytes` | The exact bytes of `context.json`, read while the source's lock was held. Store these, not a re-dump of `document`: a document of an older contract minor re-dumps differently. |
 | `directory` | The source's folder, holding `context.json`, `context.md`, `transcript.md` and the downloaded media. |
 | `markdown_path` | `directory / "context.md"`. |
-| `transcript_path` | `directory / "transcript.md"`: the text of `render_transcript(document)`, without timestamps. A property, not a field, so a `Result` built without it keeps working. |
+| `transcript_path` | `directory / "transcript.md"`: the text of `render_transcript(document)`, without timestamps, except in the marks for missing speech. A property, not a field, so a `Result` built without it keeps working. |
 | `video_path` | The validated `video.mp4` when the video track was requested (`ytdlp.video`), else `None`. It is probed under the same lock as `json_bytes`; a video that is missing or cannot be probed fails the call with `stage == "video"`. |
 | `reused` | What an earlier run already had: `context` when the whole document was current, otherwise any of `info`, `captions`, `audio`, `wav`, `video`. |
 | `notices` | The stages that could not run as asked (for example punctuation without an LLM). They are also in `document.quality.warnings`, except the notices of the edit (`edited.md` removed, or passages kept as transcribed), which are not about the document. |
@@ -128,7 +128,7 @@ Every error `process` and `expand` raise on purpose subclasses `AnyverbatimError
 - 0.1.0 is the first release with a declared surface.
 - Before 1.0, a minor release may break the surface. Every break is listed below and in the release notes. A patch release never breaks it.
 - 1.0 follows once an application has run on this surface and the recordings milestone has settled.
-- The contract version is independent of the package version: it is 2.1 now, and later optional fields become 2.x. A document says the lowest version that has every field it uses. See the README's [contract section](../README.md#contract-20).
+- The contract version is independent of the package version: it is 2.1 now, and later optional fields become 2.x. A document says the lowest version that has every field it uses. See the README's [contract section](../README.md#contract-2x).
 
 ## Breaking changes
 

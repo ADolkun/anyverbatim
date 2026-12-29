@@ -29,6 +29,7 @@ from anyverbatim.acquire.creator_note import CreatorNote
 from anyverbatim.acquire.metadata import Chapter as SourceChapter
 from anyverbatim.acquire.metadata import VideoMetadata
 from anyverbatim.asr import chunks
+from anyverbatim.asr.chunks import Region, unheard
 from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis
 from anyverbatim.asr.protocol import EngineDef
 from anyverbatim.contract import (
@@ -241,12 +242,19 @@ def from_asr_rows(
         decoder_anomalies=counts[_ANOMALY_FLAG],
         chunk_flags=dict(counts),
         warnings=tuple(warnings),
-        untranscribed=tuple(
-            Untranscribed(start=span.start, end=span.end) for row in rows for span in row.untranscribed
-        ),
+        untranscribed=_untranscribed(rows),
         diarization=run,
         assignment=digest([[s.start, s.end, s.speaker] for s in stretches]) if run is not None else None,
     )
+
+
+def _untranscribed(rows: Sequence[ChunkHypothesis]) -> tuple[Untranscribed, ...]:
+    speech = sorted((Region(s.start, s.end) for row in rows for s in row.speech), key=lambda r: r.start)
+    if not speech:
+        return ()
+    words = [(word.start, word.end) for row in rows for word in row.words if word.text.strip()]
+    gaps = unheard(words, speech, seconds=max(r.end for r in speech))
+    return tuple(Untranscribed(start=gap.start, end=gap.end) for gap in gaps)
 
 
 def _attributed(tokens: Sequence[seg.Token], diarization: Diarization, lag_s: float) -> list[seg.Token]:

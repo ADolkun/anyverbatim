@@ -14,7 +14,7 @@ from pathlib import Path
 
 from anyverbatim import atomic, mlx_worker
 from anyverbatim.asr.audio import Audio, frame_energy, load_wav
-from anyverbatim.asr.chunks import Chunk, Region, cover_pauses, plan_chunks, unheard
+from anyverbatim.asr.chunks import Chunk, Region, cover_pauses, plan_chunks
 from anyverbatim.asr.guard import QualityGuard
 from anyverbatim.asr.models import (
     ERROR_FILE,
@@ -104,7 +104,7 @@ def run_request(
                 unit = span if runs else session.label(job, audio, span.chunk)
                 row = session.decode(spec.id, job, audio, index, unit)
                 if request.engine.variant.get("mark_untranscribed"):
-                    row = row.model_copy(update={"untranscribed": _untranscribed(row, speech)})
+                    row = row.model_copy(update={"speech": _within_row(row, speech)})
                 sink.write(row.model_dump_json() + "\n")
                 sink.flush()
                 decoded += 1
@@ -228,16 +228,11 @@ def _absolute(raw: RawChunk, offset: float) -> tuple[Word, ...]:
     return tuple(Word(text=w.text, start=w.start + offset, end=w.end + offset, conf=w.conf) for w in raw.words)
 
 
-def _untranscribed(row: ChunkHypothesis, speech: Sequence[Region]) -> tuple[AnomalySpan, ...]:
-    inside = [
-        Region(max(r.start, row.start) - row.start, min(r.end, row.end) - row.start)
+def _within_row(row: ChunkHypothesis, speech: Sequence[Region]) -> tuple[AnomalySpan, ...]:
+    return tuple(
+        AnomalySpan(start=max(r.start, row.start), end=min(r.end, row.end))
         for r in speech
         if r.start < row.end and r.end > row.start
-    ]
-    words = [(w.start - row.start, w.end - row.start) for w in row.words if w.text.strip()]
-    return tuple(
-        AnomalySpan(start=row.start + gap.start, end=row.start + gap.end)
-        for gap in unheard(words, inside, seconds=row.end - row.start)
     )
 
 

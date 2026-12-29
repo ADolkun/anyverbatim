@@ -66,7 +66,7 @@ recordings/
   rec-0123456789abcdef/
     context.json               the contract (see the README)
     context.md                 the transcript as markdown, with timestamps
-    transcript.md              the same text without timestamps, for reading
+    transcript.md              the same text without timestamps (but for missing speech), for reading
     edited.md                  only with --edited: the text edited for reading, not verbatim
     speakers.json              only once you have named speakers
     .stages/                   stored results of each stage, for reruns
@@ -295,7 +295,7 @@ Whisper sometimes writes speech in one of the two as a translation into the othe
 
 - Whisper names each chunk's language. Cohere decodes a Mandarin or English chunk; a chunk in another language of `[asr] languages` goes to Whisper.
 - A chunk Whisper calls English is also decoded as Mandarin, and that reading is kept when it has at least four Chinese characters besides hesitations, at least as many as the English reading, and part of its English. A chunk with a sentence of each can still lose one of them.
-- Where two seconds or more of audio get no words and at least one of them is speech, the transcript says so at that place: `*(speech not transcribed, 12:03–12:08)*` in `context.md` and `transcript.md`, and `transcript.untranscribed` in `context.json`. A shorter loss is not marked, and the voice detector may take music or laughter for speech.
+- Where two seconds or more of audio get no words and at least one of them is speech, the transcript says so at that place: `*(speech not transcribed, 12:03–12:08)*` before the word that follows it in `context.md` and `transcript.md` (after the paragraph in `edited.md`), and `transcript.untranscribed` in `context.json`. A shorter loss is not marked, and the voice detector may take music or laughter for speech.
 - Chunks reach across the pauses between them, so speech the voice detector missed is still decoded.
 - Whisper decodes the chunk instead when Cohere gives a word no time, or loops where Whisper does not. Its flags then include `redecoded`, and Whisper may write such a chunk as a translation.
 

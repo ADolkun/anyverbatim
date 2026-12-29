@@ -66,8 +66,9 @@ class ChunkHypothesis(_Model):
     # chunk row and any decode the guard could not localize. Left out of the line while empty, so every other row
     # serializes byte for byte as it did before the field existed.
     anomaly_spans: tuple[AnomalySpan, ...] = Field(default=(), exclude_if=lambda v: not v)
-    # Speech in the row that got no words.
-    untranscribed: tuple[AnomalySpan, ...] = Field(default=(), exclude_if=lambda v: not v)
+    # The detected speech inside the row, kept where speech that got no words is to be marked. Gaps are looked for
+    # over all rows at once, since one can run across two of them.
+    speech: tuple[AnomalySpan, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:

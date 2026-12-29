@@ -404,7 +404,13 @@ class ContextDocument(_Model):
         self._check_membership()
         self._check_languages()
         self._check_speakers()
+        self._check_version_covers_fields()
         return self
+
+    def _check_version_covers_fields(self) -> None:
+        # A reader of 2.0 drops fields it does not know only from a document that says it is newer.
+        if self.transcript.untranscribed and self.schema_version == BASE_SCHEMA_VERSION:
+            raise ValueError(f"transcript.untranscribed needs schema_version {SCHEMA_VERSION}")
 
     def default_label_owner(self, name: str) -> str | None:
         """Return the id of the speaker whose default label `name` reads as, ignoring case and spacing, else None."""

@@ -14,6 +14,7 @@ from anyverbatim.contract import (
     Segment,
     TranscriptRun,
     Untranscribed,
+    Word,
     dump_document,
 )
 from anyverbatim.render import Unit, render_edited, render_markdown, render_transcript, units
@@ -983,3 +984,25 @@ def test_missing_speech_is_marked_where_it_falls(
     ]
     assert [text.index(part) for part in wanted] == sorted(text.index(part) for part in wanted)
     assert "not transcribed" not in render(doc)
+
+
+@pytest.mark.parametrize("render", [render_markdown, render_transcript], ids=["context", "transcript"])
+def test_a_mark_inside_a_sentence_stands_before_the_word_that_follows_the_missing_speech(
+    make_doc: MakeDoc, seg: MakeSeg, render: Callable[[ContextDocument], str]
+) -> None:
+    words = tuple(Word(text=t, start=s, end=s + 0.5) for t, s in (("We", 0.0), ("left", 1.0), ("early.", 9.0)))
+    doc = make_doc([seg("We left early.", 0.0, 9.5).model_copy(update={"words": words})], language="en")
+    gap = Untranscribed(start=3.0, end=8.0)
+    marked = doc.model_copy(update={"transcript": doc.transcript.model_copy(update={"untranscribed": (gap,)})})
+
+    assert "We left *(speech not transcribed, 00:03–00:08)* early." in render(marked)
+
+
+def test_an_edited_paragraph_is_followed_by_the_mark_that_falls_inside_it(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc([seg("We left early.", 0.0, 9.5)], language="en")
+    gap = Untranscribed(start=3.0, end=8.0)
+    marked = doc.model_copy(update={"transcript": doc.transcript.model_copy(update={"untranscribed": (gap,)})})
+
+    text = render_edited(marked, ["We left."], "note")
+
+    assert "We left.\n\n*(speech not transcribed, 00:03–00:08)*" in text

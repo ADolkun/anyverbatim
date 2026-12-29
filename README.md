@@ -99,9 +99,9 @@ anyverbatim run URL... [--out DIR] [--auth SPEC] [--engine ID] [--source asr|cap
 
 Each video (playlists and channels are expanded) gets a folder `<out>/<video id>/` under `~/.local/share/anyverbatim/videos/`. It holds:
 
-- `context.json`, the versioned [contract](#contract-20)
+- `context.json`, the versioned [contract](#contract-2x)
 - `context.md`, the same transcript as markdown with a timestamped link per paragraph, flag footnotes and YouTube chapters as headings
-- `transcript.md`, the same text for reading or handing to an LLM: the title, chapter headings and speaker labels, with no timestamps and no footnotes. It sits beside `context.md`, which stays the file to cite
+- `transcript.md`, the same text for reading or handing to an LLM: the title, chapter headings and speaker labels, with no timestamps and no footnotes (only a mark for missing speech gives its times). It sits beside `context.md`, which stays the file to cite
 - `edited.md`, with `--edited`: the text edited for reading, not verbatim (see [Edited text](#edited-text))
 - `speakers.json`, once you [name speakers](#speakers)
 - the downloaded audio, plus `video.mp4` when [video](docs/library.md#video) is on
@@ -346,7 +346,7 @@ The stable surface is every name in `anyverbatim.__all__`, plus the modules `any
 
 Also in the library, all described in [docs/library.md](docs/library.md): `expand` for playlist and channel ids, the opt-in `video.mp4` track, `quantity_tokens`, and the errors, each with a `fix` and a `stage`.
 
-## Contract 2.0
+## Contract 2.x
 
 `context.json` carries `schema_version` `"2.0"`, or `"2.1"` when it lists speech that got no words; the bundled schema, `anyverbatim/contract/context.v2.schema.json`, describes both.
 

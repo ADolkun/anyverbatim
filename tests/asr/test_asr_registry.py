@@ -97,3 +97,9 @@ def test_the_language_id_variants_share_the_whisper_control_weights_and_differ_i
         False,
         True,
     ]
+
+
+def test_only_the_default_for_unknown_languages_marks_missing_speech() -> None:
+    marking = [name for name in registry.HYPOTHESES if registry.get(name).variant.get("mark_untranscribed")]
+
+    assert marking == ["c-lid"]
