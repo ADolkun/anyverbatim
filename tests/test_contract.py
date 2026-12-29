@@ -852,10 +852,22 @@ def test_missing_speech_survives_a_reload() -> None:
     assert [(u.start, u.end) for u in doc.transcript.untranscribed] == [(3.0, 8.0)]
 
 
+@pytest.mark.parametrize("where", ["gap", "segment"])
+def test_a_2_1_document_cannot_say_speech_may_be_another_language(where: str) -> None:
+    raw = make_recording()
+    raw["schema_version"] = "2.1"
+    if where == "gap":
+        raw["transcript"]["untranscribed"] = [{"start": 3.0, "end": 8.0, "maybe_other_language": True}]
+    else:
+        raw["segments"][0]["maybe_other_language"] = True
+    with pytest.raises(ContractError, match=r"need schema_version 2\.2"):
+        load_document(json.dumps(raw))
+
+
 def test_a_2_0_document_cannot_list_missing_speech() -> None:
     raw = make_recording()
     raw["transcript"]["untranscribed"] = [{"start": 3.0, "end": 8.0}]
-    with pytest.raises(ContractError, match=r"needs schema_version"):
+    with pytest.raises(ContractError, match=r"need schema_version"):
         load_document(json.dumps(raw))
 
 

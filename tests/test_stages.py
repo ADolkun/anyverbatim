@@ -7,7 +7,7 @@ import pytest
 from anyverbatim.acquire.captions import CaptionKind, CaptionSegment, CaptionTrack
 from anyverbatim.acquire.metadata import VideoMetadata
 from anyverbatim.asr import registry
-from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis
+from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis, LanguageScore
 from anyverbatim.contract import Access, ContextDocument, Edit, Flag, Word, dump_document, load_document
 from anyverbatim.render import render_markdown
 from anyverbatim.stages import (
@@ -647,6 +647,31 @@ def test_a_row_with_nothing_to_read_takes_no_language_of_its_own() -> None:
     rows = [lid_row(0, "我们今天讨论明年的预算。", 0.0, 6.0, "zh"), lid_row(1, "。", 6.0, 6.5, "en")]
     source = lid_source(rows)
     assert [(s.text, s.language) for s in source.stretches] == [("我们今天讨论明年的预算。。", None)]
+
+
+def test_words_that_may_be_another_language_are_labelled_and_stay() -> None:
+    said = (("We ", 0.0), ("agree.", 1.0), ("Eins ", 11.0), ("zwei.", 12.0), ("Right.", 21.0))
+    words = tuple(Word(text=text, start=start, end=start + 0.5) for text, start in said)
+    heard = row("We agree. Eins zwei. Right.", 0.0, 30.0, words)
+    certain = [LanguageScore(start=s, end=s + 3, p=0.01, other_first=True) for s in (10.0, 13.0, 16.0)]
+    lost = LanguageScore(start=23.0, end=29.0, p=0.2, gap=True)
+    speech = (AnomalySpan(start=0.0, end=2.0), AnomalySpan(start=23.0, end=29.0))
+    heard = heard.model_copy(update={"scores": (*certain, lost), "speech": speech})
+
+    source = from_asr_rows([heard], registry.get("c-lid"), None)
+    doc = document(source, source.stretches, "en")
+    text = render_markdown(doc)
+
+    assert [(s.text, s.maybe_other_language) for s in doc.segments] == [
+        ("We agree.", False),
+        ("Eins zwei.", True),
+        ("Right.", False),
+    ]
+    assert doc.schema_version == "2.2"
+    assert len(doc.paragraphs) == 3
+    assert "*(unsure, may be another language, 00:11–00:12:* Eins zwei. *)*" in text
+    assert "*(speech not transcribed, probably another language, 00:23–00:29)*" in text
+    assert load_document(dump_document(doc)) == doc
 
 
 def test_the_speech_rows_missed_reaches_the_transcript() -> None:

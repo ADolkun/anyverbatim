@@ -1,5 +1,6 @@
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
@@ -703,3 +704,123 @@ def test_a_restarted_word_leaves_the_text_to_the_word_that_spells_it(
 ) -> None:
     tokens, _ = align(text, parts, language)
     assert (whole, True) in [(word.strip(), timed) for word, timed in timing(tokens)]
+
+
+def test_bare_punctuation_keeps_the_side_of_a_doubted_word_it_belongs_to() -> None:
+    texts = ('"', "Yes", ".", " (", "eins", ")", " Right", ".")
+    tokens = [Token(text=text, start=index, end=index + 1) for index, text in enumerate(texts)]
+
+    marked = seg.mark_doubted(tokens, lambda moment: 4 <= moment < 5)
+
+    assert [token.text for token in marked if token.doubted] == [" (", "eins", ")"]
+
+
+@pytest.mark.parametrize(
+    ("texts", "doubted"),
+    [
+        pytest.param(("预", "算", "25", "万。"), ["25", "万。"], id="digits and their scale"),
+        pytest.param(("预", "算", "二", "十", "五", "万"), ["二", "十", "五", "万"], id="numerals"),
+        pytest.param((" about", " 2.5", " million", " users"), [" 2.5", " million"], id="a spaced scale word"),
+        pytest.param(tuple("增长百分之二十五左"), list("百分之二十五"), id="a Mandarin percentage"),
+        pytest.param(
+            (" about", " twenty", " five", " million", " users"), [" twenty", " five", " million"], id="words"
+        ),
+        pytest.param(
+            (" grew", " two", " point", " five", " percent"), [" two", " point", " five", " percent"], id="point"
+        ),
+        pytest.param(("共", "25，", "万", "一"), ["万", "一"], id="punctuation ends a figure"),
+        pytest.param((" in", " 2025", " 30", " came"), [" 30"], id="two figures"),
+    ],
+)
+def test_a_label_takes_a_whole_figure(texts: tuple[str, ...], doubted: list[str]) -> None:
+    tokens = [Token(text=text, start=index, end=index + 1) for index, text in enumerate(texts)]
+    last = max(index for index, text in enumerate(texts) if text == doubted[-1])
+
+    marked = seg.mark_doubted(tokens, lambda moment: last <= moment < last + 1)
+
+    assert [token.text for token in marked if token.doubted] == doubted
+
+
+@pytest.mark.parametrize(
+    ("language", "texts", "doubted", "expected"),
+    [
+        pytest.param("zh", (*"预算批准了", "吗?"), {"吗?"}, [("预算批准了吗?", False)], id="a question's last word"),
+        pytest.param(
+            "zh", (*"收入是两百多", "万。"), {"万。"}, [("收入是两百多万。", False)], id="an amount's last word"
+        ),
+        pytest.param(
+            "en",
+            ("It", " really", " costs", " two", " million."),
+            {" million."},
+            [("It really costs two million.", False)],
+            id="English",
+        ),
+        pytest.param(
+            "zh", (*"好我们开始", "吧。"), {*"我们开始", "吧。"}, [("好我们开始吧。", True)], id="a first word"
+        ),
+        pytest.param(
+            "zh", tuple("我们讨论这个감"), {"감"}, [("我们讨论这个", False), ("감", True)], id="another script"
+        ),
+        pytest.param(
+            "zh",
+            tuple("好我们今天讨论明年的预算"),
+            set("我们"),
+            [("好", False), ("我们", True), ("今天讨论明年的预算", False)],
+            id="mostly plain past a labelled second word",
+        ),
+        pytest.param(
+            "zh",
+            ("Thank", " you.", *"我们继续讨论。"),
+            {"Thank", " you."},
+            [("Thank you.", True), ("我们继续讨论。", False)],
+            id="a sentence of its own first",
+        ),
+        pytest.param(
+            "zh",
+            (*"我们继续讨论", ".", " Thank", " you."),
+            {" Thank", " you."},
+            [("我们继续讨论.", False), ("Thank you.", True)],
+            id="a sentence of its own last",
+        ),
+        pytest.param(
+            "zh",
+            ("Das", " ist", " wirklich", " sehr", " gut", ".", *"他们签了合同", "吗?"),
+            {"Das", " ist", " wirklich", " sehr", " gut", ".", "吗?"},
+            [("Das ist wirklich sehr gut.", True), ("他们签了合同吗?", False)],
+            id="a last word after a longer labelled sentence",
+        ),
+        pytest.param(
+            "zh",
+            tuple("我们讨论这个问题"),
+            set("这个问题"),
+            [("我们讨论", False), ("这个问题", True)],
+            id="longer",
+        ),
+    ],
+)
+def test_a_word_or_two_at_the_edge_of_a_sentence_takes_the_label_of_the_words_beside_it(
+    language: str, texts: tuple[str, ...], doubted: set[str], expected: list[tuple[str, bool]]
+) -> None:
+    tokens = [Token(text=text, start=i, end=i + 0.5, doubted=text in doubted) for i, text in enumerate(texts)]
+
+    assert [(s.text, s.doubted) for s in seg.segment_tokens(tokens, language)] == expected
+
+
+@pytest.mark.parametrize("foreign", ["감사합니까?", "はい。", "Спасибо!"])
+def test_a_script_the_units_do_not_count_keeps_its_speaker(foreign: str) -> None:
+    texts = ("我们讨论", "。", foreign, "继续", "。")
+    speakers = ("S1", "S1", "S2", "S1", "S1")
+    tokens = [replace(token, speaker=speaker) for token, speaker in zip(timed(list(texts)), speakers, strict=True)]
+
+    assert [(s.speaker, s.text) for s in seg.segment_tokens(tokens, "zh")] == [
+        ("S1", "我们讨论。"),
+        ("S2", foreign),
+        ("S1", "继续。"),
+    ]
+
+
+@pytest.mark.parametrize("foreign", ["감사합니까?", "はい。", "Спасибо!"])
+def test_a_script_the_units_do_not_count_is_still_a_sentence(foreign: str) -> None:
+    tokens = timed(["我们讨论", "。", foreign, "继续", "。"])
+
+    assert [sentence.text for sentence in seg.segment_tokens(tokens, "zh")] == ["我们讨论。", foreign, "继续。"]

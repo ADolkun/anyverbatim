@@ -24,6 +24,9 @@ _EN_RUN_UNITS = 20
 _RUN_WINDOW = (0.75, 1.25)
 _ZH_OVERLONG_UNITS = 120
 _EN_OVERLONG_UNITS = 60
+_EDGE_UNITS = 2
+# The first code point past the Latin letters.
+_PAST_LATIN = "\u0250"
 # Whisper's Mandarin often has no punctuation at all; below this density a document is treated as unpunctuated.
 _ZH_CHARS_PER_TERMINATOR = 80
 _EN_WORDS_PER_TERMINATOR = 40
@@ -45,6 +48,18 @@ _ZH_DENSITY_MARKS = re.compile(r"[。！？；…!?;]")
 _ZH_UNITS = re.compile(f"[{_CJK}]|[A-Za-z0-9]+")
 _CJK_CHAR = re.compile(f"[{_CJK}]")
 _ZH_PSEUDO_TOKEN = re.compile(f"\\s*(?:[{_CJK}]|[0-9A-Za-z]+(?:[.,'’][0-9A-Za-z]+)*|\\S)")
+
+# Mandarin comes one character a token, so the 分 and 之 of 百分之 are tokens of their own.
+_FIGURE_CHARS = "0-9〇零一二两兩三四五六七八九十百千万萬亿億廿卅点分之多几幾余餘"
+_FIGURE = re.compile(f"[$￥€£]?[{_FIGURE_CHARS}][{_FIGURE_CHARS}.,:%％]*")
+_NUMBER_WORD = re.compile(
+    r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen"
+    r"|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|billion|trillion)\b",
+    re.IGNORECASE,
+)
+# Words that carry a figure on but do not start one.
+_NUMBER_JOIN = re.compile(r"(?:point|percent|and)\b", re.IGNORECASE)
+_PUNCTUATION = frozenset(".,?!;:。，？！；：、…")
 _EN_PSEUDO_TOKEN = re.compile(r"\s*\S+")
 _COMMAS = ",，、"
 # What word alignment compares: a CJK character, or a run of other letters and digits (a "run").
@@ -86,6 +101,8 @@ class Token:
     # The language this token was decoded in where it differs from the document's, else None; a sentence never
     # crosses a change, and each run of one language is cut by that language's rules.
     language: str | None = None
+    # Whether this may be another language than it is written in; a sentence never crosses a change.
+    doubted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +117,10 @@ class Sentence:
     @property
     def speaker(self) -> str | None:
         return self.tokens[0].speaker
+
+    @property
+    def doubted(self) -> bool:
+        return self.tokens[0].doubted
 
     @property
     def language(self) -> str | None:
@@ -431,6 +452,7 @@ def segment_tokens(tokens: Sequence[Token], language: str) -> list[Sentence]:
     CJK units or 60 words is split at the comma nearest its middle. A sentence never crosses a change of speaker; a
     token with nothing to read (bare punctuation) belongs to the speaker before it. A sentence never crosses a change
     of token language either, and each run of one language is cut by its own rules (`language` for untagged tokens).
+    Nor does it cross a change of label, except that a word or two at its start or end goes with a longer stretch beside it.
     """
     kept = [token for token in tokens if token.text.strip()]
     if not kept:
@@ -472,7 +494,8 @@ def _segment_run(kept: list[Token], language: str) -> list[Sentence]:
     cutter = _Cutter(kept, zh=uses_zh_rules(text, language))
     kept = _reading_speakers(kept, cutter)
     cuts = cutter.terminator_cuts(text) | _speaker_cuts(kept)
-    ranges = _ranges(len(kept), cuts)
+    kept = _settled_edges(kept, _ranges(len(kept), cuts), cutter)
+    ranges = _ranges(len(kept), cuts | _doubt_cuts(kept))
     unpunctuated = not is_punctuated(text, language)
     ranges = [
         piece for r in ranges for piece in (cutter.unpunctuated(*r) if unpunctuated or cutter.sparse(*r) else [r])
@@ -481,20 +504,72 @@ def _segment_run(kept: list[Token], language: str) -> list[Sentence]:
     return [_sentence(kept[a:b]) for a, b in _attach_bare_punctuation(ranges, cutter)]
 
 
+def mark_doubted(tokens: Sequence[Token], said_in: Callable[[float], bool]) -> list[Token]:
+    """Mark each token whose middle `said_in` holds, and the rest of a figure that has one marked.
+
+    A label edge inside a figure would leave part of it reading as certain. Bare punctuation goes as at a change of
+    speaker.
+    """
+    reading = [any(char.isalnum() for char in token.text) for token in tokens]
+    marks = [reads and said_in((token.start + token.end) / 2) for token, reads in zip(tokens, reading, strict=True)]
+    for figure in _figures(tokens):
+        if any(marks[index] for index in figure):
+            for index in figure:
+                marks[index] = True
+    following: list[bool | None] = [None] * len(tokens)
+    upcoming: bool | None = None
+    for index in range(len(tokens) - 1, -1, -1):
+        if reading[index]:
+            upcoming = marks[index]
+        following[index] = upcoming
+    out: list[Token] = []
+    previous: bool | None = None
+    for index, token in enumerate(tokens):
+        after = following[index]
+        if reading[index]:
+            mark = previous = marks[index]
+        elif after is not None and (previous is None or _is_opener(token.text)):
+            mark = after
+        else:
+            mark = bool(previous)
+        out.append(replace(token, doubted=mark))
+    return out
+
+
+def _figures(tokens: Sequence[Token]) -> list[list[int]]:
+    """Indexes of neighbouring tokens that together say one figure ("25" "万", " twenty" " five" " million")."""
+    figures: list[list[int]] = []
+    open_figure = False
+    for index, token in enumerate(tokens):
+        text = token.text.strip()
+        word = _NUMBER_WORD.match(text) is not None
+        part = _FIGURE.match(text) is not None
+        joins = open_figure and (word or bool(_NUMBER_JOIN.match(text)) or (part and not token.text[:1].isspace()))
+        if joins:
+            figures[-1].append(index)
+        elif word or part:
+            figures.append([index])
+        # Punctuation after the figure ends it.
+        open_figure = (joins or word or part) and text[-1:] not in _PUNCTUATION
+    return figures
+
+
 def split_paragraphs(
     starts: Sequence[float],
     ends: Sequence[float],
     chapters: Sequence[int | None],
     *,
     speakers: Sequence[str | None] = (),
+    doubted: Sequence[bool] = (),
     pause_s: float = PARAGRAPH_PAUSE_S,
     max_sentences: int = PARAGRAPH_MAX_SENTENCES,
     max_seconds: float = PARAGRAPH_MAX_S,
 ) -> list[tuple[int, int]]:
     """Inclusive sentence index ranges.
 
-    A paragraph ends at a pause, at a size limit, at a chapter boundary, or where the speaker changes (`speakers`,
-    one per sentence, empty when the transcript is not diarized).
+    A paragraph ends at a pause, at a size limit, at a chapter boundary, where the speaker changes (`speakers`,
+    one per sentence, empty when the transcript is not diarized), or where a label starts or stops (`doubted`,
+    one per sentence).
     """
     ranges: list[tuple[int, int]] = []
     first = 0
@@ -506,6 +581,7 @@ def split_paragraphs(
             or ends[i - 1] - starts[first] >= max_seconds
             or chapters[i] != chapters[i - 1]
             or (speakers and speakers[i] != speakers[i - 1])
+            or (doubted and doubted[i] != doubted[i - 1])
         ):
             ranges.append((first, i - 1))
             first = i
@@ -541,7 +617,7 @@ def _reading_speakers(tokens: list[Token], cutter: _Cutter) -> list[Token]:
     """
     if all(token.speaker is None for token in tokens):
         return tokens
-    reads = [bool(cutter.units(index, index + 1)) for index in range(len(tokens))]
+    reads = [cutter.reads(index, index + 1) for index in range(len(tokens))]
     if not any(reads):
         return tokens
     following: list[str | None] = [None] * len(tokens)
@@ -575,6 +651,38 @@ def _speaker_cuts(tokens: Sequence[Token]) -> set[int]:
     return {i for i in range(len(tokens) - 1) if tokens[i].speaker != tokens[i + 1].speaker}
 
 
+def _settled_edges(tokens: list[Token], sentences: list[tuple[int, int]], cutter: _Cutter) -> list[Token]:
+    """Give a word or two at either end of a sentence the label of a longer stretch beside it.
+
+    The last word is often timed into what is said next, and a sentence without it can say the opposite (a question
+    without its 吗). Only the words beside it decide, since the Chinese rules do not cut at an English full stop and
+    one range can hold another speaker's sentence; an edge that ends such a sentence of its own keeps its label, as
+    does a script Mandarin and English are not written in.
+    """
+    out = list(tokens)
+    for first, end in sentences:
+        edges = [first, *(i for i in range(first + 1, end) if tokens[i].doubted != tokens[i - 1].doubted), end]
+        if len(edges) < 3:
+            continue
+        head = (edges[0], edges[1], edges[1], edges[2])
+        tail = (edges[-2], edges[-1], edges[-2], edges[-3])
+        for a, b, parted, far in (head, tail):
+            beside = cutter.units(*sorted((parted, far)))
+            said = "".join(token.text for token in tokens[a:b])
+            alone = ends_sentence("".join(token.text for token in tokens[first:parted]))
+            if (
+                not alone
+                and 0 < cutter.units(a, b) <= _EDGE_UNITS < beside
+                and all(char < _PAST_LATIN or _CJK_CHAR.match(char) for char in said if char.isalnum())
+            ):
+                out[a:b] = [replace(token, doubted=not token.doubted) for token in tokens[a:b]]
+    return out
+
+
+def _doubt_cuts(tokens: Sequence[Token]) -> set[int]:
+    return {i for i in range(len(tokens) - 1) if tokens[i].doubted != tokens[i + 1].doubted}
+
+
 def _ranges(count: int, cuts: set[int]) -> list[tuple[int, int]]:
     """Half-open token ranges; a cut at i ends a range after token i."""
     ranges: list[tuple[int, int]] = []
@@ -594,7 +702,7 @@ def _attach_bare_punctuation(ranges: list[tuple[int, int]], cutter: _Cutter) -> 
     for first, b in ranges:
         a = first if carry is None else carry
         carry = None
-        if cutter.units(a, b) == 0:
+        if not cutter.reads(a, b):
             if merged:
                 merged[-1] = (merged[-1][0], b)
             else:
@@ -622,6 +730,10 @@ class _Cutter:
 
     def units(self, a: int, b: int) -> int:
         return self._prefix[b] - self._prefix[a]
+
+    def reads(self, a: int, b: int) -> bool:
+        """Whether the range has anything to read, in a script the units do not count too."""
+        return any(char.isalnum() for token in self._tokens[a:b] for char in token.text)
 
     def gap(self, i: int) -> float:
         """Silence after token i; never negative, because timed tokens may overlap slightly."""

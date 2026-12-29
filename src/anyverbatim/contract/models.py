@@ -17,7 +17,8 @@ from pydantic import (
 
 # Readers refuse enum values they do not know, so a new flag kind, origin or source kind needs a new major version;
 # a minor version may only add optional fields.
-SCHEMA_VERSION = "2.1"
+type SchemaVersion = Literal["2.0", "2.1", "2.2"]
+SCHEMA_VERSION = "2.2"
 # A document that uses no field added since says this, so it reads and re-saves as it did before.
 BASE_SCHEMA_VERSION = "2.0"
 
@@ -127,6 +128,9 @@ class Segment(_Model):
     chapter: int | None = Field(default=None, ge=0)
     # None only when the document lists no speakers.
     speaker: str | None = None
+    # The words may be speech in a language that was not configured, written as if it were one: not to be quoted as
+    # said.
+    maybe_other_language: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -200,6 +204,8 @@ class Untranscribed(_Model):
 
     start: Seconds
     end: Seconds
+    # The speech there sounds like a language that was not configured.
+    maybe_other_language: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
@@ -373,7 +379,7 @@ def _check_partition(label: str, ranges: Sequence[tuple[int, int, int]], segment
 
 
 class ContextDocument(_Model):
-    schema_version: Literal["2.0", "2.1"]
+    schema_version: SchemaVersion
     generator: Generator
     created_at: AwareDatetime
     source: Source
@@ -409,8 +415,9 @@ class ContextDocument(_Model):
 
     def _check_version_covers_fields(self) -> None:
         # A reader of 2.0 drops fields it does not know only from a document that says it is newer.
-        if self.transcript.untranscribed and self.schema_version == BASE_SCHEMA_VERSION:
-            raise ValueError(f"transcript.untranscribed needs schema_version {SCHEMA_VERSION}")
+        needed = version_for(self.transcript.untranscribed, self.segments)
+        if int(self.schema_version.split(".")[1]) < int(needed.split(".")[1]):
+            raise ValueError(f"these transcript fields need schema_version {needed}")
 
     def default_label_owner(self, name: str) -> str | None:
         """Return the id of the speaker whose default label `name` reads as, ignoring case and spacing, else None."""
@@ -512,3 +519,10 @@ class ContextDocument(_Model):
         numbers = [speaker.number for speaker in self.speakers]
         if any(b < a for a, b in itertools.pairwise(numbers)):
             raise ValueError(f"speakers must be listed in order of their id number (gaps allowed); listed {listed}")
+
+
+def version_for(untranscribed: Sequence[Untranscribed], segments: Sequence[Segment]) -> SchemaVersion:
+    """Return the oldest version that has every field a document with these losses and segments uses."""
+    if any(item.maybe_other_language for item in (*untranscribed, *segments)):
+        return "2.2"
+    return "2.1" if untranscribed else "2.0"
