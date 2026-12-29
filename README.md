@@ -348,7 +348,7 @@ Also in the library, all described in [docs/library.md](docs/library.md): `expan
 
 ## Contract 2.x
 
-`context.json` carries `schema_version` `"2.0"`, `"2.1"` when it lists speech that got no words, or `"2.2"` when it says speech may be in another language; the bundled schema, `anyverbatim/contract/context.v2.schema.json`, describes all three.
+`context.json` carries `schema_version` `"2.0"`, `"2.1"` when it lists speech that got no words, `"2.2"` when it says speech may be in another language, or `"2.3"` when it holds an unsure reading of lost speech; the bundled schema, `anyverbatim/contract/context.v2.schema.json`, describes them all.
 
 - **`source`** says where the transcript came from, as a union on `source.kind`:
   - `"youtube"` holds the video's `id`, `url`, `title`, `channel`, `channel_id`, `upload_date`, `duration_s`, `description`, `language`, `tags`, `creator_note` and `access` (how it was fetched: auth source, cookies, login, Premium, membership, availability, yt-dlp version, warnings).
@@ -357,6 +357,7 @@ Also in the library, all described in [docs/library.md](docs/library.md): `expan
 - **`transcript.languages`** lists every language the transcript was decoded in, the document's own first and the others by the speech they cover. `transcript.diarization` describes the diarizer run, or is `None`.
 - **`transcript.untranscribed`** (added in 2.1) lists the stretches of speech that got no words, as `{start, end}` in seconds, so that the text is not taken for all that was said. Only `c-lid` fills it, and both markdown files mark each stretch where it falls.
 - **`maybe_other_language`** (added in 2.2), on a segment and on an untranscribed stretch, is `true` where the speech sounds like a language that was not configured, and is left out elsewhere. Such a segment's words may be made up or a translation, so do not quote them as said. Only `c-lid` sets it ([how](docs/recordings.md#mandarin-and-english)).
+- **`unclear`** (added in 2.3), on an untranscribed stretch, is what `c-lid` could read of it on its own. It can be made up or a translation, so it is in no segment; do not quote it as said.
 - **Flags.** `overlapping_speech` marks speech under another speaker; like `timing_interpolated` it stays out of the markdown. `entity_corrected` marks a ticker or acronym the LLM changed, and a Latin-script name it changed: in a Chinese segment any Latin-script word, elsewhere a word with a capital after its first letter or a capitalized word inside a sentence (a name that opens a sentence is not flagged). A change only of case, spaces or punctuation inside the name is not flagged. Its note reads `before → after`, where `before` is the text that stood in its place, Chinese characters included, and is empty for a name inserted into unchanged text. Names written in Chinese are not flagged.
 - **`creator_note`** (added in 1.1) is `{text, author, like_count, published}`, the uploader's own pinned comment (often an erratum), or `None`. It is only filled when `[ytdlp] creator_note = true`, which adds a bounded page of comments to the video's one metadata request. Turning it on for a video fetched without it extracts its metadata once more and rebuilds the document from the stored stages. With the option off, the default, no extra request is made.
 
