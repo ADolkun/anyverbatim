@@ -37,7 +37,7 @@ recordings and counts what the finished document labels.
 The transcript column is higher than the window one for third-language speech mostly because it counts labels on
 stretches without words: 77%, 58% and 84% of that speech is under one, and 30%, 54% and 20% under labelled text. A word
 is labelled by where its own middle falls, a figure is labelled whole, and a word or two at the start or end of a
-sentence goes with the rest of it. The last two rules were added in review, after this audio had been seen. Labelling
+sentence goes with most of it. The last two rules were added in review, after this audio had been seen. Labelling
 whole sentences instead, those with at least half their letters in labelled windows, was tried on the same audio and
 labelled 2.9% of the zh/en words.
 
@@ -52,7 +52,7 @@ where any is. AMI, AliMeeting and ASCEND test recordings, seen while the rule wa
   transcript.
 - A short or rare passage in another language gets no label.
 - A label is not proof: accented English or Mandarin can get one.
-- False labels on stretches without words ("probably another language") had no bar. In the recordings that pass, 140
+- False labels on stretches without words ("probably another language") had no bar. In the 12 recordings at 15% and 40%, 140
   of 142 stretches lying mostly in third-language speech got the label, and so did 4 of 10 lying mostly in zh/en speech.
   It asks only for the configured languages under 0.5, so laughter or music in a passing recording can get it too.
 - The extra time is not timed end to end. It is windows measured times 0.84 s each, the cost on an idle Mac. By that

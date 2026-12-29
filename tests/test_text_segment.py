@@ -763,6 +763,27 @@ def test_a_label_takes_a_whole_figure(texts: tuple[str, ...], doubted: list[str]
         ),
         pytest.param(
             "zh",
+            tuple("好我们今天讨论明年的预算"),
+            set("我们"),
+            [("好", False), ("我们", True), ("今天讨论明年的预算", False)],
+            id="mostly plain past a labelled second word",
+        ),
+        pytest.param(
+            "zh",
+            ("Thank", " you.", *"我们继续讨论。"),
+            {"Thank", " you."},
+            [("Thank you.", True), ("我们继续讨论。", False)],
+            id="a sentence of its own first",
+        ),
+        pytest.param(
+            "zh",
+            (*"我们继续讨论", ".", " Thank", " you."),
+            {" Thank", " you."},
+            [("我们继续讨论.", False), ("Thank you.", True)],
+            id="a sentence of its own last",
+        ),
+        pytest.param(
+            "zh",
             tuple("我们讨论这个问题"),
             set("这个问题"),
             [("我们讨论", False), ("这个问题", True)],
@@ -770,7 +791,7 @@ def test_a_label_takes_a_whole_figure(texts: tuple[str, ...], doubted: list[str]
         ),
     ],
 )
-def test_a_word_or_two_at_the_edge_of_a_sentence_takes_the_label_of_the_rest(
+def test_a_word_or_two_at_the_edge_of_a_sentence_takes_the_label_most_of_it_has(
     language: str, texts: tuple[str, ...], doubted: set[str], expected: list[tuple[str, bool]]
 ) -> None:
     tokens = [Token(text=text, start=i, end=i + 0.5, doubted=text in doubted) for i, text in enumerate(texts)]

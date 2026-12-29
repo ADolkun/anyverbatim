@@ -452,7 +452,7 @@ def segment_tokens(tokens: Sequence[Token], language: str) -> list[Sentence]:
     CJK units or 60 words is split at the comma nearest its middle. A sentence never crosses a change of speaker; a
     token with nothing to read (bare punctuation) belongs to the speaker before it. A sentence never crosses a change
     of token language either, and each run of one language is cut by its own rules (`language` for untagged tokens).
-    Nor does it cross a change of label, except that a word or two at its start or end goes with the rest of it.
+    Nor does it cross a change of label, except that a word or two at its start or end goes with most of it.
     """
     kept = [token for token in tokens if token.text.strip()]
     if not kept:
@@ -652,23 +652,29 @@ def _speaker_cuts(tokens: Sequence[Token]) -> set[int]:
 
 
 def _settled_edges(tokens: list[Token], sentences: list[tuple[int, int]], cutter: _Cutter) -> list[Token]:
-    """Give a word or two at either end of a sentence the label of the longer rest.
+    """Give a word or two at either end of a sentence the label that most of the sentence carries.
 
     The last word is often timed into what is said next, and a sentence without it can say the opposite (a question
-    without its 吗). A script Mandarin and English are not written in keeps its own label.
+    without its 吗). A script Mandarin and English are not written in keeps its own label, and so does an edge that is
+    a sentence of its own, which the Chinese rules do not cut at an English full stop.
     """
     out = list(tokens)
     for first, end in sentences:
         edges = [first, *(i for i in range(first + 1, end) if tokens[i].doubted != tokens[i - 1].doubted), end]
         if len(edges) < 3:
             continue
-        for (a, b), neighbour in (((edges[0], edges[1]), edges[1]), ((edges[-2], edges[-1]), edges[-2] - 1)):
+        total = cutter.units(first, end)
+        most = 2 * sum(cutter.units(i, i + 1) for i in range(first, end) if tokens[i].doubted) > total
+        for a, b, parted in ((edges[0], edges[1], edges[1]), (edges[-2], edges[-1], edges[-2])):
             short = cutter.units(a, b)
             said = "".join(token.text for token in tokens[a:b])
-            if 0 < short <= _EDGE_UNITS < cutter.units(first, end) - short and all(
-                char < _PAST_LATIN or _CJK_CHAR.match(char) for char in said if char.isalnum()
+            alone = ends_sentence("".join(token.text for token in tokens[first:parted]))
+            if (
+                not alone
+                and 0 < short <= _EDGE_UNITS < total - short
+                and all(char < _PAST_LATIN or _CJK_CHAR.match(char) for char in said if char.isalnum())
             ):
-                out[a:b] = [replace(token, doubted=tokens[neighbour].doubted) for token in tokens[a:b]]
+                out[a:b] = [replace(token, doubted=most) for token in tokens[a:b]]
     return out
 
 
