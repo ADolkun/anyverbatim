@@ -7,7 +7,7 @@ import pytest
 from anyverbatim.acquire.captions import CaptionKind, CaptionSegment, CaptionTrack
 from anyverbatim.acquire.metadata import VideoMetadata
 from anyverbatim.asr import registry
-from anyverbatim.asr.models import ChunkHypothesis
+from anyverbatim.asr.models import AnomalySpan, ChunkHypothesis
 from anyverbatim.contract import Access, ContextDocument, Edit, Flag, Word, dump_document, load_document
 from anyverbatim.render import render_markdown
 from anyverbatim.stages import (
@@ -647,3 +647,11 @@ def test_a_row_with_nothing_to_read_takes_no_language_of_its_own() -> None:
     rows = [lid_row(0, "我们今天讨论明年的预算。", 0.0, 6.0, "zh"), lid_row(1, "。", 6.0, 6.5, "en")]
     source = lid_source(rows)
     assert [(s.text, s.language) for s in source.stretches] == [("我们今天讨论明年的预算。。", None)]
+
+
+def test_the_speech_rows_missed_reaches_the_transcript() -> None:
+    missed = row("大家好。", 0.0, 30.0).model_copy(update={"untranscribed": (AnomalySpan(start=12.0, end=20.0),)})
+
+    result = from_asr_rows([missed], registry.get("c-lid"), None)
+
+    assert [(u.start, u.end) for u in result.untranscribed] == [(12.0, 20.0)]

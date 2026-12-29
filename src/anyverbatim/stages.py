@@ -47,12 +47,13 @@ from anyverbatim.contract import (
     Speaker,
     Transcript,
     TranscriptRun,
+    Untranscribed,
     Word,
     YouTubeSource,
 )
 from anyverbatim.contract import CreatorNote as ContractCreatorNote
 from anyverbatim.contract import Generator as GeneratorInfo
-from anyverbatim.contract.models import SCHEMA_VERSION
+from anyverbatim.contract.models import BASE_SCHEMA_VERSION, SCHEMA_VERSION
 from anyverbatim.diarize import attribution
 from anyverbatim.diarize.protocol import Diarization, DiarizerDef
 from anyverbatim.errors import ContractError
@@ -118,6 +119,7 @@ class Transcribed(_Model):
     # The digest of the speaker-attributed stretches (start, end, speaker), which speaker names are bound to: a rerun
     # of a text stage keeps it, and anything that could move a speaker changes it.
     assignment: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    untranscribed: tuple[Untranscribed, ...] = Field(default=(), exclude_if=lambda value: not value)
 
 
 @dataclass(frozen=True)
@@ -239,6 +241,9 @@ def from_asr_rows(
         decoder_anomalies=counts[_ANOMALY_FLAG],
         chunk_flags=dict(counts),
         warnings=tuple(warnings),
+        untranscribed=tuple(
+            Untranscribed(start=span.start, end=span.end) for row in rows for span in row.untranscribed
+        ),
         diarization=run,
         assignment=digest([[s.start, s.end, s.speaker] for s in stretches]) if run is not None else None,
     )
@@ -619,6 +624,8 @@ def _build(
     layout = _layout(stretches, language)
     sentences = layout.sentences
     notes = [*source.warnings, *warnings]
+    if source.untranscribed:
+        notes.append(f"{len(source.untranscribed)} stretch(es) of speech got no words; each is marked where it falls")
     text = " ".join(sentence.text for sentence in sentences)
     spoken = {sentence.language or language for sentence in sentences}
     script = _script(next((code for code in sorted(spoken) if seg.is_zh(code)), language), text)
@@ -673,7 +680,7 @@ def _build(
         for index, (first, last) in enumerate(paragraph_ranges)
     )
     return ContextDocument(
-        schema_version=SCHEMA_VERSION,
+        schema_version=SCHEMA_VERSION if source.untranscribed else BASE_SCHEMA_VERSION,
         generator=GeneratorInfo(name="anyverbatim", version=__version__),
         created_at=created_at,
         source=info.describe(source.stretches),
@@ -685,6 +692,7 @@ def _build(
             punctuation=_punctuation(sentences, language, run, llm_punctuated=llm_punctuated),
             correction_llm=correction_llm,
             diarization=source.diarization,
+            untranscribed=source.untranscribed,
         ),
         speakers=_speakers(segments, speaker_names),
         chapters=chapter_list,

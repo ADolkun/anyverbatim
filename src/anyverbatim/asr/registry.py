@@ -132,6 +132,7 @@ _ENTRIES: tuple[tuple[EngineDef, tuple[str, ...]], ...] = (
             {
                 "mode": "chunk",
                 "cover_pauses": True,
+                "mark_untranscribed": True,
                 "language": "detect",
                 "fallback_repo": _WHISPER_REPO,
                 "fallback_revision": _WHISPER_REVISION,

@@ -7,7 +7,15 @@ import pytest
 from click.testing import CliRunner
 
 from anyverbatim.cli import main
-from anyverbatim.contract import ContextDocument, Edit, Flag, Segment, TranscriptRun, dump_document
+from anyverbatim.contract import (
+    ContextDocument,
+    Edit,
+    Flag,
+    Segment,
+    TranscriptRun,
+    Untranscribed,
+    dump_document,
+)
 from anyverbatim.render import Unit, render_edited, render_markdown, render_transcript, units
 
 MakeDoc = Callable[..., ContextDocument]
@@ -946,3 +954,32 @@ def test_edited_texts_must_match_the_units(make_doc: MakeDoc, seg: MakeSeg) -> N
     doc = make_doc([seg("one", 0.0, 1.0), seg("two", 1.0, 2.0, paragraph=1)])
     with pytest.raises(ValueError, match="1 texts for 2 units"):
         render_edited(doc, ["One."], NOTE)
+
+
+@pytest.mark.parametrize("render", [render_markdown, render_transcript], ids=["context", "transcript"])
+def test_missing_speech_is_marked_where_it_falls(
+    make_doc: MakeDoc, seg: MakeSeg, render: Callable[[ContextDocument], str]
+) -> None:
+    doc = make_doc(
+        [seg("First part.", 10.0, 20.0, paragraph=0), seg("Last part.", 70.0, 80.0, paragraph=1)],
+        language="en",
+        duration_s=120.0,
+    )
+    gaps = (
+        Untranscribed(start=90.0, end=95.0),
+        Untranscribed(start=2.0, end=6.0),
+        Untranscribed(start=30.0, end=42.0),
+    )
+    marked = doc.model_copy(update={"transcript": doc.transcript.model_copy(update={"untranscribed": gaps})})
+
+    text = render(marked)
+
+    wanted = [
+        "(speech not transcribed, 00:02–00:06)",
+        "First part.",
+        "(speech not transcribed, 00:30–00:42)",
+        "Last part.",
+        "(speech not transcribed, 01:30–01:35)",
+    ]
+    assert [text.index(part) for part in wanted] == sorted(text.index(part) for part in wanted)
+    assert "not transcribed" not in render(doc)

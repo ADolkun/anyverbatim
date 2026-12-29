@@ -176,6 +176,16 @@ class _Renderer:
         if self._timed and not doc.chapters:
             blocks.append("## Transcript")
         current_chapter: int | None = None
+        missing = sorted(doc.transcript.untranscribed, key=lambda u: u.start)
+
+        def marks(before: float) -> list[str]:
+            """Take the marks for missing speech that starts before `before`."""
+            found: list[str] = []
+            while missing and missing[0].start < before:
+                gap = missing.pop(0)
+                found.append(f"*(speech not transcribed, {self._clock(gap.start)}–{self._clock(gap.end)})*")
+            return found
+
         for chapter_index, group in groupby(self._blocks(), key=lambda block: self._groups[block[0]][0].chapter):
             if chapter_index is not None and chapter_index != current_chapter:
                 chapter = doc.chapters[chapter_index]
@@ -185,9 +195,14 @@ class _Renderer:
                 elif title.strip():
                     blocks.append(f"## {title}")
                 current_chapter = chapter_index
-            paragraphs = (self._paragraph(block) for block in group)
-            blocks += paragraphs if self._timed else (text for text in paragraphs if text)
-        return blocks
+            for block in group:
+                blocks += marks(self._groups[block[0]][0].start)
+                text = self._paragraph(block)
+                if self._timed or text:
+                    blocks.append(text)
+                last = self._groups[block[-1]][-1]
+                blocks += marks(last.end)
+        return blocks + marks(float("inf"))
 
     def _blocks(self) -> list[list[int]]:
         """Group the segment groups into rendered paragraphs: one per paragraph and chapter, one person's turns joined.

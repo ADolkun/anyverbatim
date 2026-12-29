@@ -1,14 +1,13 @@
 """The Cohere adapter with a stubbed mlx-audio model and a stubbed Whisper fallback."""
 
 import importlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 
-from anyverbatim.asr.chunks import Region
 from anyverbatim.asr.engines import cohere_mlx
 from anyverbatim.asr.protocol import AsrContext, EngineSpec, RawChunk
 from anyverbatim.contract.models import Word
@@ -49,15 +48,10 @@ def output(text: str, *words: str, unaligned: list[object] | None = None) -> Out
 class Model:
     reply: Output
     as_mandarin: Output | None = None
-    # What it reads when handed less than the whole chunk, the `en` token's reading being the same unless given.
-    alone: Output | None = None
-    alone_english: Output | None = None
     calls: list[Mapping[str, object]] = field(default_factory=list)
 
-    def generate(self, audio: NDArray[np.float32], **kwargs: object) -> Output:
+    def generate(self, _audio: object, **kwargs: object) -> Output:
         self.calls.append(kwargs)
-        if len(audio) < len(AUDIO) and self.alone is not None:
-            return self.alone_english or self.alone if kwargs["language"] == "en" else self.alone
         if kwargs["language"] == "zh" and self.as_mandarin is not None:
             return self.as_mandarin
         return self.reply
@@ -82,9 +76,7 @@ class Fallback:
         return RawChunk(text=self.text, language=language, words=(Word(text=self.text, start=0, end=1),))
 
 
-def engine(
-    monkeypatch: pytest.MonkeyPatch, model: Model, fallback: Fallback, speech: Sequence[Region] = ()
-) -> cohere_mlx.CohereEngine:
+def engine(monkeypatch: pytest.MonkeyPatch, model: Model, fallback: Fallback) -> cohere_mlx.CohereEngine:
     class Utils:
         @staticmethod
         def load(repo: str, *, revision: str) -> Model:
@@ -96,14 +88,6 @@ def engine(
         return Utils
 
     monkeypatch.setattr(importlib, "import_module", import_utils)
-
-    def detect(_samples: NDArray[np.float32]) -> list[Region]:
-        return list(speech)
-
-    def load_detector() -> Callable[[NDArray[np.float32]], list[Region]]:
-        return detect
-
-    monkeypatch.setattr(cohere_mlx, "load_detector", load_detector)
     built = cohere_mlx.CohereEngine(SPEC, fallback)
     built.load()
     return built
@@ -273,122 +257,20 @@ def test_a_variant_without_the_fallback_model_is_refused() -> None:
     assert isinstance(built, cohere_mlx.CohereEngine)
 
 
-# The chunk's words lie in its first second and a half; speech goes on to its end.
-UNHEARD = [Region(0.0, 4.0)]
-
-
 @pytest.mark.parametrize(
-    ("first", "alone", "text"),
+    ("allowed", "calls"),
     [
-        pytest.param("so we", output("好的。", "好的"), "so we 好的。", id="another language"),
-        pytest.param("so we", output("and later.", "and", "later"), "so we and later.", id="the same language"),
-        pytest.param("我们 走", output("好的。", "好的"), "我们 走好的。", id="no space inside Chinese"),
+        pytest.param((), ["en", "zh"], id="no limit"),
+        pytest.param(("zh", "en"), ["en", "zh"], id="both named"),
+        pytest.param(("en",), ["en"], id="only English allowed"),
     ],
 )
-def test_speech_the_chunk_has_no_words_for_is_decoded_alone(
-    monkeypatch: pytest.MonkeyPatch, first: str, alone: Output, text: str
+def test_an_english_chunk_is_read_as_mandarin_only_where_mandarin_is_allowed(
+    monkeypatch: pytest.MonkeyPatch, allowed: tuple[str, ...], calls: list[str]
 ) -> None:
-    model = Model(said(first), alone=alone)
-    raw = decode(engine(monkeypatch, model, Fallback(), UNHEARD), "zh")
-
-    assert (raw.text, "".join(w.text for w in raw.words)) == (text, text)
-    assert 1.5 <= raw.words[-1].start <= raw.words[-1].end <= 4.0
-    assert [call["language"] for call in model.calls] == ["zh", "zh", "en"]
-
-
-@pytest.mark.parametrize(
-    ("speech", "alone"),
-    [
-        pytest.param([], output("好的。", "好的"), id="no speech there"),
-        pytest.param(UNHEARD, output("嗯, 啊", "嗯", "啊"), id="hesitations only"),
-        pytest.param(UNHEARD, output(LOOP, *["蓝气球"] * 20), id="a loop"),
-        pytest.param(UNHEARD, output("好的。", "好的", unaligned=[{}]), id="untimed"),
-    ],
-)
-def test_nothing_is_added_that_was_not_heard(
-    monkeypatch: pytest.MonkeyPatch, speech: list[Region], alone: Output
-) -> None:
-    raw = decode(engine(monkeypatch, Model(said("so we"), alone=alone), Fallback(), speech), "zh")
-
-    assert raw.text == "so we"
-
-
-@pytest.mark.parametrize(
-    ("allowed", "chunk", "calls"),
-    [
-        pytest.param((), "zh", ["zh", "zh", "en"], id="both languages"),
-        pytest.param(("zh", "en"), "en", ["en", "zh", "zh", "en"], id="both named"),
-        pytest.param(("zh",), "zh", ["zh"], id="only Mandarin allowed"),
-        pytest.param(("en",), "en", ["en"], id="only English allowed"),
-    ],
-)
-def test_a_stretch_is_only_read_again_where_both_languages_are_allowed(
-    monkeypatch: pytest.MonkeyPatch, allowed: tuple[str, ...], chunk: str, calls: list[str]
-) -> None:
-    model = Model(said("so we"), alone=said("and later."))
-    built = engine(monkeypatch, model, Fallback(), UNHEARD)
+    model = Model(said("we should wait."))
+    built = engine(monkeypatch, model, Fallback())
     built.limit_languages(allowed)
-    decode(built, chunk)
+    decode(built, "en")
 
     assert [call["language"] for call in model.calls] == calls
-
-
-@pytest.mark.parametrize(
-    ("mandarin", "english", "whisper", "text"),
-    [
-        pytest.param("好的好的。", "好的, 好的.", "something else", "so we 好的好的。", id="the tokens agree"),
-        pytest.param("好的好的。", "no idea what", "好的好的", "so we 好的好的。", id="whisper agrees with zh"),
-        pytest.param(
-            "一二三四", "and then later.", "And then, later", "so we and then later.", id="whisper agrees with en"
-        ),
-        pytest.param("看起来不容易", "I do not know how.", "tchau", "so we", id="made up"),
-        pytest.param("谢谢咯", "yes", "", "so we", id="one word against another"),
-    ],
-)
-def test_a_stretch_read_alone_needs_a_second_reading(
-    monkeypatch: pytest.MonkeyPatch, mandarin: str, english: str, whisper: str, text: str
-) -> None:
-    model = Model(said("so we"), alone=spread(mandarin), alone_english=spread(english))
-    raw = decode(engine(monkeypatch, model, Fallback(text=whisper), UNHEARD), "zh")
-
-    assert (raw.text, "".join(w.text for w in raw.words)) == (text, text)
-
-
-def spread(text: str) -> Output:
-    """`text` with its words timed within a second, so that a short stretch holds them all."""
-    words = text.replace("。", " ").replace(",", " ").replace(".", " ").split()
-    timed = [{"word": word, "start": i / len(words), "end": (i + 1) / len(words)} for i, word in enumerate(words)]
-    return Output(text, [{"words": timed}])
-
-
-@pytest.mark.parametrize(
-    ("speech", "starts", "text"),
-    [
-        pytest.param([Region(0.0, 2.5)], [5.0, 6.0], "好的。 so we", id="at the start"),
-        pytest.param([Region(1.5, 4.0)], [0.0, 6.0], "so 好的。 we", id="in the middle"),
-        pytest.param([Region(1.5, 4.0), Region(7.5, 10.0)], [0.0, 6.0], "so 好的。 we 好的。", id="two stretches"),
-    ],
-)
-def test_added_speech_goes_in_at_its_time(
-    monkeypatch: pytest.MonkeyPatch, speech: list[Region], starts: list[float], text: str
-) -> None:
-    timed = [
-        {"word": word, "start": start, "end": start + 0.5} for word, start in zip(("so", "we"), starts, strict=True)
-    ]
-    model = Model(Output("so we", [{"words": timed}]), alone=said("好的。"))
-    built = engine(monkeypatch, model, Fallback(), speech)
-    raw = built.transcribe(np.zeros(16_000 * 10, dtype=np.float32), language="zh", context=None)
-
-    assert (raw.text, "".join(w.text for w in raw.words)) == (text, text)
-
-
-def test_a_stretched_word_ends_where_the_added_speech_starts(monkeypatch: pytest.MonkeyPatch) -> None:
-    stretched = Output(
-        "so we", [{"words": [{"word": "so", "start": 0.0, "end": 4.0}, {"word": "we", "start": 0.2, "end": 0.4}]}]
-    )
-    model = Model(stretched, alone=said("好的。"))
-    raw = decode(engine(monkeypatch, model, Fallback(), UNHEARD), "zh")
-
-    first, _, added, *_ = raw.words
-    assert added.text.strip().startswith("好")
-    assert first.end <= added.start

@@ -780,6 +780,14 @@
               "type": "null"
             }
           ]
+        },
+        "untranscribed": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Untranscribed"
+          },
+          "title": "Untranscribed",
+          "type": "array"
         }
       },
       "required": [
@@ -902,6 +910,28 @@
         "aligner"
       ],
       "title": "TranscriptRun",
+      "type": "object"
+    },
+    "Untranscribed": {
+      "additionalProperties": false,
+      "description": "A stretch of speech the engine gave no words for, in seconds in the source.",
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "number"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "number"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "Untranscribed",
       "type": "object"
     },
     "Word": {
@@ -1045,7 +1075,10 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": "2.0",
+      "enum": [
+        "2.0",
+        "2.1"
+      ],
       "title": "Schema Version",
       "type": "string"
     },

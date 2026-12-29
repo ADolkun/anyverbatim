@@ -318,6 +318,7 @@ class LimitedEngine:
         return RawChunk(text=f"{language}", words=(Word(text=f"{language}", start=0, end=1),))
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize(
     ("language", "limit"),
     [pytest.param(None, ("zh", "en"), id="the allowed set"), pytest.param("zh", ("zh",), id="a forced language")],
@@ -465,3 +466,24 @@ def test_empty_audio_has_nothing_to_decode(tmp_path: Path) -> None:
 def test_chunk_hypothesis_rejects_a_backwards_span() -> None:
     with pytest.raises(ValidationError, match="before it starts"):
         ChunkHypothesis(hypothesis="h", file="f", chunk=0, start=2.0, end=1.0, text="")
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize(
+    ("marks", "found"),
+    [pytest.param(True, [(1.0, 9.0)], id="an engine that marks"), pytest.param(False, [], id="any other")],
+)
+def test_speech_without_words_is_noted_on_its_row(
+    tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch, marks: bool, found: list[tuple[float, float]]
+) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 9.0)]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    job = FileJob(id="f1", wav=str(wav))
+    engine = definition(mark_untranscribed=marks)
+
+    worker.run_request(request(tmp_path, job, engine=engine))
+
+    (row,) = [json.loads(line) for line in (tmp_path / "out" / "hypotheses.jsonl").read_text().splitlines()]
+    assert [(span["start"], span["end"]) for span in row.get("untranscribed", [])] == found

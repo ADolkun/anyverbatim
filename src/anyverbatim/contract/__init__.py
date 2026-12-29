@@ -19,6 +19,7 @@ from anyverbatim.contract.models import (
     Speaker,
     Transcript,
     TranscriptRun,
+    Untranscribed,
     Word,
     YouTubeSource,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "Speaker",
     "Transcript",
     "TranscriptRun",
+    "Untranscribed",
     "Word",
     "YouTubeSource",
     "dump_document",

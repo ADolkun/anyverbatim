@@ -294,8 +294,8 @@ Both need `anyverbatim[whisper,asr]`.
 Whisper sometimes writes speech in one of the two as a translation into the other. `c-lid` keeps what was said far more often:
 
 - Whisper names each chunk's language. Cohere decodes a Mandarin or English chunk; a chunk in another language of `[asr] languages` goes to Whisper.
-- A chunk Whisper calls English is also decoded as Mandarin, and that reading is kept when it has at least four Chinese characters besides hesitations, at least as many as the English reading, and part of its English.
-- A chunk that holds both languages can still come out with one only. Speech that got no words is decoded again on its own and kept when a second reading agrees, which brings much of it back, not all; nothing marks what is still missing. Speech added this way is normalized and punctuated as the chunk's language. With one language in `[asr] languages`, or `--language`, there is no second decode.
+- A chunk Whisper calls English is also decoded as Mandarin, and that reading is kept when it has at least four Chinese characters besides hesitations, at least as many as the English reading, and part of its English. A chunk with a sentence of each can still lose one of them.
+- Where two seconds or more of audio get no words and at least one of them is speech, the transcript says so at that place: `*(speech not transcribed, 12:03–12:08)*` in `context.md` and `transcript.md`, and `transcript.untranscribed` in `context.json`. A shorter loss is not marked, and the voice detector may take music or laughter for speech.
 - Chunks reach across the pauses between them, so speech the voice detector missed is still decoded.
 - Whisper decodes the chunk instead when Cohere gives a word no time, or loops where Whisper does not. Its flags then include `redecoded`, and Whisper may write such a chunk as a translation.
 

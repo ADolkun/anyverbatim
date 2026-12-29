@@ -145,7 +145,7 @@ class LanguageDetector(Protocol):
 
 @runtime_checkable
 class LanguageLimited(Protocol):
-    """An engine that picks a language for parts of a chunk itself, so it has to be told which are allowed."""
+    """An engine that may decode a chunk in a language it picks itself, so it has to be told which are allowed."""
 
     def limit_languages(self, languages: Sequence[str]) -> None:
         """Keep to `languages` for the audio handed over from now on; empty allows any."""

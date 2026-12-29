@@ -348,13 +348,14 @@ Also in the library, all described in [docs/library.md](docs/library.md): `expan
 
 ## Contract 2.0
 
-`context.json` carries `schema_version` `"2.0"`; the bundled schema, `anyverbatim/contract/context.v2.schema.json`, describes it.
+`context.json` carries `schema_version` `"2.0"`, or `"2.1"` when it lists speech that got no words; the bundled schema, `anyverbatim/contract/context.v2.schema.json`, describes both.
 
 - **`source`** says where the transcript came from, as a union on `source.kind`:
   - `"youtube"` holds the video's `id`, `url`, `title`, `channel`, `channel_id`, `upload_date`, `duration_s`, `description`, `language`, `tags`, `creator_note` and `access` (how it was fetched: auth source, cookies, login, Premium, membership, availability, yt-dlp version, warnings).
   - `"recording"` holds a local recording's `id` (`rec-` plus the first 16 hex digits of `audio_sha256`, the hash of its audio stream's encoded packets), `title`, `file_name` (a basename, never a path), `origin` (`file` or `voice_memos`), `recorded_at` (or `None` when unknown), `duration_s` and `language`.
 - **`speakers`** lists each diarized speaker (`id` `S1`, `S2`, …; `name`; `speech_s`) and is empty when the transcript was not diarized. Ids are numbered by first appearance when the speech is attributed and are never renumbered, so a later text change can leave a gap or let a higher id speak first. The list is in id order, each id once. Each segment and paragraph then names its `speaker`, and a paragraph never spans two.
 - **`transcript.languages`** lists every language the transcript was decoded in, the document's own first and the others by the speech they cover. `transcript.diarization` describes the diarizer run, or is `None`.
+- **`transcript.untranscribed`** (added in 2.1) lists the stretches of speech that got no words, as `{start, end}` in seconds, so that the text is not taken for all that was said. Only `c-lid` fills it, and both markdown files mark each stretch where it falls.
 - **Flags.** `overlapping_speech` marks speech under another speaker; like `timing_interpolated` it stays out of the markdown. `entity_corrected` marks a ticker or acronym the LLM changed, and a Latin-script name it changed: in a Chinese segment any Latin-script word, elsewhere a word with a capital after its first letter or a capitalized word inside a sentence (a name that opens a sentence is not flagged). A change only of case, spaces or punctuation inside the name is not flagged. Its note reads `before → after`, where `before` is the text that stood in its place, Chinese characters included, and is empty for a name inserted into unchanged text. Names written in Chinese are not flagged.
 - **`creator_note`** (added in 1.1) is `{text, author, like_count, published}`, the uploader's own pinned comment (often an erratum), or `None`. It is only filled when `[ytdlp] creator_note = true`, which adds a bounded page of comments to the video's one metadata request. Turning it on for a video fetched without it extracts its metadata once more and rebuilds the document from the stored stages. With the option off, the default, no extra request is made.
 
@@ -386,6 +387,7 @@ Not yet:
 - A speaker count hint for the diarizer
 - Voice Memos listing, speaker naming and folder expansion in the library; they stay CLI features
 - Mandarin and English written as a translation: often where `c-lid` cannot run, and still sometimes with it; decoding each Whisper run with both language tokens [did not clear its pre-registered rule](evals/results/two-token-2026-11-16.md)
+- Speech where one passage holds both languages can be left out by `c-lid`: the transcript marks where, and does not recover it ([#114](https://github.com/ADolkun/anyverbatim/issues/114))
 - Checking correction against a video's manual captions: the uploaders' captions in the evaluation repeated the recognizer's errors, so vetoing fixes they contradict and taking their spelling of names [did not clear their pre-registered rules](evals/results/corroboration-2026-11-17.md)
 
 ## License
