@@ -125,7 +125,7 @@ class Transcribed(_Model):
 
 
 def simplified_gaps(source: Transcribed) -> Transcribed:
-    """`source` with the readings of its stretches without words in Simplified script, as `normalize` leaves text."""
+    """`source` with the readings of its stretches without words in Simplified script, like the text."""
     gaps = tuple(
         gap if gap.unclear is None else gap.model_copy(update={"unclear": clean.to_simplified(gap.unclear)})
         for gap in source.untranscribed

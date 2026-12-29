@@ -91,7 +91,7 @@ class ChunkHypothesis(_Model):
     speech: tuple[AnomalySpan, ...] = Field(default=(), exclude_if=lambda v: not v)
     # The windows and gaps that start in this row, where speech in another language is looked for.
     scores: tuple[LanguageScore, ...] = Field(default=(), exclude_if=lambda v: not v)
-    # Of the stretches that got no words, those that start in this row and could be read on their own.
+    # Of the stretches that got no words, those whose middle falls in this row and that could be read on their own.
     unclear: tuple[UnsureReading, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
