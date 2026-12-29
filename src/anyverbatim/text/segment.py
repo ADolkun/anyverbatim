@@ -487,6 +487,30 @@ def _segment_run(kept: list[Token], language: str) -> list[Sentence]:
     return [_sentence(kept[a:b]) for a, b in _attach_bare_punctuation(ranges, cutter)]
 
 
+def mark_doubted(tokens: Sequence[Token], said_in: Callable[[float], bool]) -> list[Token]:
+    """Mark each token whose middle `said_in` holds. Bare punctuation goes as at a change of speaker."""
+    reading = [any(char.isalnum() for char in token.text) for token in tokens]
+    marks = [reads and said_in((token.start + token.end) / 2) for token, reads in zip(tokens, reading, strict=True)]
+    following: list[bool | None] = [None] * len(tokens)
+    upcoming: bool | None = None
+    for index in range(len(tokens) - 1, -1, -1):
+        if reading[index]:
+            upcoming = marks[index]
+        following[index] = upcoming
+    out: list[Token] = []
+    previous: bool | None = None
+    for index, token in enumerate(tokens):
+        after = following[index]
+        if reading[index]:
+            mark = previous = marks[index]
+        elif after is not None and (previous is None or _is_opener(token.text)):
+            mark = after
+        else:
+            mark = bool(previous)
+        out.append(replace(token, doubted=mark))
+    return out
+
+
 def split_paragraphs(
     starts: Sequence[float],
     ends: Sequence[float],

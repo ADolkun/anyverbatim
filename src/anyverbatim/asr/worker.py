@@ -4,6 +4,7 @@ Everything that needs MLX happens here, never in the parent. `-P` keeps the work
 checkout in the current directory cannot shadow the installed package.
 """
 
+import bisect
 import math
 import resource
 import sys
@@ -234,18 +235,21 @@ def _score_languages(session: _Session, request: WorkerRequest, sink_path: Path)
         if not rows or not job.languages or request.engine.engine_language(job.language) is not None:
             continue
         audio = load_wav(Path(job.wav))
+        later = [row.start for row in rows[1:]]
+
+        def holding(span: Region | LanguageScore, starts: list[float] = later) -> int:
+            return bisect.bisect_right(starts, (span.start + span.end) / 2)
+
         scores: list[LanguageScore] = []
         for window in language_windows(speech_regions(audio)):
-            middle = (window.start + window.end) / 2
-            row = next((row for row in reversed(rows) if row.start <= middle), rows[0])
+            row = rows[holding(window)]
             if row.language_prob is None or row.language_prob < SURE_CHUNK:
                 scores.append(session.score(job, audio, window, gap=False))
             else:
                 scores.append(LanguageScore(start=window.start, end=window.end))
         scores += [session.score(job, audio, stretch, gap=True) for stretch in unheard_stretches(rows)]
-        starts = [-math.inf, *(row.start for row in rows[1:]), math.inf]
         for index, row in enumerate(rows):
-            own = tuple(s for s in scores if starts[index] <= s.start < starts[index + 1])
+            own = tuple(s for s in scores if holding(s) == index)
             done[job.id, row.chunk] = row.model_copy(update={"scores": own})
     atomic.write_text(sink_path, "".join(row.model_dump_json() + "\n" for row in done.values()))
 

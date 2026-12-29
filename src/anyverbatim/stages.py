@@ -199,7 +199,7 @@ def from_asr_rows(
             warnings.append("the diarizer heard no speaker anywhere, so the transcript has no speaker labels")
     windows, gaps = other_language.doubtful(rows)
     if windows:
-        tokens = _doubted(tokens, windows)
+        tokens = seg.mark_doubted(tokens, lambda moment: any(w.start <= moment < w.end for w in windows))
     sentences = seg.segment_tokens(tokens, language)
     overlap_flags = [_overlap_flags(sentence) for sentence in sentences]
     worded = {row.chunk for row in rows if any(word.text.strip() for word in row.words)}
@@ -259,18 +259,6 @@ def _untranscribed(rows: Sequence[ChunkHypothesis], other: Sequence[LanguageScor
         Untranscribed(start=gap.start, end=gap.end, maybe_other_language=(gap.start, gap.end) in doubted)
         for gap in unheard_stretches(rows)
     )
-
-
-def _doubted(tokens: Sequence[seg.Token], windows: Sequence[LanguageScore]) -> list[seg.Token]:
-    """Mark the tokens said in `windows`; bare punctuation goes with the word before it."""
-    marked: list[seg.Token] = []
-    inside = False
-    for token in tokens:
-        if any(character.isalnum() for character in token.text):
-            middle = (token.start + token.end) / 2
-            inside = any(window.start <= middle < window.end for window in windows)
-        marked.append(replace(token, doubted=inside))
-    return marked
 
 
 def _attributed(tokens: Sequence[seg.Token], diarization: Diarization, lag_s: float) -> list[seg.Token]:
