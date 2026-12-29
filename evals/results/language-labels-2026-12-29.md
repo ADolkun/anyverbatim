@@ -26,9 +26,9 @@ blocks of 5%, 15% or 40% speech in one of the three other languages, short Engli
 |---|---|---|
 | zh/en only: reference words labelled | at most 0.1% | 0 of 22,393; none of 12 passes the gate |
 | mixed, 15% and 40%: recordings that pass the gate | all | 12 of 12 |
-| mixed, 15% and 40%: speech in the third language labelled, per language | at least 70% | 81%, 92%, 71% |
+| mixed, 15% and 40%: third-language speech the voice detector found, labelled, per language | at least 70% | 81%, 91%, 71% |
 | mixed, 15% and 40%: zh/en words labelled | at most 2% | 0.87% (by language 0.18%, 0.30%, 2.03%) |
-| extra time for a two-hour meeting | at most 5 min | 1.0 to 4.8 min |
+| extra time for a two-hour meeting, estimated | at most 5 min | 1.0 to 4.8 min on three meetings; not on all audio, see below |
 
 At 5% other speech, 2 of 6 recordings pass the gate, and under half of that speech is labelled in the two languages
 where any is. AMI, AliMeeting and ASCEND test recordings, seen while the rule was made, do not pass the gate.
@@ -36,8 +36,14 @@ where any is. AMI, AliMeeting and ASCEND test recordings, seen while the rule wa
 ## Limits
 
 - The third-language audio is read clips, not conversation; real code-switching is likely harder.
+- Quiet speech that the voice detector misses gets no label. Counted over each clip from its first sample to its last,
+  silence and missed speech included, 69%, 55% and 57% was labelled.
 - A short or rare passage in another language gets no label.
 - A label is not proof: accented English or Mandarin can get one.
-- A recording where the detector doubts most chunks takes longer: up to about 15 minutes more per two hours.
+- The label on a stretch without words ("probably another language") was not scored. It asks only for the configured
+  languages under 0.5, so laughter or music in a recording that passes the gate can get it.
+- The extra time is not timed end to end. It is windows measured times 0.84 s each, the cost on an idle Mac. By that
+  estimate 11 of the 30 held-out recordings would take more than five minutes longer per two hours, up to 10, and audio
+  where the detector doubts every chunk up to about 15.
 - Words labelled are counted by the share of each reference utterance that falls in a flagged window, from the
   detector's windows alone; no transcript of the held-out audio was made.

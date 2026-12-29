@@ -18,7 +18,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from anyverbatim import atomic
-from anyverbatim.contract import ContextDocument
+from anyverbatim.contract import ContextDocument, Segment
 from anyverbatim.errors import ContractError
 
 SPEAKERS_JSON = "speakers.json"
@@ -175,13 +175,19 @@ def named(document: ContextDocument, names: Mapping[str, str]) -> ContextDocumen
 def lines(document: ContextDocument) -> list[SpeakerLine]:
     """Return each speaker's id, name, talk time and first sentence (shortened), in id order."""
     first = {}
-    for segment in document.segments:
+    # The sort is stable, so a sentence that may be another language stands for a speaker only when all of theirs may.
+    for segment in sorted(document.segments, key=lambda segment: segment.maybe_other_language):
         if segment.speaker is not None and segment.speaker not in first:
             first[segment.speaker] = segment
     return [
-        SpeakerLine(item.id, item.name, item.speech_s, first[item.id].start, _short(first[item.id].text))
+        SpeakerLine(item.id, item.name, item.speech_s, sample.start, _short(_quoted(sample)))
         for item in document.speakers
+        if (sample := first[item.id])
     ]
+
+
+def _quoted(segment: Segment) -> str:
+    return f"(unsure) {segment.text}" if segment.maybe_other_language else segment.text
 
 
 def _short(text: str) -> str:

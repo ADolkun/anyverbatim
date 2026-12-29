@@ -262,7 +262,7 @@ The default engine follows one rule for every source:
 
 A YouTube video declares no language when yt-dlp reports none for it: the video has no audio-track language and no original-language automatic captions. Nothing else, such as the title, the channel or the caption tracks, is consulted. `source.language` in `context.json` stays empty for it.
 
-**Sources transcribed with `c-lid` before the labels for another language.** The next `run` that selects one decodes it again, to look for other languages; the words come out the same.
+**Sources transcribed with `c-lid` before the labels for another language.** The next `run` that selects one decodes it again, to look for other languages. As after any new decode, a few words can come out differently, the LLM is asked again for the batches whose text changed, and speaker names can be dropped with a warning.
 
 **Sources transcribed before this default.** These are not current any more, and the next `run` that selects one makes it again. One made with `w-runs-lid` stays current instead where `c-lid` cannot run, or where `[asr] languages` holds any language besides `zh` and `en`:
 
