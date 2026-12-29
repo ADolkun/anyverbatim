@@ -24,6 +24,9 @@ _EN_RUN_UNITS = 20
 _RUN_WINDOW = (0.75, 1.25)
 _ZH_OVERLONG_UNITS = 120
 _EN_OVERLONG_UNITS = 60
+_EDGE_UNITS = 2
+# The first code point past the Latin letters.
+_PAST_LATIN = "\u0250"
 # Whisper's Mandarin often has no punctuation at all; below this density a document is treated as unpunctuated.
 _ZH_CHARS_PER_TERMINATOR = 80
 _EN_WORDS_PER_TERMINATOR = 40
@@ -46,9 +49,16 @@ _ZH_UNITS = re.compile(f"[{_CJK}]|[A-Za-z0-9]+")
 _CJK_CHAR = re.compile(f"[{_CJK}]")
 _ZH_PSEUDO_TOKEN = re.compile(f"\\s*(?:[{_CJK}]|[0-9A-Za-z]+(?:[.,'’][0-9A-Za-z]+)*|\\S)")
 
-_FIGURE_CHARS = "0-9〇零一二两兩三四五六七八九十百千万萬亿億廿卅点"
-_FIGURE = re.compile(f"[$￥€£]?(?:[{_FIGURE_CHARS}]|百分之)[{_FIGURE_CHARS}.,:%％]*")
-_SCALE = re.compile(r"(?:hundred|thousand|million|billion|trillion|percent)\b", re.IGNORECASE)
+# Mandarin comes one character a token, so the 分 and 之 of 百分之 are tokens of their own.
+_FIGURE_CHARS = "0-9〇零一二两兩三四五六七八九十百千万萬亿億廿卅点分之多几幾余餘"
+_FIGURE = re.compile(f"[$￥€£]?[{_FIGURE_CHARS}][{_FIGURE_CHARS}.,:%％]*")
+_NUMBER_WORD = re.compile(
+    r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen"
+    r"|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|billion|trillion)\b",
+    re.IGNORECASE,
+)
+# Words that carry a figure on but do not start one.
+_NUMBER_JOIN = re.compile(r"(?:point|percent|and)\b", re.IGNORECASE)
 _PUNCTUATION = frozenset(".,?!;:。，？！；：、…")
 _EN_PSEUDO_TOKEN = re.compile(r"\s*\S+")
 _COMMAS = ",，、"
@@ -442,6 +452,7 @@ def segment_tokens(tokens: Sequence[Token], language: str) -> list[Sentence]:
     CJK units or 60 words is split at the comma nearest its middle. A sentence never crosses a change of speaker; a
     token with nothing to read (bare punctuation) belongs to the speaker before it. A sentence never crosses a change
     of token language either, and each run of one language is cut by its own rules (`language` for untagged tokens).
+    Nor does it cross a change of label, except that a word or two at its start or end goes with the rest of it.
     """
     kept = [token for token in tokens if token.text.strip()]
     if not kept:
@@ -482,8 +493,9 @@ def _segment_run(kept: list[Token], language: str) -> list[Sentence]:
     text = "".join(token.text for token in kept)
     cutter = _Cutter(kept, zh=uses_zh_rules(text, language))
     kept = _reading_speakers(kept, cutter)
-    cuts = cutter.terminator_cuts(text) | _speaker_cuts(kept) | _doubt_cuts(kept)
-    ranges = _ranges(len(kept), cuts)
+    cuts = cutter.terminator_cuts(text) | _speaker_cuts(kept)
+    kept = _settled_edges(kept, _ranges(len(kept), cuts), cutter)
+    ranges = _ranges(len(kept), cuts | _doubt_cuts(kept))
     unpunctuated = not is_punctuated(text, language)
     ranges = [
         piece for r in ranges for piece in (cutter.unpunctuated(*r) if unpunctuated or cutter.sparse(*r) else [r])
@@ -525,19 +537,20 @@ def mark_doubted(tokens: Sequence[Token], said_in: Callable[[float], bool]) -> l
 
 
 def _figures(tokens: Sequence[Token]) -> list[list[int]]:
-    """Indexes of neighbouring tokens that together say one figure ("25" "万", "2.5" " million")."""
+    """Indexes of neighbouring tokens that together say one figure ("25" "万", " twenty" " five" " million")."""
     figures: list[list[int]] = []
     open_figure = False
     for index, token in enumerate(tokens):
         text = token.text.strip()
-        part = _FIGURE.match(text)
-        joins = open_figure and (bool(_SCALE.match(text)) or (part is not None and not token.text[:1].isspace()))
+        word = _NUMBER_WORD.match(text) is not None
+        part = _FIGURE.match(text) is not None
+        joins = open_figure and (word or bool(_NUMBER_JOIN.match(text)) or (part and not token.text[:1].isspace()))
         if joins:
             figures[-1].append(index)
-        elif part is not None:
+        elif word or part:
             figures.append([index])
         # Punctuation after the figure ends it.
-        open_figure = (joins or part is not None) and text[-1:] not in _PUNCTUATION
+        open_figure = (joins or word or part) and text[-1:] not in _PUNCTUATION
     return figures
 
 
@@ -604,7 +617,7 @@ def _reading_speakers(tokens: list[Token], cutter: _Cutter) -> list[Token]:
     """
     if all(token.speaker is None for token in tokens):
         return tokens
-    reads = [bool(cutter.units(index, index + 1)) for index in range(len(tokens))]
+    reads = [cutter.reads(index, index + 1) for index in range(len(tokens))]
     if not any(reads):
         return tokens
     following: list[str | None] = [None] * len(tokens)
@@ -636,6 +649,27 @@ def _is_opener(text: str) -> bool:
 
 def _speaker_cuts(tokens: Sequence[Token]) -> set[int]:
     return {i for i in range(len(tokens) - 1) if tokens[i].speaker != tokens[i + 1].speaker}
+
+
+def _settled_edges(tokens: list[Token], sentences: list[tuple[int, int]], cutter: _Cutter) -> list[Token]:
+    """Give a word or two at either end of a sentence the label of the longer rest.
+
+    The last word is often timed into what is said next, and a sentence without it can say the opposite (a question
+    without its 吗). A script Mandarin and English are not written in keeps its own label.
+    """
+    out = list(tokens)
+    for first, end in sentences:
+        edges = [first, *(i for i in range(first + 1, end) if tokens[i].doubted != tokens[i - 1].doubted), end]
+        if len(edges) < 3:
+            continue
+        for (a, b), neighbour in (((edges[0], edges[1]), edges[1]), ((edges[-2], edges[-1]), edges[-2] - 1)):
+            short = cutter.units(a, b)
+            said = "".join(token.text for token in tokens[a:b])
+            if 0 < short <= _EDGE_UNITS < cutter.units(first, end) - short and all(
+                char < _PAST_LATIN or _CJK_CHAR.match(char) for char in said if char.isalnum()
+            ):
+                out[a:b] = [replace(token, doubted=tokens[neighbour].doubted) for token in tokens[a:b]]
+    return out
 
 
 def _doubt_cuts(tokens: Sequence[Token]) -> set[int]:
