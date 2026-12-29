@@ -36,6 +36,11 @@ one, the stock phrase list is longer and holds Traditional script, a contraction
 length counts. All 101 public stretches were then read again with the final code: the same 14 readings, none added,
 dropped or changed.
 
+## Text outside the marks (rule 1)
+
+On 14 of the public meetings and sessions, 967 rows, neither a row nor the text differs from main's. The other 4 AMI
+meetings and the ASCEND train recordings were not compared with main.
+
 ## Limits
 
 - Few readings, and one judge. On the meetings alone the share is one unit under the line.
