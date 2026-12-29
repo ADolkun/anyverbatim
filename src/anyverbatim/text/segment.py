@@ -45,6 +45,11 @@ _ZH_DENSITY_MARKS = re.compile(r"[。！？；…!?;]")
 _ZH_UNITS = re.compile(f"[{_CJK}]|[A-Za-z0-9]+")
 _CJK_CHAR = re.compile(f"[{_CJK}]")
 _ZH_PSEUDO_TOKEN = re.compile(f"\\s*(?:[{_CJK}]|[0-9A-Za-z]+(?:[.,'’][0-9A-Za-z]+)*|\\S)")
+
+_FIGURE_CHARS = "0-9〇零一二两兩三四五六七八九十百千万萬亿億廿卅点"
+_FIGURE = re.compile(f"[$￥€£]?(?:[{_FIGURE_CHARS}]|百分之)[{_FIGURE_CHARS}.,:%％]*")
+_SCALE = re.compile(r"(?:hundred|thousand|million|billion|trillion|percent)\b", re.IGNORECASE)
+_PUNCTUATION = frozenset(".,?!;:。，？！；：、…")
 _EN_PSEUDO_TOKEN = re.compile(r"\s*\S+")
 _COMMAS = ",，、"
 # What word alignment compares: a CJK character, or a run of other letters and digits (a "run").
@@ -485,6 +490,55 @@ def _segment_run(kept: list[Token], language: str) -> list[Sentence]:
     ]
     ranges = [piece for r in ranges for piece in cutter.overlong(*r)]
     return [_sentence(kept[a:b]) for a, b in _attach_bare_punctuation(ranges, cutter)]
+
+
+def mark_doubted(tokens: Sequence[Token], said_in: Callable[[float], bool]) -> list[Token]:
+    """Mark each token whose middle `said_in` holds, and the rest of a figure that has one marked.
+
+    A label edge inside a figure would leave part of it reading as certain. Bare punctuation goes as at a change of
+    speaker.
+    """
+    reading = [any(char.isalnum() for char in token.text) for token in tokens]
+    marks = [reads and said_in((token.start + token.end) / 2) for token, reads in zip(tokens, reading, strict=True)]
+    for figure in _figures(tokens):
+        if any(marks[index] for index in figure):
+            for index in figure:
+                marks[index] = True
+    following: list[bool | None] = [None] * len(tokens)
+    upcoming: bool | None = None
+    for index in range(len(tokens) - 1, -1, -1):
+        if reading[index]:
+            upcoming = marks[index]
+        following[index] = upcoming
+    out: list[Token] = []
+    previous: bool | None = None
+    for index, token in enumerate(tokens):
+        after = following[index]
+        if reading[index]:
+            mark = previous = marks[index]
+        elif after is not None and (previous is None or _is_opener(token.text)):
+            mark = after
+        else:
+            mark = bool(previous)
+        out.append(replace(token, doubted=mark))
+    return out
+
+
+def _figures(tokens: Sequence[Token]) -> list[list[int]]:
+    """Indexes of neighbouring tokens that together say one figure ("25" "万", "2.5" " million")."""
+    figures: list[list[int]] = []
+    open_figure = False
+    for index, token in enumerate(tokens):
+        text = token.text.strip()
+        part = _FIGURE.match(text)
+        joins = open_figure and (bool(_SCALE.match(text)) or (part is not None and not token.text[:1].isspace()))
+        if joins:
+            figures[-1].append(index)
+        elif part is not None:
+            figures.append([index])
+        # Punctuation after the figure ends it.
+        open_figure = (joins or part is not None) and text[-1:] not in _PUNCTUATION
+    return figures
 
 
 def split_paragraphs(

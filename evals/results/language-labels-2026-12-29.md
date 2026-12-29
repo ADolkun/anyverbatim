@@ -22,13 +22,22 @@ so this threshold alone flags little of it.
 Held-out audio, ten minutes each: 12 zh/en recordings from ASCEND's train clips, and 18 that mix such clips with
 blocks of 5%, 15% or 40% speech in one of the three other languages, short English clips between them.
 
-| | required | measured |
-|---|---|---|
-| zh/en only: reference words labelled | at most 0.1% | 0 of 22,393; none of 12 passes the gate |
-| mixed, 15% and 40%: recordings that pass the gate | all | 12 of 12 |
-| mixed, 15% and 40%: third-language speech the voice detector found, labelled, per language | at least 70% | 81%, 91%, 71% |
-| mixed, 15% and 40%: zh/en words labelled | at most 2% | 0.87% (by language 0.18%, 0.30%, 2.03%) |
-| extra time for a two-hour meeting, estimated | at most 5 min | 1.0 to 4.8 min on three meetings; not on all audio, see below |
+Figures "by window" count the detector's windows against the reference. "In the transcript" runs `c-lid` on the mixed
+recordings and counts what the finished document labels.
+
+| | required | by window | in the transcript |
+|---|---|---|---|
+| zh/en only: reference words labelled | at most 0.1% | 0 of 22,393; none of 12 passes the gate | not run; nothing can be labelled |
+| mixed, 15% and 40%: recordings that pass the gate | all | 12 of 12 | 12 of 12 |
+| mixed, 15% and 40%: third-language speech the voice detector found, labelled, per language | at least 70% | 81%, 91%, 71% | 99%, 98%, 91% |
+| mixed, 15% and 40%: zh/en words labelled, per language | at most 2% | 0.18%, 0.30%, 2.03% | 0.18%, 0.32%, 1.84% |
+| mixed, 15% and 40%: words written during third-language speech, labelled, per language | | | 99%, 89%, 71% |
+| extra time for a two-hour meeting, estimated | at most 5 min | 1.0 to 4.8 min on three meetings; not on all audio, see below | |
+
+The third column is higher than the second for third-language speech because a labelled sentence spans its pauses and
+stretches without words can be labelled. A word is labelled by where its own middle falls, and a figure is labelled
+whole. Labelling whole sentences instead, those with at least half their letters in labelled windows, was tried on the
+same audio and labelled 2.9% of the zh/en words.
 
 At 5% other speech, 2 of 6 recordings pass the gate, and under half of that speech is labelled in the two languages
 where any is. AMI, AliMeeting and ASCEND test recordings, seen while the rule was made, do not pass the gate.
@@ -45,5 +54,6 @@ where any is. AMI, AliMeeting and ASCEND test recordings, seen while the rule wa
 - The extra time is not timed end to end. It is windows measured times 0.84 s each, the cost on an idle Mac. By that
   estimate 11 of the 30 held-out recordings would take more than five minutes longer per two hours, up to 10, and audio
   where the detector doubts every chunk up to about 15.
-- Words labelled are counted by the share of each reference utterance that falls in a flagged window, from the
-  detector's windows alone; no transcript of the held-out audio was made.
+- By window, words labelled are the share of each reference utterance that falls in a flagged window. In the
+  transcript, they are the words `c-lid` wrote whose middle falls in the utterance, by the engine's word times, which
+  are rough.

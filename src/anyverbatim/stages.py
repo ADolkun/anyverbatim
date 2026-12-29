@@ -198,6 +198,8 @@ def from_asr_rows(
         elif tokens:
             warnings.append("the diarizer heard no speaker anywhere, so the transcript has no speaker labels")
     windows, gaps = other_language.doubtful(rows)
+    if windows:
+        tokens = seg.mark_doubted(tokens, lambda moment: any(w.start <= moment < w.end for w in windows))
     sentences = seg.segment_tokens(tokens, language)
     overlap_flags = [_overlap_flags(sentence) for sentence in sentences]
     worded = {row.chunk for row in rows if any(word.text.strip() for word in row.words)}
@@ -216,7 +218,7 @@ def from_asr_rows(
             flags=_anomaly_flags(sentence, anomalies) + overlap_flags[number],
             speaker=sentence.speaker,
             language=sentence.language,
-            maybe_other_language=_mostly_in(sentence, windows),
+            maybe_other_language=sentence.doubted,
         )
         for number, sentence in enumerate(sentences)
     )
@@ -257,21 +259,6 @@ def _untranscribed(rows: Sequence[ChunkHypothesis], other: Sequence[LanguageScor
         Untranscribed(start=gap.start, end=gap.end, maybe_other_language=(gap.start, gap.end) in doubted)
         for gap in unheard_stretches(rows)
     )
-
-
-def _mostly_in(sentence: seg.Sentence, windows: Sequence[LanguageScore]) -> bool:
-    """Whether at least half of the sentence's letters fall in `windows`, each word by its middle.
-
-    A sentence is labelled whole or not at all: the engine's word times are too rough to cut one by, and a cut can
-    part a figure. Letters and not words, since a word is one character in Mandarin and many in other scripts.
-    """
-    said = inside = 0
-    for token in sentence.tokens:
-        letters = sum(character.isalnum() for character in token.text)
-        middle = (token.start + token.end) / 2
-        said += letters
-        inside += letters if any(window.start <= middle < window.end for window in windows) else 0
-    return said > 0 and 2 * inside >= said
 
 
 def _attributed(tokens: Sequence[seg.Token], diarization: Diarization, lag_s: float) -> list[seg.Token]:

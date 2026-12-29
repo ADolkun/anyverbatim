@@ -674,28 +674,6 @@ def test_words_that_may_be_another_language_are_labelled_and_stay() -> None:
     assert load_document(dump_document(doc)) == doc
 
 
-@pytest.mark.parametrize(
-    ("window", "labelled"),
-    [
-        pytest.param((5.0, 9.0), False, id="one late word of a sentence"),
-        pytest.param((2.0, 9.0), True, id="half of it"),
-    ],
-)
-def test_a_sentence_is_labelled_whole_or_not_at_all(window: tuple[float, float], labelled: bool) -> None:
-    said = (("预", 0.0), ("算", 1.0), ("25", 2.0), ("万。", 6.0))
-    words = tuple(Word(text=text, start=start, end=start + 0.5) for text, start in said)
-    heard = row("预算25万。", 0.0, 10.0, words, language="zh")
-    scores = (
-        LanguageScore(start=window[0], end=window[1], p=0.01, other_first=True),
-        LanguageScore(start=20.0, end=23.0, p=0.01, other_first=True),
-        LanguageScore(start=23.0, end=26.0, p=0.01, other_first=True),
-    )
-
-    source = from_asr_rows([heard.model_copy(update={"scores": scores})], registry.get("c-lid"), None)
-
-    assert [(s.text, s.maybe_other_language) for s in source.stretches] == [("预算25万。", labelled)]
-
-
 def test_the_speech_rows_missed_reaches_the_transcript() -> None:
     def heard(start: float, end: float, word: float, speech: tuple[float, float]) -> ChunkHypothesis:
         words = (Word(text="好", start=word, end=word + 0.5),)
