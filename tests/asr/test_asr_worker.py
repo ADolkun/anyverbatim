@@ -1,7 +1,9 @@
 import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from fake_engine import RATE, definition, write_silence
@@ -32,6 +34,10 @@ from anyverbatim.asr.protocol import (
 )
 from anyverbatim.contract.models import Word
 from anyverbatim.errors import EngineError
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
 
 
 def request(tmp_path: Path, *jobs: FileJob, engine: EngineDef | None = None) -> WorkerRequest:
@@ -290,6 +296,41 @@ def test_the_language_policy_decides_what_the_engine_hears(tmp_path: Path, wav: 
     worker.run_request(request(tmp_path, job, engine=definition(language=policy)), guard=guard)
     assert rows(tmp_path)[0].text.startswith(f"{heard}:")
     assert seen == [None if policy == "auto" else "zh+en"]
+
+
+class LimitedEngine:
+    def __init__(self) -> None:
+        self.limits: list[tuple[str, ...]] = []
+
+    def load(self) -> None:
+        pass
+
+    def limit_languages(self, languages: Sequence[str]) -> None:
+        self.limits.append(tuple(languages))
+
+    def detect_language(self, audio: NDArray[np.float32]) -> dict[str, float]:
+        assert audio.size
+        return {"zh": 0.9, "en": 0.1}
+
+    def transcribe(self, audio: NDArray[np.float32], *, language: str | None, context: AsrContext | None) -> RawChunk:
+        assert audio.size
+        assert context is None
+        return RawChunk(text=f"{language}", words=(Word(text=f"{language}", start=0, end=1),))
+
+
+@pytest.mark.parametrize(
+    ("language", "limit"),
+    [pytest.param(None, ("zh", "en"), id="the allowed set"), pytest.param("zh", ("zh",), id="a forced language")],
+)
+def test_an_engine_that_reads_parts_of_a_chunk_is_told_the_allowed_languages(
+    tmp_path: Path, wav: Path, language: str | None, limit: tuple[str, ...]
+) -> None:
+    job = FileJob(id="f1", wav=str(wav), language=language, languages=("zh", "en"), chunks=(Chunk(0.0, 1.0),))
+    engine = LimitedEngine()
+
+    worker.run_request(request(tmp_path, job, engine=definition(language="detect")), engine=engine)
+
+    assert engine.limits == [limit]
 
 
 @pytest.mark.parametrize("policy", [None, "guess", True])

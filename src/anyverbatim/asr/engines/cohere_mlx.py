@@ -5,7 +5,8 @@ has no language detection worth using and no temperature fallback, so Whisper na
 the chunk instead when the language is one Cohere was not evaluated on here, when a word got no time, or when Cohere
 loops and Whisper does not. Told a chunk is English, Cohere can drop or translate the Mandarin in it, so such a chunk
 is decoded as Mandarin too. A chunk holding both languages can still come out with one of them only, so each stretch of
-speech that got no words is decoded again on its own.
+speech that got no words is decoded again on its own. Handed a short stretch, either engine can make up a sentence, so
+what comes out is kept only when a second reading agrees.
 
 ``mlx_audio`` is untyped and heavy, so it is imported on ``load()`` and never leaks past this module.
 """
@@ -18,6 +19,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol, cast, override
 
 from pydantic import JsonValue
+from rapidfuzz.distance import Levenshtein
 
 from anyverbatim.asr.chunks import unheard
 from anyverbatim.asr.engines import whisper_mlx
@@ -43,10 +45,15 @@ _MIN_HAN = 4
 _KEPT_ENGLISH = 0.3
 # Fewer units than this from a stretch decoded alone is more often noise than speech.
 _MIN_UNHEARD_UNITS = 2
+# How alike two readings of such a stretch are for either to count as heard: in the measured stretches, made-up text
+# was mostly unlike every other reading.
+_AGREEMENT = 0.6
 _HAN = re.compile("[\u3400-\u9fff]")
 # "um" and "uh" come out as these from the Chinese token on English speech, so they say nothing about Mandarin.
 _HESITATIONS = frozenset("嗯啊呃哦诶唉哎哇呀噢欸")
 _ENGLISH_WORD = re.compile("[A-Za-z']+")
+_UNIT = re.compile("[\u3400-\u9fff]|[a-z']+")
+_NON_WORDS = _HESITATIONS | {"um", "uh", "mm", "hmm"}
 # A Han character, or a run of anything else, within one timed word.
 _TIMED_UNIT = re.compile("[\u3400-\u9fff]|[^\u3400-\u9fff]+")
 
@@ -75,6 +82,7 @@ class CohereEngine(Engine):
         self._fallback = fallback
         self._model: _Model | None = None
         self._speech: Callable[[NDArray[np.float32]], list[Region]] | None = None
+        self._allowed = LANGUAGES
 
     @override
     def load(self) -> None:
@@ -90,10 +98,14 @@ class CohereEngine(Engine):
     def detect_language(self, audio: NDArray[np.float32]) -> Mapping[str, float]:
         return self._fallback.detect_language(audio)
 
+    def limit_languages(self, languages: Sequence[str]) -> None:
+        self._allowed = LANGUAGES & set(languages) if languages else LANGUAGES
+
     @override
     def transcribe(self, audio: NDArray[np.float32], *, language: str | None, context: AsrContext | None) -> RawChunk:
         read = self._read(audio, language=language, context=context)
-        if language is None or language not in LANGUAGES:
+        # With one language allowed there is no other for a chunk to have left out.
+        if language is None or language not in LANGUAGES or self._allowed != LANGUAGES:
             return read
         return self._with_unheard(audio, read)
 
@@ -104,12 +116,8 @@ class CohereEngine(Engine):
         words = list(read.words)
         spoken = [(word.start, word.end) for word in read.words]
         for gap in unheard(spoken, self._speech(audio), seconds=len(audio) / SAMPLE_RATE):
-            piece = audio[round(gap.start * SAMPLE_RATE) : round(gap.end * SAMPLE_RATE)]
-            probabilities = self._fallback.detect_language(piece)
-            _, heard = self._decode(piece, max(sorted(LANGUAGES), key=lambda code: probabilities.get(code, 0.0)))
-            if heard is None or is_looping(heard.text):
-                continue
-            if _mandarin(heard.text) + len(_ENGLISH_WORD.findall(heard.text)) < _MIN_UNHEARD_UNITS:
+            heard = self._heard_alone(audio[round(gap.start * SAMPLE_RATE) : round(gap.end * SAMPLE_RATE)])
+            if heard is None:
                 continue
             run = [w.model_copy(update={"start": w.start + gap.start, "end": w.end + gap.start}) for w in heard.words]
             words = _inserted(words, run)
@@ -117,13 +125,32 @@ class CohereEngine(Engine):
             return read
         return replace(read, text="".join(word.text for word in words), words=tuple(words))
 
+    def _heard_alone(self, piece: NDArray[np.float32]) -> RawChunk | None:
+        """Return Cohere's reading of a stretch on its own that a second reading agrees with, or None."""
+        readings = [self._decode(piece, code)[1] for code in ("zh", "en")]
+        usable = [
+            reading
+            for reading in readings
+            if reading is not None and not is_looping(reading.text) and len(_units(reading.text)) >= _MIN_UNHEARD_UNITS
+        ]
+        if not usable:
+            return None
+        witness = self._fallback.transcribe(piece, language=None, context=None).text
+        best = max(usable, key=lambda reading: _alike(witness, reading.text))
+        if _alike(witness, best.text) >= _AGREEMENT:
+            return best
+        if len(usable) == len(readings) and _alike(usable[0].text, usable[1].text) >= _AGREEMENT:
+            mandarin, english = usable
+            return mandarin if 2 * _mandarin(mandarin.text) >= len(_units(mandarin.text)) else english
+        return None
+
     def _read(self, audio: NDArray[np.float32], *, language: str | None, context: AsrContext | None) -> RawChunk:
         if self._model is None:
             raise RuntimeError("CohereEngine.transcribe called before load()")
         if language is None or language not in LANGUAGES:
             return self._fallback.transcribe(audio, language=language, context=context)
         text, decoded = self._decode(audio, language)
-        if language == "en":
+        if language == "en" and "zh" in self._allowed:
             _, mandarin = self._decode(audio, "zh")
             if mandarin is not None and _holds_more_mandarin(mandarin, text):
                 decoded = mandarin
@@ -165,7 +192,9 @@ def _holds_more_mandarin(mandarin: RawChunk, english: str) -> bool:
 def _inserted(words: Sequence[Word], run: Sequence[Word]) -> list[Word]:
     """Return `words` with `run` put in at its time, the text of both still reading as words apart."""
     at = next((i for i, word in enumerate(words) if word.start >= run[0].start), len(words))
-    merged = [*words[:at], *run, *words[at:]]
+    # A word stretched over the added speech ends where it starts, so speakers are not given by the stretch.
+    before = [word.model_copy(update={"end": min(word.end, max(word.start, run[0].start))}) for word in words[:at]]
+    merged = [*before, *run, *words[at:]]
     for seam in (at, at + len(run)):
         if 0 < seam < len(merged):
             text = merged[seam].text.lstrip()
@@ -245,6 +274,15 @@ def _opening(text: str, at: int) -> int:
     while at and (text[at - 1].isspace() or unicodedata.category(text[at - 1]) in {"Ps", "Pi", "Sc"}):
         at -= 1
     return at
+
+
+def _units(text: str) -> list[str]:
+    return [unit for unit in _UNIT.findall(text.replace("\u2019", "'").casefold()) if unit not in _NON_WORDS]
+
+
+def _alike(first: str, second: str) -> float:
+    one, other = _units(first), _units(second)
+    return Levenshtein.normalized_similarity(one, other) if one and other else 0.0
 
 
 def _mandarin(text: str) -> int:

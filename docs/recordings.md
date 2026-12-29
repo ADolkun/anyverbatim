@@ -295,7 +295,7 @@ Whisper sometimes writes speech in one of the two as a translation into the othe
 
 - Whisper names each chunk's language. Cohere decodes a Mandarin or English chunk; a chunk in another language of `[asr] languages` goes to Whisper.
 - A chunk Whisper calls English is also decoded as Mandarin, and that reading is kept when it has at least four Chinese characters besides hesitations, at least as many as the English reading, and part of its English.
-- A chunk that holds both languages can still come out with one only. Speech that got no words is decoded again on its own, which brings most of it back, not all; nothing marks what is still missing.
+- A chunk that holds both languages can still come out with one only. Speech that got no words is decoded again on its own and kept when a second reading agrees, which brings much of it back, not all; nothing marks what is still missing. Speech added this way is normalized and punctuated as the chunk's language. With one language in `[asr] languages`, or `--language`, there is no second decode.
 - Chunks reach across the pauses between them, so speech the voice detector missed is still decoded.
 - Whisper decodes the chunk instead when Cohere gives a word no time, or loops where Whisper does not. Its flags then include `redecoded`, and Whisper may write such a chunk as a translation.
 

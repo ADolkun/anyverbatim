@@ -34,6 +34,7 @@ from anyverbatim.asr.protocol import (
     Guard,
     GuardedChunk,
     LanguageDetector,
+    LanguageLimited,
     RawChunk,
 )
 from anyverbatim.asr.registry import build_engine
@@ -163,6 +164,9 @@ class _Session:
         engine = self._ready()
         chunk, language = unit.chunk, unit.language
         samples = audio.slice(chunk.start, chunk.end)
+        if isinstance(engine, LanguageLimited):
+            declared = self._definition.engine_language(job.language)
+            engine.limit_languages(job.languages if declared is None else (declared,))
         started = time.perf_counter()
         try:
             raw = engine.transcribe(samples, language=language, context=job.context)
