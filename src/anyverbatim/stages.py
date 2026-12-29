@@ -255,8 +255,14 @@ def from_asr_rows(
 
 def _untranscribed(rows: Sequence[ChunkHypothesis], other: Sequence[LanguageScore]) -> tuple[Untranscribed, ...]:
     doubted = {(score.start, score.end) for score in other}
+    read = {(r.start, r.end): r.text for row in rows for r in row.unclear}
     return tuple(
-        Untranscribed(start=gap.start, end=gap.end, maybe_other_language=(gap.start, gap.end) in doubted)
+        Untranscribed(
+            start=gap.start,
+            end=gap.end,
+            maybe_other_language=(gap.start, gap.end) in doubted,
+            unclear=read.get((gap.start, gap.end)),
+        )
         for gap in unheard_stretches(rows)
     )
 

@@ -200,8 +200,11 @@ class _Renderer:
         return blocks + trailing
 
     def _mark(self, gap: Untranscribed) -> str:
+        span = f"{self._clock(gap.start)}–{self._clock(gap.end)}"
+        if gap.unclear is not None:
+            return f"*(unclear, {span}: {escape(_one_line(gap.unclear))})*"
         why = ", probably another language" if gap.maybe_other_language else ""
-        return f"*(speech not transcribed{why}, {self._clock(gap.start)}–{self._clock(gap.end)})*"
+        return f"*(speech not transcribed{why}, {span})*"
 
     def _place_marks(
         self, grouped: list[list[int]]

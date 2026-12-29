@@ -153,6 +153,15 @@ class LanguageLimited(Protocol):
 
 
 @runtime_checkable
+class Rereader(Protocol):
+    """An engine that can read a stretch that got no words again, on its own."""
+
+    def reread(self, audio: NDArray[np.float32]) -> str | None:
+        """Return what was said, or None when no reading of it holds up."""
+        ...
+
+
+@runtime_checkable
 class WindowDecoder(Protocol):
     """An engine that reports `RawChunk.windows` and can decode one of them again on its own."""
 

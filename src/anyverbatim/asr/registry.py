@@ -134,6 +134,7 @@ _ENTRIES: tuple[tuple[EngineDef, tuple[str, ...]], ...] = (
                 "cover_pauses": True,
                 "mark_untranscribed": True,
                 "label_other_language": True,
+                "reread_untranscribed": True,
                 "language": "detect",
                 "fallback_repo": _WHISPER_REPO,
                 "fallback_revision": _WHISPER_REVISION,

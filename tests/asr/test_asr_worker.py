@@ -20,6 +20,7 @@ from anyverbatim.asr.models import (
     METRICS_FILE,
     ChunkHypothesis,
     FileJob,
+    LanguageScore,
     RunMetrics,
     WorkerRequest,
 )
@@ -546,3 +547,97 @@ def test_a_chunk_the_detector_was_sure_of_is_not_looked_into(
     worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav), languages=("zh", "en")), engine=engine))
 
     assert [score.p for row in rows(tmp_path) for score in row.scores if not score.gap] == [None]
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize(
+    ("heard", "kept"), [pytest.param("we meet on monday", [(1.0, 9.0)], id="read"), pytest.param(None, [], id="unsure")]
+)
+def test_speech_without_words_is_read_again(
+    tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch, heard: str | None, kept: list[tuple[float, float]]
+) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 9.0)]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    calls = tmp_path / "calls.log"
+    engine = definition(mark_untranscribed=True, reread_untranscribed=True, reread=heard, calls_log=str(calls))
+    asked = request(tmp_path, FileJob(id="f1", wav=str(wav)), engine=engine)
+
+    worker.run_request(asked)
+    first = rows(tmp_path)
+    worker.run_request(asked)
+
+    assert rows(tmp_path) == first
+    assert [(r.start, r.end) for row in first for r in row.unclear] == kept
+    assert f"reread {8 * RATE}" in calls.read_text()
+
+
+@pytest.mark.macos
+def test_a_reading_goes_on_the_row_it_starts_in_and_leaves_the_text_alone(
+    tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 10.0)]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    job = FileJob(id="f1", wav=str(wav))
+    marked = definition(max_chunk_s=4.0, mark_untranscribed=True)
+    worker.run_request(request(tmp_path / "marked", job, engine=marked))
+    read = definition(max_chunk_s=4.0, mark_untranscribed=True, reread_untranscribed=True, reread="monday")
+
+    worker.run_request(request(tmp_path, job, engine=read))
+
+    got = rows(tmp_path)
+    assert [row.model_copy(update={"unclear": ()}) for row in got] == rows(tmp_path / "marked")
+    readings = [(row, r) for row in got for r in row.unclear]
+    assert readings
+    assert all(row.start <= r.start < row.end for row, r in readings)
+
+
+@pytest.mark.macos
+def test_a_stretch_longer_than_a_chunk_is_left_alone(
+    tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 10.0)]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    engine = definition(max_chunk_s=4.0, mark_untranscribed=True, reread_untranscribed=True, reread="monday")
+    job = FileJob(id="f1", wav=str(wav), chunks=(Chunk(0.0, 4.0), Chunk(4.0, 8.0), Chunk(8.0, 10.0)))
+
+    def gap(_rows: object) -> list[Region]:
+        return [Region(1.0, 9.0)]
+
+    monkeypatch.setattr(worker, "unheard_stretches", gap)
+    worker.run_request(request(tmp_path, job, engine=engine))
+
+    assert all(not row.unclear for row in rows(tmp_path))
+
+
+@pytest.mark.macos
+def test_a_gap_that_sounds_like_another_language_is_not_read(
+    tmp_path: Path, wav: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def speech(_audio: object) -> list[Region]:
+        return [Region(0.0, 9.0)]
+
+    def every_gap(rows: Sequence[ChunkHypothesis]) -> tuple[list[LanguageScore], list[LanguageScore]]:
+        return [], [score for row in rows for score in row.scores if score.gap]
+
+    monkeypatch.setattr(worker, "speech_regions", speech)
+    monkeypatch.setattr(worker, "doubtful", every_gap)
+    heard: dict[str, JsonValue] = {"de": 0.9, "en": 0.06, "zh": 0.02}
+    engine = definition(
+        mark_untranscribed=True,
+        label_other_language=True,
+        reread_untranscribed=True,
+        language="detect",
+        heard=heard,
+        reread="monday",
+    )
+
+    worker.run_request(request(tmp_path, FileJob(id="f1", wav=str(wav), languages=("zh", "en")), engine=engine))
+
+    assert [score.gap for row in rows(tmp_path) for score in row.scores if score.gap] == [True]
+    assert all(not row.unclear for row in rows(tmp_path))

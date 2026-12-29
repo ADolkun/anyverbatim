@@ -23,6 +23,7 @@ __all__ = [
     "LanguageScore",
     "RunMetrics",
     "Seconds",
+    "UnsureReading",
     "WorkerRequest",
     "unheard_stretches",
 ]
@@ -51,6 +52,12 @@ class LanguageScore(AnomalySpan):
     # Whether a language that was not configured came first.
     other_first: bool = False
     gap: bool = False
+
+
+class UnsureReading(AnomalySpan):
+    """What was read in a stretch that got no words: too unsure to stand in the text."""
+
+    text: str
 
 
 class ChunkHypothesis(_Model):
@@ -84,6 +91,8 @@ class ChunkHypothesis(_Model):
     speech: tuple[AnomalySpan, ...] = Field(default=(), exclude_if=lambda v: not v)
     # The windows and gaps that start in this row, where speech in another language is looked for.
     scores: tuple[LanguageScore, ...] = Field(default=(), exclude_if=lambda v: not v)
+    # Of the stretches that got no words, those that start in this row and could be read on their own.
+    unclear: tuple[UnsureReading, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:

@@ -17,13 +17,17 @@ from pydantic import (
 
 # Readers refuse enum values they do not know, so a new flag kind, origin or source kind needs a new major version;
 # a minor version may only add optional fields.
-type SchemaVersion = Literal["2.0", "2.1", "2.2"]
-SCHEMA_VERSION = "2.2"
+type SchemaVersion = Literal["2.0", "2.1", "2.2", "2.3"]
+SCHEMA_VERSION = "2.3"
 # A document that uses no field added since says this, so it reads and re-saves as it did before.
 BASE_SCHEMA_VERSION = "2.0"
 
 # An absolute /Users/<name>/ or /home/<name>/ path, but not a URL path such as example.com/home/user/.
 _HOME_PATH = re.compile(r"(?<![\w.~-])/(?:Users|home)/[^/\s]+(?:/|\s|$)")
+
+
+def _minor(version: str) -> int:
+    return int(version.split(".")[1])
 
 
 def _round_ms(value: float) -> float:
@@ -206,6 +210,8 @@ class Untranscribed(_Model):
     end: Seconds
     # The speech there sounds like a language that was not configured.
     maybe_other_language: bool = Field(default=False, exclude_if=lambda value: not value)
+    # What could be read of it on its own. It may be wrong or a translation, so it is in no segment.
+    unclear: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
@@ -416,7 +422,7 @@ class ContextDocument(_Model):
     def _check_version_covers_fields(self) -> None:
         # A reader of 2.0 drops fields it does not know only from a document that says it is newer.
         needed = version_for(self.transcript.untranscribed, self.segments)
-        if int(self.schema_version.split(".")[1]) < int(needed.split(".")[1]):
+        if _minor(self.schema_version) < _minor(needed):
             raise ValueError(f"these transcript fields need schema_version {needed}")
 
     def default_label_owner(self, name: str) -> str | None:
@@ -523,6 +529,8 @@ class ContextDocument(_Model):
 
 def version_for(untranscribed: Sequence[Untranscribed], segments: Sequence[Segment]) -> SchemaVersion:
     """Return the oldest version that has every field a document with these losses and segments uses."""
+    if any(gap.unclear is not None for gap in untranscribed):
+        return "2.3"
     if any(item.maybe_other_language for item in (*untranscribed, *segments)):
         return "2.2"
     return "2.1" if untranscribed else "2.0"

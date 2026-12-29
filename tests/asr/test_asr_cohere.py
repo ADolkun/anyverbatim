@@ -249,6 +249,18 @@ def test_words_concatenate_to_the_text(text: str, timed: list[str], words: list[
     assert [w.text for w in cut] == words
 
 
+@pytest.mark.parametrize(
+    ("heard", "shown"), [("we will meet on monday", "We will meet on Monday."), ("so long and farewell", None)]
+)
+def test_a_stretch_is_read_again_only_where_both_engines_agree(
+    monkeypatch: pytest.MonkeyPatch, heard: str, shown: str | None
+) -> None:
+    fallback = Fallback(heard)
+    built = engine(monkeypatch, Model(said("We will meet on Monday.")), fallback)
+
+    assert built.reread(np.zeros(16_000, dtype=np.float32)) == shown
+
+
 def test_a_variant_without_the_fallback_model_is_refused() -> None:
     with pytest.raises(ConfigError, match="fallback_repo"):
         cohere_mlx.create(SPEC, {})

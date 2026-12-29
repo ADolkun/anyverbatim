@@ -1041,6 +1041,17 @@ def test_a_mark_stands_on_the_side_of_a_chapter_heading_where_the_speech_was_los
     assert (text.index("speech not transcribed") < text.index("Two")) == above
 
 
+def test_what_was_read_of_missing_speech_stands_in_its_mark(make_doc: MakeDoc, seg: MakeSeg) -> None:
+    doc = make_doc([seg("We left.", 0.0, 2.0, paragraph=0), seg("Lunch.", 20.0, 22.0, paragraph=1)], language="en")
+    gap = Untranscribed(start=3.0, end=8.0, unclear="we *meet* on\nmonday")
+    marked = doc.model_copy(update={"transcript": doc.transcript.model_copy(update={"untranscribed": (gap,)})})
+
+    text = render_markdown(marked)
+
+    assert "*(unclear, 00:03–00:08: we \\*meet\\* on monday)*" in text
+    assert "speech not transcribed" not in text
+
+
 def test_a_mark_inside_chinese_opens_its_emphasis_and_leaves_the_footnote_on_its_word(
     make_doc: MakeDoc, seg: MakeSeg, flag: MakeFlag
 ) -> None:

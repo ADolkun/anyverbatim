@@ -65,6 +65,11 @@ class FakeEngine:
             return {"en": 1.0, "zh": 0.0}
         return {code: float(p) for code, p in heard.items() if isinstance(p, float)}
 
+    def reread(self, audio: NDArray[np.float32]) -> str | None:
+        self._log(f"reread {len(audio)}")
+        text = self.variant.get("reread")
+        return text if isinstance(text, str) else None
+
 
 def create(spec: EngineSpec, variant: Mapping[str, JsonValue]) -> FakeEngine:
     return FakeEngine(variant)

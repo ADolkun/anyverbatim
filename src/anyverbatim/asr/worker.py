@@ -9,7 +9,7 @@ import math
 import resource
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,10 +26,11 @@ from anyverbatim.asr.models import (
     FileJob,
     LanguageScore,
     RunMetrics,
+    UnsureReading,
     WorkerRequest,
     unheard_stretches,
 )
-from anyverbatim.asr.other_language import SURE_CHUNK, language_windows
+from anyverbatim.asr.other_language import SURE_CHUNK, doubtful, language_windows
 from anyverbatim.asr.protocol import (
     ChunkFlag,
     ChunkInput,
@@ -40,6 +41,7 @@ from anyverbatim.asr.protocol import (
     LanguageDetector,
     LanguageLimited,
     RawChunk,
+    Rereader,
 )
 from anyverbatim.asr.registry import build_engine
 from anyverbatim.asr.vad import speech_regions
@@ -116,6 +118,9 @@ def run_request(
     # After every chunk of every file, so that looking again cannot change what any chunk decodes to.
     if request.engine.variant.get("label_other_language"):
         _score_languages(session, request, sink_path)
+    # After the labels, since a stretch that sounds like another language is not read.
+    if request.engine.variant.get("reread_untranscribed"):
+        _reread(session, request, sink_path)
     metrics = RunMetrics(
         hypothesis=spec.id,
         files=len(request.files),
@@ -173,9 +178,7 @@ class _Session:
         engine = self._ready()
         chunk, language = unit.chunk, unit.language
         samples = audio.slice(chunk.start, chunk.end)
-        if isinstance(engine, LanguageLimited):
-            declared = self._definition.engine_language(job.language)
-            engine.limit_languages(job.languages if declared is None else (declared,))
+        self._limit(engine, job)
         started = time.perf_counter()
         try:
             raw = engine.transcribe(samples, language=language, context=job.context)
@@ -214,6 +217,29 @@ class _Session:
             start=span.start, end=span.end, p=configured, other_first=first not in job.languages, gap=gap
         )
 
+    def reread(self, job: FileJob, audio: Audio, stretch: Region) -> str | None:
+        """Read `stretch` on its own, with an engine that says whether the reading holds up."""
+        engine = self._ready()
+        if not isinstance(engine, Rereader):
+            raise EngineError(f"{self._definition.spec.id} is to read lost speech again, but its engine cannot")
+        self._limit(engine, job)
+        started = time.perf_counter()
+        try:
+            text = engine.reread(audio.slice(stretch.start, stretch.end))
+        except Exception as exc:
+            where = f"{job.id} ({stretch.start:.1f}-{stretch.end:.1f}s)"
+            raise EngineError(f"{self._definition.spec.id} failed to read {where} again: {exc}") from exc
+        finally:
+            self.decode_s += time.perf_counter() - started
+        if self._mlx is not None:
+            self._mlx.clear_cache()
+        return text
+
+    def _limit(self, engine: Engine, job: FileJob) -> None:
+        if isinstance(engine, LanguageLimited):
+            declared = self._definition.engine_language(job.language)
+            engine.limit_languages(job.languages if declared is None else (declared,))
+
     def _ready(self) -> Engine:
         if self._engine is None:
             self._engine = build_engine(self._definition)
@@ -230,16 +256,12 @@ def _score_languages(session: _Session, request: WorkerRequest, sink_path: Path)
     spec = request.engine.spec
     done = _read_done(sink_path, spec.id)
     for job in request.files:
-        rows = sorted((row for (file, _), row in done.items() if file == job.id), key=lambda row: row.start)
+        rows = _in_time(done, job)
         # A forced language, or none configured, leaves nothing for speech to be other than.
         if not rows or not job.languages or request.engine.engine_language(job.language) is not None:
             continue
         audio = load_wav(Path(job.wav))
-        later = [row.start for row in rows[1:]]
-
-        def holding(span: Region | LanguageScore, starts: list[float] = later) -> int:
-            return bisect.bisect_right(starts, (span.start + span.end) / 2)
-
+        holding = _holding(rows)
         scores: list[LanguageScore] = []
         for window in language_windows(speech_regions(audio)):
             row = rows[holding(window)]
@@ -252,6 +274,45 @@ def _score_languages(session: _Session, request: WorkerRequest, sink_path: Path)
             own = tuple(s for s in scores if holding(s) == index)
             done[job.id, row.chunk] = row.model_copy(update={"scores": own})
     atomic.write_text(sink_path, "".join(row.model_dump_json() + "\n" for row in done.values()))
+
+
+def _reread(session: _Session, request: WorkerRequest, sink_path: Path) -> None:
+    """Add to each file's rows what can be read of the speech they hold no words for."""
+    spec = request.engine.spec
+    done = _read_done(sink_path, spec.id)
+    for job in request.files:
+        rows = _in_time(done, job)
+        # A reading in a configured language of speech that sounds like another one could only mislead.
+        other = {(gap.start, gap.end) for gap in doubtful(rows)[1]}
+        # Longer than a chunk, a stretch is not one the engine can read in one piece.
+        stretches = [
+            s
+            for s in unheard_stretches(rows)
+            if s.end - s.start <= (spec.max_chunk_s or math.inf) and (s.start, s.end) not in other
+        ]
+        if not stretches:
+            continue
+        audio = load_wav(Path(job.wav))
+        readings = [
+            UnsureReading(start=s.start, end=s.end, text=text)
+            for s in stretches
+            if (text := session.reread(job, audio, s)) is not None
+        ]
+        holding = _holding(rows)
+        for index, row in enumerate(rows):
+            unclear = tuple(r for r in readings if holding(r) == index)
+            done[job.id, row.chunk] = row.model_copy(update={"unclear": unclear})
+    atomic.write_text(sink_path, "".join(row.model_dump_json() + "\n" for row in done.values()))
+
+
+def _in_time(done: Mapping[tuple[str, int], ChunkHypothesis], job: FileJob) -> list[ChunkHypothesis]:
+    return sorted((row for (file, _), row in done.items() if file == job.id), key=lambda row: row.start)
+
+
+def _holding(rows: Sequence[ChunkHypothesis]) -> Callable[[AnomalySpan | Region], int]:
+    """Index, in rows sorted by start, of the row the middle of a span falls in."""
+    later = [row.start for row in rows[1:]]
+    return lambda span: bisect.bisect_right(later, (span.start + span.end) / 2)
 
 
 def _row(hypothesis: str, file: str, index: int, unit: DecodeUnit, guarded: GuardedChunk) -> ChunkHypothesis:

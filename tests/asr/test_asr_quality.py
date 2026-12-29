@@ -14,6 +14,7 @@ from anyverbatim.asr.quality import (
     is_nonlexical_failure,
     nonlexical_runs,
     normalize_for_repetition,
+    readings_agree,
     repetition_runs,
     repetition_spans,
     word_timing_collapses,
@@ -321,3 +322,26 @@ def test_repetition_runs() -> None:
 )
 def test_is_looping(text: str, *, looping: bool) -> None:
     assert is_looping(text) is looping
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "agree"),
+    [
+        pytest.param("We meet on Monday.", "we meet on monday", True, id="the same words"),
+        pytest.param("Uh, we meet on Monday, um, early.", "We meet on Monday early.", True, id="fillers"),
+        pytest.param("我们下周一开会。", "呃，我们下周一开会", True, id="Mandarin"),
+        pytest.param("We meet on Monday.", "They left the office early.", False, id="different words"),
+        pytest.param("We meet now.", "We meet now.", False, id="too short to hold up"),
+        pytest.param("I love you so much.", "I love you so much.", False, id="stock phrase"),
+        pytest.param("好的谢谢大家收看", "好的谢谢大家收看", False, id="Mandarin stock phrase"),
+        pytest.param("go on go on go on go on", "go on go on go on go on", False, id="loop"),
+        pytest.param(
+            "we meet on monday " + "and then we plan the whole quarter with everyone " * 2,
+            "we meet on monday",
+            False,
+            id="one reading says far more",
+        ),
+    ],
+)
+def test_two_readings_agree_only_on_words_both_hold(first: str, second: str, agree: bool) -> None:
+    assert readings_agree(first, second) == agree
