@@ -21,7 +21,7 @@ Lean contract for coding agents. Keep it short; link to docs for detail.
 - Python 3.14. Ruff checks every rule (each opt-out in `pyproject.toml` says why) and formats; pyrefly runs strict on source and tests, and its warnings fail too. Pytest runs in strict mode with warnings as errors.
 - Shell scripts, those found by their first line too, pass shellcheck and `shfmt -i 2 -ci` (`scripts/check_shell.py`).
 - Fix a finding rather than silence it.
-- macOS has no `timeout` or `gtimeout`; do not use them.
+- Keep `timeout` and `gtimeout` out of the repository's scripts: macOS before 27.2 has neither.
 - Source lives in `src/anyverbatim/`; the public API must stay typed (`py.typed`).
 
 ## Verification
